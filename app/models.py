@@ -19,6 +19,15 @@ class StructuredCV(BaseModel):
     projects_and_experience: list[str] = Field(default_factory=list)
     languages: list[str] = Field(default_factory=list)
     summary: str = ""
+    # Production CV parser fields (all defaulted so CVs stored before these existed still load).
+    major: str = ""  # e.g. "Teknik Kimia" / "Computer Science"
+    gpa: Optional[str] = None  # as written on the CV, e.g. "3.65/4.00" (IPK)
+    certifications: list[str] = Field(default_factory=list)  # e.g. "Brevet A & B", "AK3 Umum"
+    industries: list[str] = Field(default_factory=list)  # e.g. "Oil & Gas", "FMCG", "Banking"
+    # Paid full-time work only; magang/internship, organisasi, asisten lab and volunteering excluded.
+    estimated_fulltime_yoe: float = 0.0
+    # How the CV was read and structured, e.g. "pdf:gemini", "pdf_multimodal:gemini", "docx:heuristic".
+    parse_method: str = ""
 
 
 class User(BaseModel):

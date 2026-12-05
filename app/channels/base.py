@@ -68,13 +68,24 @@ def format_cv_summary_html(cv: StructuredCV, lang: Lang = DEFAULT_LANG) -> str:
     skills = ", ".join(cv.skills[:10]) or t(lang, "cv_default_skills")
     degree = cv.degree or t(lang, "cv_default_degree")
     grad = t(lang, "cv_class_of", year=cv.graduation_year) if cv.graduation_year else ""
-    return (
-        f"{t(lang, 'cv_title')}\n\n"
-        f"{t(lang, 'cv_education', degree=escape(degree), grad=escape(grad))}\n"
-        f"{t(lang, 'cv_roles', roles=escape(roles))}\n"
-        f"{t(lang, 'cv_skills', skills=escape(skills))}\n\n"
-        f"{t(lang, 'cv_confirm')}"
-    )
+    lines = [
+        t(lang, "cv_title"),
+        "",
+        t(lang, "cv_education", degree=escape(degree), grad=escape(grad)),
+    ]
+    # Optional production-parser fields: only shown when present (and not already in the degree line).
+    major = (cv.major or "").strip()
+    if major and major.lower() not in degree.lower():
+        gpa = t(lang, "cv_gpa", gpa=escape(cv.gpa)) if cv.gpa else ""
+        lines.append(t(lang, "cv_major", major=escape(major)) + gpa)
+    elif cv.gpa:
+        lines[-1] += t(lang, "cv_gpa", gpa=escape(cv.gpa))
+    lines.append(t(lang, "cv_roles", roles=escape(roles)))
+    lines.append(t(lang, "cv_skills", skills=escape(skills)))
+    if cv.certifications:
+        lines.append(t(lang, "cv_certs", certs=escape(", ".join(cv.certifications[:5]))))
+    lines.extend(["", t(lang, "cv_confirm")])
+    return "\n".join(lines)
 
 
 def format_match_card_html(

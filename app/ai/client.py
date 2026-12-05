@@ -101,3 +101,35 @@ class AIClient:
         except Exception as exc:
             logger.warning("Gemini JSON generation failed: %s", exc)
         return None
+
+    def generate_json_from_file(
+        self,
+        prompt: str,
+        data: bytes,
+        mime_type: str,
+        schema_cls: type[T],
+    ) -> Optional[T]:
+        """Multimodal structured extraction from raw file bytes (PDF, JPEG, PNG).
+
+        Used for scanned / Canva / image-only PDFs and phone photos of CVs, where
+        local text extraction yields nothing usable. Returns None offline or on error.
+        """
+        if self._client is None or not data:
+            return None
+        try:
+            from google.genai import types  # type: ignore
+
+            res = self._client.models.generate_content(
+                model=self.settings.gemini_fast_model,
+                contents=[types.Part.from_bytes(data=data, mime_type=mime_type), prompt],
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=schema_cls,
+                    temperature=0.1,
+                ),
+            )
+            if res.text:
+                return schema_cls.model_validate_json(res.text)
+        except Exception as exc:
+            logger.warning("Gemini multimodal JSON generation failed (%s): %s", mime_type, exc)
+        return None

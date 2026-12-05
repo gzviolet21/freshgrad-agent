@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from html import escape
+from pathlib import Path
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
@@ -15,7 +17,7 @@ from telegram.ext import (
 )
 
 from app.ai.client import AIClient
-from app.ai.cv_parser import extract_text_from_bytes, parse_cv
+from app.ai.cv_parser import MAX_CV_BYTES, SUPPORTED_EXTS, CVValidationError, parse_cv_upload
 from app.ai.matcher import rank_jobs_for_user, tailor_cv_and_dm
 from app.channels.base import (
     format_cv_summary_html,
@@ -35,6 +37,15 @@ logger = logging.getLogger(__name__)
 
 # Display names stay in their own language so users can always find their way back.
 LANGUAGE_LABELS: dict[str, str] = {"en": "🇬🇧 English", "id": "🇮🇩 Bahasa Indonesia"}
+
+# Filename fallback for documents sent without a name (e.g. some phone share sheets).
+_MIME_EXT: dict[str, str] = {
+    "application/pdf": ".pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "text/plain": ".txt",
+}
 
 
 def _match_keyboard(job_id: int, apply_url: str = "", lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
@@ -125,6 +136,7 @@ class TelegramBotService:
         self.app.add_handler(CommandHandler("settings", self.cmd_settings))
         self.app.add_handler(CommandHandler(["lang", "language", "bahasa"], self.cmd_lang))
         self.app.add_handler(MessageHandler(filters.Document.ALL, self.handle_document))
+        self.app.add_handler(MessageHandler(filters.PHOTO, self.handle_photo))
         self.app.add_handler(CallbackQueryHandler(self.handle_callback))
         self.app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.handle_text))
 
@@ -276,26 +288,52 @@ class TelegramBotService:
     async def handle_document(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.effective_user or not update.message or not update.message.document:
             return
+        doc = update.message.document
+        filename = doc.file_name or f"cv{_MIME_EXT.get((doc.mime_type or '').lower(), '.pdf')}"
+        await self._process_cv_upload(update, context, doc.file_id, filename, doc.file_size)
 
+    async def handle_photo(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """CV sent as a compressed Telegram photo (Telegram re-encodes these as JPEG)."""
+        if not update.effective_user or not update.message or not update.message.photo:
+            return
+        photo = update.message.photo[-1]  # largest resolution
+        await self._process_cv_upload(update, context, photo.file_id, "cv_photo.jpg", photo.file_size)
+
+    async def _process_cv_upload(
+        self,
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE,
+        file_id: str,
+        filename: str,
+        file_size: int | None,
+    ) -> None:
         user = self._user_from_update(update)
         lang = lang_of(user)
-        doc = update.message.document
-        filename = doc.file_name or "cv.pdf"
-        if not filename.lower().endswith((".pdf", ".docx", ".txt")):
-            await update.message.reply_text(t(lang, "bad_file"))
+        # Cheap pre-download checks; parse_cv_upload re-validates the actual bytes.
+        if Path(filename).suffix.lower() not in SUPPORTED_EXTS:
+            await update.message.reply_html(t(lang, "cv_err_unsupported_type"))
+            return
+        if file_size and file_size > MAX_CV_BYTES:
+            await update.message.reply_html(t(lang, "cv_err_too_large"))
             return
 
         status_msg = await update.message.reply_text(t(lang, "reading_cv"))
-
-        tg_file = await context.bot.get_file(doc.file_id)
-        file_bytes = bytes(await tg_file.download_as_bytearray())
-        raw_text = extract_text_from_bytes(filename, file_bytes)
-
-        if len(raw_text) < 40:
-            await status_msg.edit_text(t(lang, "cv_unreadable"))
+        try:
+            tg_file = await context.bot.get_file(file_id)
+            file_bytes = bytes(await tg_file.download_as_bytearray())
+            # Gemini / PDF parsing is blocking; keep the bot responsive for other users.
+            raw_text, structured, embedding = await asyncio.to_thread(
+                parse_cv_upload, filename, file_bytes, self.ai
+            )
+        except CVValidationError as exc:
+            logger.info("CV upload rejected for user %s (%s): %s", user.id, exc.code, exc)
+            await status_msg.edit_text(t(lang, f"cv_err_{exc.code}"), parse_mode=ParseMode.HTML)
+            return
+        except Exception:
+            logger.exception("CV parsing failed for user %s (%s)", user.id, filename)
+            await status_msg.edit_text(t(lang, "cv_err_generic"))
             return
 
-        structured, embedding = parse_cv(raw_text, self.ai)
         self.db.upsert_user_cv(user.id, filename, raw_text, structured, embedding)
 
         next_step = "confirm_cv" if user.onboarding_step != "ready" else "ready"

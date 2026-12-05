@@ -52,6 +52,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "cv_education": "🎓 <b>Education:</b> {degree}{grad}",
         "cv_roles": "🎯 <b>Inferred Target Roles:</b> {roles}",
         "cv_skills": "🛠 <b>Top Skills:</b> {skills}",
+        "cv_major": "📚 <b>Major:</b> {major}",
+        "cv_gpa": " · GPA {gpa}",
+        "cv_certs": "📜 <b>Certifications:</b> {certs}",
         "cv_confirm": "Does this look right?",
         "cv_default_roles": "Generalist Graduate",
         "cv_default_skills": "Not explicitly listed",
@@ -105,12 +108,12 @@ STRINGS: dict[str, dict[str, str]] = {
             "I'm your <b>Fresh-Grad Full-Time Job Agent</b> for <b>Indonesia (Jabodetabek) & SEA</b>.\n"
             "• Only verified <b>0–2 YOE full-time</b> roles (no magang or fake entry-level spam)\n"
             "• Matched directly to your CV + 1-tap CV tailoring & recruiter DMs\n\n"
-            "📄 <b>Step 1 of 3:</b> Drop your <b>CV (PDF or DOCX)</b> right here to get started.\n\n"
+            "📄 <b>Step 1 of 3:</b> Drop your <b>CV (PDF, DOCX or a photo)</b> right here to get started.\n\n"
             "🇮🇩 Mau pakai Bahasa Indonesia? Ketik /lang"
         ),
-        "need_cv_first": "Drop your CV (PDF or DOCX) first so I can find roles aligned to your background!",
+        "need_cv_first": "Drop your CV (PDF, DOCX or photo) first so I can find roles aligned to your background!",
         "caught_up": "You're all caught up — no new verified fresh-grad matches right now. I'll ping you as soon as one appears!",
-        "cv_prompt": "Send your updated CV (PDF or DOCX) right here and I'll refresh your profile!",
+        "cv_prompt": "Send your updated CV (PDF, DOCX or photo) right here and I'll refresh your profile!",
         "settings_prompt": "Where are you looking for full-time roles?",
         "saved_empty": "No saved jobs yet! Tap 🔖 Save on any match card to track it here.",
         "saved_header": "<b>🔖 Your Saved & Active Applications:</b>\n",
@@ -122,14 +125,27 @@ STRINGS: dict[str, dict[str, str]] = {
             "Friends joined: <b>{count} / 2</b>\n\n"
             "Invite 2 classmates to unlock daily instant alerts + unlimited CV tailoring!"
         ),
-        "bad_file": "Please upload a PDF or DOCX resume file.",
+        "bad_file": "Please upload your CV as a PDF, DOCX, or a clear JPG/PNG photo.",
         "reading_cv": "Reading your CV and aligning target roles...",
         "cv_unreadable": (
             "I couldn't extract readable text from that file (it might be a scanned image PDF). "
             "Try uploading a text-based PDF or DOCX!"
         ),
+        "cv_err_too_large": "That file is over 5 MB 😅 Please send a smaller CV (export the PDF again or compress it).",
+        "cv_err_unsupported_type": "I can read CVs as <b>PDF</b>, <b>DOCX</b>, or a <b>JPG/PNG photo</b>. Please send one of those.",
+        "cv_err_invalid_magic": (
+            "That file's content doesn't match its extension (e.g. a renamed file). "
+            "Please export your CV again as a real PDF or DOCX."
+        ),
+        "cv_err_encrypted_pdf": "That PDF is password-protected 🔒 Please remove the password and send it again.",
+        "cv_err_corrupted_file": "That file looks damaged and I couldn't open it. Please re-export your CV and try again.",
+        "cv_err_empty_cv": (
+            "I couldn't read any CV text from that file. Try a text-based PDF or DOCX, "
+            "or a sharper, well-lit photo of your CV."
+        ),
+        "cv_err_generic": "Something went wrong while reading your CV. Please try again in a moment.",
         "roles_updated": "Updated your target roles! 📍 Next: where do you want to work?",
-        "awaiting_cv_text": "Drop your CV as a PDF or DOCX file right here, and I'll set up your matches automatically!",
+        "awaiting_cv_text": "Drop your CV as a PDF, DOCX or photo right here, and I'll set up your matches automatically!",
         "help_text": "Use /match for a new job, /saved to check your pipeline, /cv to update your resume, or /lang to switch language.",
         "cv_refreshed": "CV refreshed! Pulling a fresh match for you...",
         "step2_location": "📍 <b>Step 2 of 3:</b> Where are you looking for full-time roles?",
@@ -172,6 +188,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "cv_education": "🎓 <b>Pendidikan:</b> {degree}{grad}",
         "cv_roles": "🎯 <b>Posisi yang Cocok:</b> {roles}",
         "cv_skills": "🛠 <b>Skill Utama:</b> {skills}",
+        "cv_major": "📚 <b>Jurusan:</b> {major}",
+        "cv_gpa": " · IPK {gpa}",
+        "cv_certs": "📜 <b>Sertifikasi:</b> {certs}",
         "cv_confirm": "Sudah sesuai?",
         "cv_default_roles": "Fresh Graduate (Umum)",
         "cv_default_skills": "Belum tercantum jelas",
@@ -221,12 +240,12 @@ STRINGS: dict[str, dict[str, str]] = {
             "Aku <b>Agen Loker Full-Time untuk Fresh Graduate</b> di <b>Indonesia (Jabodetabek) & SEA</b>.\n"
             "• Hanya lowongan <b>full-time 0–2 tahun pengalaman</b> yang sudah diverifikasi (tanpa magang atau loker \"entry-level\" palsu)\n"
             "• Dicocokkan langsung dengan CV kamu + sesuaikan CV & pesan ke HR dalam 1 klik\n\n"
-            "📄 <b>Langkah 1 dari 3:</b> Kirim <b>CV kamu (PDF atau DOCX)</b> di sini untuk mulai.\n\n"
+            "📄 <b>Langkah 1 dari 3:</b> Kirim <b>CV kamu (PDF, DOCX, atau foto)</b> di sini untuk mulai.\n\n"
             "🇬🇧 Prefer English? Type /lang"
         ),
-        "need_cv_first": "Kirim CV kamu (PDF atau DOCX) dulu ya, biar aku bisa carikan lowongan yang sesuai dengan latar belakangmu!",
+        "need_cv_first": "Kirim CV kamu (PDF, DOCX, atau foto) dulu ya, biar aku bisa carikan lowongan yang sesuai dengan latar belakangmu!",
         "caught_up": "Semua lowongan sudah kamu lihat — belum ada lowongan fresh graduate baru yang cocok. Nanti aku kabari begitu ada yang baru!",
-        "cv_prompt": "Kirim CV terbaru kamu (PDF atau DOCX) di sini, nanti profilmu aku perbarui!",
+        "cv_prompt": "Kirim CV terbaru kamu (PDF, DOCX, atau foto) di sini, nanti profilmu aku perbarui!",
         "settings_prompt": "Kamu cari kerja full-time di mana?",
         "saved_empty": "Belum ada lowongan yang disimpan! Klik 🔖 Simpan di kartu lowongan untuk memantaunya di sini.",
         "saved_header": "<b>🔖 Lowongan Tersimpan & Lamaran Aktif:</b>\n",
@@ -238,14 +257,27 @@ STRINGS: dict[str, dict[str, str]] = {
             "Teman yang bergabung: <b>{count} / 2</b>\n\n"
             "Ajak 2 teman untuk membuka notifikasi instan harian + sesuaikan CV tanpa batas!"
         ),
-        "bad_file": "Upload CV dalam format PDF atau DOCX ya.",
+        "bad_file": "Upload CV dalam format PDF, DOCX, atau foto JPG/PNG yang jelas ya.",
         "reading_cv": "Lagi baca CV kamu dan mencocokkan posisi yang sesuai...",
         "cv_unreadable": (
             "Aku nggak bisa membaca teks dari file itu (mungkin PDF hasil scan/gambar). "
             "Coba upload PDF berbasis teks atau DOCX ya!"
         ),
+        "cv_err_too_large": "Ukuran file lebih dari 5 MB 😅 Kirim CV yang lebih kecil ya (export ulang PDF-nya atau kompres dulu).",
+        "cv_err_unsupported_type": "Aku bisa membaca CV dalam format <b>PDF</b>, <b>DOCX</b>, atau <b>foto JPG/PNG</b>. Kirim salah satunya ya.",
+        "cv_err_invalid_magic": (
+            "Isi file ini nggak sesuai dengan format/ekstensinya (misalnya file yang di-rename). "
+            "Coba export ulang CV kamu sebagai PDF atau DOCX asli ya."
+        ),
+        "cv_err_encrypted_pdf": "PDF ini dikunci password 🔒 Hapus password-nya dulu lalu kirim lagi ya.",
+        "cv_err_corrupted_file": "File ini sepertinya rusak dan nggak bisa aku buka. Coba export ulang CV kamu lalu kirim lagi ya.",
+        "cv_err_empty_cv": (
+            "Aku nggak menemukan teks CV di file itu. Coba kirim PDF berbasis teks atau DOCX, "
+            "atau foto CV yang lebih tajam dan terang ya."
+        ),
+        "cv_err_generic": "Ada kendala saat membaca CV kamu. Coba lagi sebentar lagi ya.",
         "roles_updated": "Posisi incaran kamu sudah diperbarui! 📍 Selanjutnya: kamu mau kerja di mana?",
-        "awaiting_cv_text": "Kirim CV kamu dalam bentuk file PDF atau DOCX di sini, nanti aku siapkan lowongan yang cocok otomatis!",
+        "awaiting_cv_text": "Kirim CV kamu dalam bentuk PDF, DOCX, atau foto di sini, nanti aku siapkan lowongan yang cocok otomatis!",
         "help_text": "Ketik /match untuk lowongan baru, /saved untuk cek lamaranmu, /cv untuk perbarui CV, atau /lang untuk ganti bahasa.",
         "cv_refreshed": "CV sudah diperbarui! Aku carikan lowongan baru untukmu...",
         "step2_location": "📍 <b>Langkah 2 dari 3:</b> Kamu cari kerja full-time di mana?",

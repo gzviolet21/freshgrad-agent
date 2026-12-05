@@ -4,21 +4,19 @@ import re
 from pydantic import BaseModel, Field
 
 from app.ai.client import AIClient
-from app.ai.cv_parser import _KNOWN_SKILLS
+from app.ai.cv_parser import find_known_skills
 from app.ai.id_extract import extract_salary_text, fill_salary_and_deadline
 from app.ingestion.dedup import union_skills
 from app.models import Job
 
 
 def extract_skills_from_text(text: str, max_skills: int = 10) -> list[str]:
-    """Fast taxonomy-based skill extraction for live ATS job descriptions."""
-    lower = text.lower()
-    found = [
-        skill
-        for skill in _KNOWN_SKILLS
-        if re.search(rf"(?<!\w){re.escape(skill.lower())}(?!\w)", lower)
-    ]
-    return found[:max_skills]
+    """Fast taxonomy-based skill extraction for live ATS job descriptions.
+
+    Shares the CV parser's taxonomy + Indonesian aliases (``K3`` -> ``HSE / K3``,
+    ``pengadaan`` -> ``Procurement``) so CV and JD skills land on the same canonical names.
+    """
+    return find_known_skills(text, max_skills)
 
 
 class JobClassification(BaseModel):
