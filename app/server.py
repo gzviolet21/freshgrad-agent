@@ -117,6 +117,12 @@ def create_app(
     async def stats() -> dict[str, object]:
         return database.get_stats()
 
+    @app.get("/api/metrics", dependencies=[Depends(require_admin)])
+    async def metrics(
+        days: int = Query(default=30, ge=1, le=365, description="Lookback window in days"),
+    ) -> dict[str, object]:
+        return database.get_match_metrics(days=days)
+
     @app.post("/api/ingest", dependencies=[Depends(require_admin)])
     async def trigger_ingest(
         include_seed: bool = True,

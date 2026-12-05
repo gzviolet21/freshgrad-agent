@@ -47,6 +47,7 @@ def test_server_ingest_stats_and_tracked_redirect(tmp_path) -> None:
 
 ADMIN_ROUTES = [
     ("get", "/api/stats"),
+    ("get", "/api/metrics"),
     ("post", "/api/ingest?include_seed=true&include_live_ats=false"),
     ("get", "/health/ai"),
 ]
@@ -130,3 +131,73 @@ def test_settings_reads_admin_token_from_env(monkeypatch) -> None:
     assert s.admin_api_token == "from-env"
     assert s.has_admin_token
     assert not Settings(_env_file=None, admin_api_token="").has_admin_token
+
+
+def test_api_metrics_reports_source_conversion_blocked_keywords_and_cooldowns(tmp_path) -> None:
+    from app.models import Job
+
+    client, db = _client(tmp_path)
+    user, _ = db.get_or_create_user("101", name="Azmi")
+    db.update_user(user.id, negative_keywords=["sales executive", "canvassing"])
+
+    j1, _ = db.upsert_job(
+        Job(
+            external_id="k-1",
+            source="kalibrr:id",
+            title="Process Engineer",
+            company="PT Karya",
+            location="Jakarta",
+            country="Indonesia",
+            apply_url="https://example.com/1",
+        )
+    )
+    j2, _ = db.upsert_job(
+        Job(
+            external_id="k-2",
+            source="kalibrr:id",
+            title="Sales Executive",
+            company="PT Jual",
+            location="Jakarta",
+            country="Indonesia",
+            apply_url="https://example.com/2",
+        )
+    )
+    j3, _ = db.upsert_job(
+        Job(
+            external_id="f-1",
+            source="fantastic:workday",
+            title="Graduate Engineer",
+            company="Shell",
+            location="Jakarta",
+            country="Indonesia",
+            apply_url="https://example.com/3",
+        )
+    )
+    assert j1.id and j2.id and j3.id
+
+    db.create_match(user.id, j1.id, 0.90, ["Great fit"])
+    db.update_match_status(user.id, j1.id, "saved")
+    db.create_match(user.id, j2.id, 0.74, ["Okay"])
+    db.update_match_status(user.id, j2.id, "dismissed")
+    db.create_match(user.id, j3.id, 0.86, ["Great fit"])
+    db.update_match_status(user.id, j3.id, "applied")
+    db.mark_source_run("fantastic:")
+
+    res = client.get("/api/metrics?days=14", headers=AUTH)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["window_days"] == 14
+    assert body["overall"]["matches_total"] == 3
+    assert body["overall"]["saved_or_applied"] == 2
+    assert body["overall"]["dismissed"] == 1
+    assert body["overall"]["positive_rate_pct"] == 66.7
+
+    by_fam = {row["source_family"]: row for row in body["by_source_family"]}
+    assert by_fam["kalibrr"]["active_jobs"] == 2
+    assert by_fam["kalibrr"]["positive_rate_pct"] == 50.0
+    assert by_fam["fantastic"]["active_jobs"] == 1
+    assert by_fam["fantastic"]["positive_rate_pct"] == 100.0
+
+    blocked = {row["keyword"]: row["users"] for row in body["top_blocked_keywords"]}
+    assert blocked == {"sales executive": 1, "canvassing": 1}
+    assert "fantastic:" in body["quota_source_last_runs"]

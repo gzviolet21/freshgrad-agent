@@ -899,3 +899,127 @@ class Database:
             "clicks_total": clicks_total,
             "click_through_rate_pct": ctr,
         }
+
+    def get_match_metrics(self, days: int = 30) -> dict[str, object]:
+        """Match quality telemetry: save/apply vs dismiss rates per source family, blocked keywords, cooldowns."""
+        from collections import Counter
+
+        cutoff = _to_iso(_utcnow() - timedelta(days=max(1, days)))
+        with self._conn() as conn:
+            active_rows = conn.execute(
+                """
+                SELECT source, COUNT(*) AS cnt
+                FROM jobs
+                WHERE is_fresh_grad = 1 AND max_yoe <= 2
+                GROUP BY source
+                """
+            ).fetchall()
+
+            match_rows = conn.execute(
+                """
+                SELECT j.source, m.status, m.score
+                FROM matches m
+                JOIN jobs j ON j.id = m.job_id
+                WHERE m.created_at >= ?
+                """,
+                (cutoff,),
+            ).fetchall()
+
+            neg_rows = conn.execute(
+                "SELECT negative_keywords FROM users WHERE negative_keywords IS NOT NULL AND negative_keywords != '[]'"
+            ).fetchall()
+
+            run_rows = conn.execute(
+                "SELECT source_prefix, last_run_at FROM source_runs ORDER BY source_prefix"
+            ).fetchall()
+
+        def _family(src: str) -> str:
+            return src.split(":", 1)[0] if ":" in src else src
+
+        active_by_family: Counter[str] = Counter()
+        for r in active_rows:
+            active_by_family[_family(r["source"])] += int(r["cnt"])
+
+        stats_by_family: dict[str, dict[str, float]] = {}
+        overall_total = 0
+        overall_pos = 0
+        overall_dismissed = 0
+        overall_pending = 0
+        overall_score_sum = 0.0
+
+        for r in match_rows:
+            fam = _family(r["source"])
+            bucket = stats_by_family.setdefault(
+                fam, {"sent": 0, "pos": 0, "dismissed": 0, "score_sum": 0.0}
+            )
+            status = r["status"]
+            score = float(r["score"] or 0.0)
+            bucket["sent"] += 1
+            bucket["score_sum"] += score
+            overall_total += 1
+            overall_score_sum += score
+
+            if status in ("saved", "applied", "interviewing"):
+                bucket["pos"] += 1
+                overall_pos += 1
+            elif status == "dismissed":
+                bucket["dismissed"] += 1
+                overall_dismissed += 1
+            else:
+                overall_pending += 1
+
+        all_families = set(active_by_family.keys()) | set(stats_by_family.keys())
+        by_source_family: list[dict[str, object]] = []
+        for fam in all_families:
+            b = stats_by_family.get(fam, {"sent": 0, "pos": 0, "dismissed": 0, "score_sum": 0.0})
+            sent = int(b["sent"])
+            pos = int(b["pos"])
+            dis = int(b["dismissed"])
+            rated = pos + dis
+            by_source_family.append(
+                {
+                    "source_family": fam,
+                    "active_jobs": active_by_family.get(fam, 0),
+                    "matches_sent": sent,
+                    "saved_or_applied": pos,
+                    "dismissed": dis,
+                    "positive_rate_pct": round((pos / rated) * 100, 1) if rated else None,
+                    "dismiss_rate_pct": round((dis / sent) * 100, 1) if sent else 0.0,
+                    "avg_score": round(b["score_sum"] / sent, 3) if sent else None,
+                }
+            )
+        by_source_family.sort(
+            key=lambda x: (-int(x["matches_sent"]), -int(x["active_jobs"]), str(x["source_family"]))
+        )
+
+        kw_counts: Counter[str] = Counter()
+        for r in neg_rows:
+            try:
+                kws = json.loads(r["negative_keywords"] or "[]")
+            except Exception:
+                kws = []
+            if isinstance(kws, list):
+                for kw in kws:
+                    clean = str(kw).strip().lower()
+                    if clean:
+                        kw_counts[clean] += 1
+
+        overall_rated = overall_pos + overall_dismissed
+        return {
+            "window_days": max(1, days),
+            "overall": {
+                "matches_total": overall_total,
+                "saved_or_applied": overall_pos,
+                "dismissed": overall_dismissed,
+                "pending": overall_pending,
+                "positive_rate_pct": round((overall_pos / overall_rated) * 100, 1) if overall_rated else None,
+                "save_rate_pct": round((overall_pos / overall_total) * 100, 1) if overall_total else 0.0,
+                "dismiss_rate_pct": round((overall_dismissed / overall_total) * 100, 1) if overall_total else 0.0,
+                "avg_match_score": round(overall_score_sum / overall_total, 3) if overall_total else None,
+            },
+            "by_source_family": by_source_family,
+            "top_blocked_keywords": [
+                {"keyword": kw, "users": cnt} for kw, cnt in kw_counts.most_common(15)
+            ],
+            "quota_source_last_runs": {r["source_prefix"]: r["last_run_at"] for r in run_rows},
+        }
