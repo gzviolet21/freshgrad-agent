@@ -15,11 +15,33 @@ def is_local_url(url: str) -> bool:
     return host in ("", "localhost", "127.0.0.1", "0.0.0.0")
 
 
-def resolve_apply_link(job: Job, user_id: int, public_base_url: str) -> str:
-    """Use direct employer URL when running locally so phones can open it; use tracked short URL in production."""
-    if is_local_url(public_base_url) or not job.short_code:
+def resolve_apply_link(
+    job: Job,
+    user_id: int,
+    public_base_url: str,
+    *,
+    track_clicks: bool = False,
+) -> str:
+    """Return direct employer/job-site URL by default for maximum user trust.
+
+    Only routes through /j/{short_code} when track_clicks=True and public_base_url is public.
+    """
+    if not track_clicks or is_local_url(public_base_url) or not job.short_code:
         return job.apply_url
     return f"{public_base_url.rstrip('/')}/j/{job.short_code}?u={user_id}"
+
+
+def _compact_company_summary(company: str, summary: str, max_len: int = 90) -> str:
+    text = " ".join((summary or "").split()).strip()
+    if not text:
+        return ""
+    # Avoid repeating the company name if the summary starts with it
+    if company and text.lower().startswith(company.lower()):
+        return ""
+    if len(text) <= max_len:
+        return text
+    cut = text[:max_len].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return f"{cut}…"
 
 
 def _greeting_prefix(lang: Lang = DEFAULT_LANG) -> str:
@@ -61,17 +83,20 @@ def format_match_card_html(
     score: float,
     fit_reasons: list[str],
     public_base_url: str,
+    *,
+    track_clicks: bool = False,
 ) -> str:
     lang = lang_of(user)
     first_name = (user.name or t(lang, "name_fallback")).split()[0]
     pct = max(60, min(99, int(round(score * 100))))
-    apply_link = resolve_apply_link(job, user.id, public_base_url)
+    apply_link = resolve_apply_link(job, user.id, public_base_url, track_clicks=track_clicks)
+    compact_summary = _compact_company_summary(job.company, job.company_summary)
 
     lines = [
         t(lang, "card_header", greeting=_greeting_prefix(lang), name=escape(first_name), pct=pct),
         "",
         f"<b>{escape(job.title)}</b>",
-        f"{escape(job.company)}" + (f" · {escape(job.company_summary)}" if job.company_summary else ""),
+        f"{escape(job.company)}" + (f" · {escape(compact_summary)}" if compact_summary else ""),
         f"📍 {escape(job.location)} · " + t(lang, "card_yoe", min_yoe=job.min_yoe, max_yoe=job.max_yoe),
     ]
     if job.salary_text:

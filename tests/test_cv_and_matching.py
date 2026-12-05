@@ -107,10 +107,14 @@ def test_end_to_end_cv_aligned_matching_and_tailoring(tmp_path) -> None:
     assert any(k in top_job.title.lower() for k in ("engineer", "backend", "full-stack"))
     assert len(reasons) >= 1
 
-    # Verify Telegram card & tailoring formatting
+    # Verify Telegram card & tailoring formatting (defaults to direct employer URL for trust)
     card_html = format_match_card_html(swe_user, top_job, top_score, reasons, "https://bot.example.com")
     assert top_job.company in card_html
-    assert f"/j/{top_job.short_code}" in card_html
+    assert top_job.apply_url in card_html
+    tracked_card_html = format_match_card_html(
+        swe_user, top_job, top_score, reasons, "https://bot.example.com", track_clicks=True
+    )
+    assert f"/j/{top_job.short_code}" in tracked_card_html
 
     tailor = tailor_cv_and_dm(swe_user, swe_cv, top_job, ai)
     assert len(tailor.ats_keywords) >= 1
@@ -175,11 +179,12 @@ def test_skill_extraction_phone_ready_links_and_seed_cleanup(tmp_path) -> None:
         apply_url="https://stripe.com/jobs/listing/grad-swe",
         short_code="abc1234",
     )
-    # Localhost falls back to direct apply_url so phones can open it
+    # Direct employer apply_url is shown by default for trust
     assert resolve_apply_link(job, 1, "http://localhost:8000") == job.apply_url
-    assert resolve_apply_link(job, 1, "http://127.0.0.1:8000") == job.apply_url
-    # Public HTTPS uses tracked short link
-    assert resolve_apply_link(job, 1, "https://bot.example.com") == "https://bot.example.com/j/abc1234?u=1"
+    assert resolve_apply_link(job, 1, "https://bot.example.com") == job.apply_url
+    # Opt-in click tracking uses /j/{code} on public HTTPS (and still falls back on localhost)
+    assert resolve_apply_link(job, 1, "http://localhost:8000", track_clicks=True) == job.apply_url
+    assert resolve_apply_link(job, 1, "https://bot.example.com", track_clicks=True) == "https://bot.example.com/j/abc1234?u=1"
 
     # Demo seed cleanup leaves live jobs intact
     db = Database(tmp_path / "cleanup.db")

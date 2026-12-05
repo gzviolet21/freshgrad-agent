@@ -149,8 +149,17 @@ class TelegramBotService:
         for job, score, reasons in ranked:
             assert job.id is not None
             self.db.create_match(user.id, job.id, score, reasons)
-            apply_link = resolve_apply_link(job, user.id, self.settings.public_base_url)
-            card = format_match_card_html(user, job, score, reasons, self.settings.public_base_url)
+            apply_link = resolve_apply_link(
+                job, user.id, self.settings.public_base_url, track_clicks=self.settings.track_apply_links
+            )
+            card = format_match_card_html(
+                user,
+                job,
+                score,
+                reasons,
+                self.settings.public_base_url,
+                track_clicks=self.settings.track_apply_links,
+            )
             await self.app.bot.send_message(
                 chat_id=chat_id,
                 text=card,
@@ -433,7 +442,9 @@ class TelegramBotService:
         for user, _, job in due:
             try:
                 lang = lang_of(user)
-                apply_link = resolve_apply_link(job, user.id, self.settings.public_base_url)
+                apply_link = resolve_apply_link(
+                    job, user.id, self.settings.public_base_url, track_clicks=self.settings.track_apply_links
+                )
                 await self.app.bot.send_message(
                     chat_id=user.channel_user_id,
                     text=format_reminder_html(job, apply_link, lang),

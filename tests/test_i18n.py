@@ -319,7 +319,7 @@ def test_match_card_indonesian() -> None:
     assert "✅ Terverifikasi 0–1 thn pengalaman" in card
     assert "Ditutup 4 hari lagi" in card
     assert "<b>✨ Kenapa cocok dengan CV kamu:</b>" in card
-    assert "/j/abc1234?u=7" in card
+    assert job.apply_url in card
     for english in ("new match", "YOE verified", "Why it fits", "Closes in"):
         assert english not in card
 

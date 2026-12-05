@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     rapidapi_key: str = ""
 
     public_base_url: str = "http://localhost:8000"
+    track_apply_links: bool = False
     database_path: str = "./data/freshgrad.db"
 
     host: str = "0.0.0.0"
