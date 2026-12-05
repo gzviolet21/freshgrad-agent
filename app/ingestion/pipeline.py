@@ -172,6 +172,7 @@ async def _cli_main() -> None:
     print(f"Fetched total       : {summary.fetched}")
     print(f"Verified 0-2 YOE FG : {summary.accepted_fresh_grad}")
     print(f"Deduped in batch    : {summary.deduped_in_batch}")
+    print(f"Embedded / Cached   : {summary.embedded_new} / {summary.reused_cached_embeddings}")
     print(f"Inserted / Updated  : {summary.inserted} / {summary.updated}")
     print(f"Demo seed cleared   : {summary.seed_cleared}")
     print(f"By country          : {summary.by_country}")

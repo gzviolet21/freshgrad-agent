@@ -42,7 +42,7 @@ _FRESH_GRAD_TITLE_RE = re.compile(
     re.IGNORECASE,
 )
 _YOE_RE = re.compile(
-    r"(?:(\d+)\s*(?:\+|to|sampai|hingga|-|–)?\s*(\d+)?\s*(?:years?|yrs?|tahun|thn)\s+(?:of\s+)?(?:relevant\s+|professional\s+|work\s+)?(?:experience|pengalaman))|(?:pengalaman\s+(?:minimal|min\.?\s*)?(\d+)\s*(?:tahun|thn))",
+    r"(?:(\d+)\s*(?:\+|to|sampai|hingga|-|–)?\s*(\d+)?\s*(?:years?|yrs?|tahun|thn)\s+(?:of\s+)?(?:relevant\s+|professional\s+|work\s+)?(?:experience|pengalaman))|(?:pengalaman\s+(?:kerja\s+)?(?:minimal|min\.?\s*)?(\d+)\s*(?:tahun|thn))",
     re.IGNORECASE,
 )
 
