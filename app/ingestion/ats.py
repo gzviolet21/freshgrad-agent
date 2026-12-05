@@ -530,6 +530,7 @@ async def fetch_all_live_ats_jobs(
         merge_board_queries,
     )
     from app.ingestion.karirhub import fetch_karirhub_id_jobs
+    from app.ingestion.workday import fetch_workday_id_jobs
 
     cfg = settings or get_settings()
     kalibrr_queries = merge_board_queries(DEFAULT_KALIBRR_QUERIES, extra_queries)
@@ -545,6 +546,7 @@ async def fetch_all_live_ats_jobs(
         fetch_kalibrr_id_jobs(queries=kalibrr_queries),
         fetch_dealls_id_jobs(queries=dealls_queries),
         fetch_karirhub_id_jobs(),
+        fetch_workday_id_jobs(),
         return_exceptions=True,
     )
     results: list[Job] = []
