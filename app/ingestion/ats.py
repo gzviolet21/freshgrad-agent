@@ -497,6 +497,9 @@ async def fetch_jsearch_sea_jobs(
 
 async def fetch_all_live_ats_jobs(settings: Optional[Settings] = None) -> list[Job]:
     """Concurrently fetch live SEA & APAC-remote jobs from all configured sources."""
+    # Imported here to avoid a circular import: id_boards reuses this module's normalizers.
+    from app.ingestion.id_boards import fetch_dealls_id_jobs, fetch_kalibrr_id_jobs
+
     cfg = settings or get_settings()
     batches = await asyncio.gather(
         fetch_greenhouse_jobs(),
@@ -506,6 +509,8 @@ async def fetch_all_live_ats_jobs(settings: Optional[Settings] = None) -> list[J
         fetch_remotive_apac_jobs(),
         fetch_adzuna_sg_jobs(cfg),
         fetch_jsearch_sea_jobs(cfg),
+        fetch_kalibrr_id_jobs(),
+        fetch_dealls_id_jobs(),
         return_exceptions=True,
     )
     results: list[Job] = []

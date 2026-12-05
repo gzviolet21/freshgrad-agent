@@ -88,8 +88,13 @@ def heuristic_classify_job(job: Job) -> JobClassification:
                 )
             max_yoe = max(min_yoe, 2)
 
-    is_fg = bool(_FRESH_GRAD_TITLE_RE.search(title)) or (
-        bool(yoe_matches) and min_yoe <= 1 and max_yoe <= 2
+    # Reached only after the intern / senior / 3+ YOE rejections above, so a source
+    # board's own fresh-grad flag can rescue valid Indonesian entry-level titles
+    # ("Community Officer", "Credit Marketing Executive") without weakening filtering.
+    is_fg = (
+        bool(_FRESH_GRAD_TITLE_RE.search(title))
+        or job.fresh_grad_hint
+        or (bool(yoe_matches) and min_yoe <= 1 and max_yoe <= 2)
     )
     no_visa = bool(
         re.search(

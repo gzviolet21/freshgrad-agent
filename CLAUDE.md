@@ -24,6 +24,7 @@ app/
 │   └── matcher.py         # Hard filters (Jabodetabek/ID/visa/0-2 YOE) + vector/skill ranking + CV tailoring & DM
 ├── ingestion/
 │   ├── ats.py             # Concurrent fetchers: JSearch v5 (/search-v2), Greenhouse, Lever, Ashby, Jobicy, Remotive, Adzuna
+│   ├── id_boards.py       # Indonesian boards: Kalibrr + Dealls public JSON APIs (no quota, Jabodetabek-heavy)
 │   ├── seed_sea.py        # Fallback curated dataset (auto-cleared once live jobs ingest)
 │   └── pipeline.py        # Ingestion orchestrator + CLI (`python -m app.ingestion.pipeline --live`)
 ├── channels/
@@ -57,6 +58,19 @@ app/
 - **RapidAPI JSearch (`v5`)**:
   - Endpoint is `GET https://jsearch.p.rapidapi.com/search-v2` (NOT `/search`), and jobs live at `response["data"]["jobs"]`.
   - For **`country="id"`** (Indonesia), you **MUST** set `language="id"` and **OMIT** `employment_types="FULLTIME"` and `job_requirements` — otherwise Google for Jobs Indonesia returns `0` results. Our local classifier in `app/ai/classifier.py` handles `magang` / `0–2 YOE` filtering instead.
+- **Kalibrr (`https://www.kalibrr.com/kjs/job_board/search`)**:
+  - Params: `country=Indonesia`, `text=<keyword>`, `limit` (100 is fine), `offset` for paging. Jobs live at `response["jobs"]`.
+  - `work_experience` is a **coded band**, not a year count: `100` = fresh grad/<1yr, `200` = 1–2 yrs, `300` = 2–4 yrs. We drop anything `> 200`.
+  - `tenure` must be `"Full time"` (other values: `Contractual`, `Part time`, `Internship/OJT`).
+  - `apply_redirect_url` is often empty — fall back to `https://www.kalibrr.com/c/{company.code}/jobs/{id}/{slug}` (verified 200).
+  - `is_open_to_fresh_grads` is gold: it sets `Job.fresh_grad_hint` so the classifier keeps valid Indonesian titles (`Community Officer`) that our regex taxonomy doesn't know.
+- **Dealls (`https://api.sejutacita.id/v1/explore-job/job`)**:
+  - Note the host is **`api.sejutacita.id`** (Dealls' former name) — `api.dealls.com` does not resolve.
+  - `employmentTypes` is **case-sensitive**: use `fullTime` (NOT `FULLTIME`). Valid values: `fullTime, partTime, internship, contract, freelance, projectBased, volunteer, temporary`.
+  - `limit` is hard-capped at **55**; page with `page=1..N`. Free-text search is `search=` (`q`/`keyword` are silently ignored).
+  - The list endpoint returns **no job description** and there is no public detail endpoint, so we synthesize a description from `skills[]`, `salaryRange`, `workplaceType`, and company benefits.
+  - Apply URL is `https://dealls.com/loker/{slug}`.
+- **Glints**: skipped on purpose — `glints.com/api/**` sits behind a WAF that returns an HTML `Glints - Firewall` page to non-browser clients.
 - **Telegram Inline URL Buttons**:
   - Telegram rejects `http://localhost:...` URLs in `InlineKeyboardButton(url=...)`. `resolve_apply_link()` in `app/channels/base.py` automatically returns the direct employer `apply_url` when `PUBLIC_BASE_URL` is local, and switches to `/j/{short_code}?u={user_id}` when deployed on HTTPS.
 

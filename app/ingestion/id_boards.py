@@ -1,0 +1,431 @@
+"""Direct fetchers for Indonesian job boards (Kalibrr + Dealls).
+
+These boards are the highest-volume source of genuine Jabodetabek fresh-grad roles
+(Tech, Data, MT/ODP, Finance, Ops, Marketing) and — unlike RapidAPI JSearch — they
+have no free-tier quota, so they keep the beta funnel full on their own.
+
+Both endpoints are the public, unauthenticated JSON APIs that the boards' own web
+front-ends call, so no scraping or credentials are involved:
+  * Kalibrr: GET https://www.kalibrr.com/kjs/job_board/search  (text search + offset paging)
+  * Dealls : GET https://api.sejutacita.id/v1/explore-job/job   (employmentTypes + page paging)
+
+Glints was evaluated and deliberately skipped: `glints.com/api/**` sits behind a
+WAF that returns an HTML "Glints - Firewall" interstitial to non-browser clients.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timezone
+from typing import Any, Iterable, Optional
+
+import httpx
+
+from app.ingestion.ats import _detect_country, _is_sea_relevant, _strip_html
+from app.models import Job
+
+logger = logging.getLogger(__name__)
+
+KALIBRR_SEARCH_URL = "https://www.kalibrr.com/kjs/job_board/search"
+DEALLS_SEARCH_URL = "https://api.sejutacita.id/v1/explore-job/job"
+
+# Both boards reject obvious bot clients; a plain browser UA is enough.
+_BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/125.0 Safari/537.36"
+    ),
+    "Accept": "application/json, text/plain, */*",
+}
+
+# Kalibrr encodes required experience as a coded band rather than a number:
+# 100 = fresh grad / less than a year, 200 = 1-2 years, 300 = 2-4 years, 400+ = more.
+# Anything above 200 would break our 0-2 YOE promise.
+_KALIBRR_FRESH_GRAD_EXPERIENCE = 100
+_KALIBRR_MAX_EXPERIENCE = 200
+
+# Kalibrr `tenure` values include "Full time", "Contractual", "Part time", "Internship/OJT".
+_FULL_TIME_TENURES = {"full time", "fulltime", "full-time"}
+
+# Kalibrr's text search is keyword-based, so we sweep the role families a
+# Jabodetabek fresh grad actually applies to instead of one generic query.
+DEFAULT_KALIBRR_QUERIES: tuple[str, ...] = (
+    "fresh graduate",
+    "management trainee",
+    "officer development program",
+    "junior staff",
+    "data analyst",
+    "software engineer",
+    "finance accounting staff",
+    "marketing admin",
+)
+
+# Dealls' `search` param matches narrowly, so we mostly page the full-time feed
+# (which is already Indonesia-only) and add a few high-signal keyword sweeps.
+DEFAULT_DEALLS_QUERIES: tuple[str, ...] = (
+    "",  # broad full-time feed
+    "fresh graduate",
+    "management trainee",
+    "junior",
+    "staff",
+)
+
+_DEALLS_PAGE_SIZE = 50  # API hard-caps `limit` at 55
+_DEALLS_MAX_PAGES = 4
+
+
+def _parse_iso_datetime(raw: Optional[str]) -> Optional[datetime]:
+    """Parse the ISO-8601 timestamps both boards emit (``+00:00`` and ``Z`` forms)."""
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _format_idr(amount: float) -> str:
+    """Render 6000000 as ``Rp 6.000.000`` (Indonesian thousands separator)."""
+    return "Rp " + f"{int(amount):,}".replace(",", ".")
+
+
+def _format_salary_range(
+    minimum: Any, maximum: Any, currency: str = "IDR", interval: str = "month"
+) -> str:
+    """Build a display salary from a board's structured min/max fields."""
+    try:
+        low = float(minimum) if minimum else 0.0
+        high = float(maximum) if maximum else 0.0
+    except (TypeError, ValueError):
+        return ""
+    if low <= 0 and high <= 0:
+        return ""
+
+    period = f"/{interval}" if interval else ""
+    if (currency or "IDR").upper() == "IDR":
+        if low > 0 and high > low:
+            return f"{_format_idr(low)} – {_format_idr(high)}{period}"
+        return f"{_format_idr(high or low)}{period}"
+
+    cur = (currency or "").upper()
+    if low > 0 and high > low:
+        return f"{cur} {int(low):,} – {int(high):,}{period}".strip()
+    return f"{cur} {int(high or low):,}{period}".strip()
+
+
+# ---------------------------------------------------------------------------
+# Kalibrr
+# ---------------------------------------------------------------------------
+
+
+def kalibrr_item_to_job(item: dict[str, Any]) -> Optional[Job]:
+    """Normalize one Kalibrr `job_board/search` result into a Job (None if unusable)."""
+    job_id = item.get("id")
+    title = (item.get("name") or "").strip()
+    if not job_id or not title:
+        return None
+
+    # Full-time only — this product never surfaces contract/part-time/OJT roles.
+    tenure = (item.get("tenure") or "").strip().lower()
+    if tenure and tenure not in _FULL_TIME_TENURES:
+        return None
+
+    # Drop roles whose own experience band already exceeds 0-2 YOE.
+    experience = item.get("work_experience")
+    if isinstance(experience, (int, float)) and experience > _KALIBRR_MAX_EXPERIENCE:
+        return None
+
+    company = item.get("company") or item.get("company_info") or {}
+    company_name = (item.get("company_name") or "").strip() or "Employer"
+    company_code = (company.get("code") or "").strip()
+
+    # Kalibrr posts either an external redirect or its own hosted application page.
+    apply_url = (item.get("apply_redirect_url") or "").strip()
+    if not apply_url:
+        slug = (item.get("slug") or "").strip()
+        if not company_code or not slug:
+            return None
+        apply_url = f"https://www.kalibrr.com/c/{company_code}/jobs/{job_id}/{slug}"
+
+    address = (item.get("google_location") or {}).get("address_components") or {}
+    city = (address.get("city") or "").strip()
+    region = (address.get("region") or "").strip()
+    location = ", ".join(part for part in (city, region) if part) or "Indonesia"
+
+    is_remote = bool(item.get("is_work_from_home"))
+    if not _is_sea_relevant(location, is_remote):
+        return None
+
+    description = _strip_html(item.get("description") or "")
+    qualifications = _strip_html(item.get("qualifications") or "")
+    if qualifications:
+        description = f"{description}\n\nQualifications: {qualifications}".strip()
+
+    company_summary = _strip_html(company.get("description") or "")[:300]
+
+    salary_text = ""
+    if item.get("salary_shown"):
+        salary_text = _format_salary_range(
+            item.get("base_salary"),
+            item.get("maximum_salary"),
+            item.get("salary_currency") or "IDR",
+            item.get("salary_interval") or "month",
+        )
+
+    fresh_grad_hint = bool(item.get("is_open_to_fresh_grads")) or (
+        isinstance(experience, (int, float)) and experience <= _KALIBRR_FRESH_GRAD_EXPERIENCE
+    )
+
+    return Job(
+        external_id=str(job_id),
+        source="kalibrr:id",
+        title=title,
+        company=company_name,
+        company_summary=company_summary,
+        location=location,
+        country=_detect_country(location) or "Indonesia",
+        is_remote=is_remote,
+        min_yoe=0,
+        max_yoe=1 if fresh_grad_hint else 2,
+        fresh_grad_hint=fresh_grad_hint,
+        salary_text=salary_text,
+        deadline_at=_parse_iso_datetime(item.get("application_end_date")),
+        apply_url=apply_url,
+        description_text=description[:6000],
+    )
+
+
+async def _fetch_kalibrr_page(
+    client: httpx.AsyncClient, query: str, offset: int, limit: int
+) -> list[Job]:
+    params = {
+        "country": "Indonesia",
+        "limit": str(limit),
+        "offset": str(offset),
+        "sort_direction": "DESC",
+    }
+    if query:
+        params["text"] = query
+    try:
+        resp = await client.get(KALIBRR_SEARCH_URL, params=params)
+        if resp.status_code != 200:
+            logger.warning(
+                "Kalibrr query '%s' (offset %d) returned HTTP %s", query, offset, resp.status_code
+            )
+            return []
+        items = resp.json().get("jobs") or []
+    except Exception as exc:
+        logger.warning("Kalibrr query '%s' (offset %d) failed: %s", query, offset, exc)
+        return []
+
+    jobs: list[Job] = []
+    for item in items:
+        try:
+            job = kalibrr_item_to_job(item)
+        except Exception as exc:  # a single malformed posting must not kill the sweep
+            logger.debug("Skipped malformed Kalibrr item: %s", exc)
+            continue
+        if job is not None:
+            jobs.append(job)
+    return jobs
+
+
+async def fetch_kalibrr_id_jobs(
+    queries: Iterable[str] = DEFAULT_KALIBRR_QUERIES,
+    pages: int = 2,
+    limit: int = 100,
+    timeout: float = 25.0,
+) -> list[Job]:
+    """Fetch Indonesian (Jabodetabek-first) full-time 0-2 YOE roles from Kalibrr."""
+    requests = [
+        (query, page * limit) for query in queries for page in range(max(1, pages))
+    ]
+    async with httpx.AsyncClient(
+        timeout=timeout, headers=_BROWSER_HEADERS, follow_redirects=True
+    ) as client:
+        batches = await asyncio.gather(
+            *[_fetch_kalibrr_page(client, q, offset, limit) for q, offset in requests],
+            return_exceptions=True,
+        )
+
+    jobs: list[Job] = []
+    for batch in batches:
+        if isinstance(batch, list):
+            jobs.extend(batch)
+        else:
+            logger.warning("Kalibrr page error: %s", batch)
+    logger.info("Kalibrr: %d full-time Indonesian candidate roles fetched", len(jobs))
+    return jobs
+
+
+# ---------------------------------------------------------------------------
+# Dealls (api.sejutacita.id)
+# ---------------------------------------------------------------------------
+
+
+def dealls_item_to_job(item: dict[str, Any]) -> Optional[Job]:
+    """Normalize one Dealls `explore-job/job` doc into a Job (None if unusable)."""
+    job_id = item.get("id")
+    title = (item.get("role") or "").strip()
+    if not job_id or not title:
+        return None
+    if item.get("status") and item.get("status") != "active":
+        return None
+    if item.get("deletedAt"):
+        return None
+
+    # Full-time only; Dealls tags freelance/internship/contract on the same feed.
+    employment_types = {str(t).lower() for t in (item.get("employmentTypes") or [])}
+    if employment_types and "fulltime" not in employment_types:
+        return None
+
+    company = item.get("company") or {}
+    company_name = (company.get("name") or "").strip() or "Employer"
+
+    city = ((item.get("city") or {}).get("name") or "").strip()
+    country_name = ((item.get("country") or {}).get("name") or "Indonesia").strip()
+    location = ", ".join(part for part in (city, country_name) if part) or "Indonesia"
+
+    workplace = str(item.get("workplaceType") or "").lower()
+    is_remote = workplace == "remote"
+    if not _is_sea_relevant(location, is_remote):
+        return None
+
+    apply_url = (item.get("externalPlatformApplyUrl") or "").strip()
+    if not apply_url:
+        slug = (item.get("slug") or "").strip()
+        if not slug:
+            return None
+        apply_url = f"https://dealls.com/loker/{slug}"
+
+    skills = [
+        (s.get("name") or "").strip()
+        for s in (item.get("skills") or [])
+        if isinstance(s, dict) and (s.get("name") or "").strip()
+    ][:10]
+
+    salary_range = item.get("salaryRange") or {}
+    salary_text = _format_salary_range(
+        salary_range.get("start"), salary_range.get("end"), "IDR", "month"
+    )
+
+    insight = company.get("insight") or {}
+    benefits = [str(b).strip() for b in (insight.get("benefits") or []) if str(b).strip()]
+    sector = (company.get("sector") or "").strip()
+
+    # The public list endpoint carries no job description, so we synthesize one from
+    # the structured fields it *does* return. This keeps skill extraction and the
+    # CV-similarity embedding meaningful instead of title-only.
+    description_parts = [
+        f"{title} at {company_name}" + (f" ({sector})" if sector else "") + ".",
+        f"Location: {location}. Work arrangement: {workplace or 'on-site'}. Full-time role.",
+    ]
+    if skills:
+        description_parts.append(f"Required skills: {', '.join(skills)}.")
+    if salary_text:
+        description_parts.append(f"Salary: {salary_text}.")
+    if benefits:
+        description_parts.append(f"Benefits: {', '.join(benefits[:6])}.")
+    description_parts.append("Full posting details are available on the Dealls listing page.")
+
+    return Job(
+        external_id=str(job_id),
+        source="dealls:id",
+        title=title,
+        company=company_name,
+        company_summary=sector,
+        location=location,
+        country=_detect_country(location) or "Indonesia",
+        is_remote=is_remote,
+        salary_text=salary_text,
+        apply_url=apply_url,
+        description_text=" ".join(description_parts)[:6000],
+        skills_required=skills,
+    )
+
+
+async def _fetch_dealls_page(
+    client: httpx.AsyncClient, query: str, page: int, limit: int
+) -> list[Job]:
+    params = {
+        "limit": str(limit),
+        "page": str(page),
+        "employmentTypes": "fullTime",  # API is case-sensitive: fullTime, not FULLTIME
+    }
+    if query:
+        params["search"] = query
+    try:
+        resp = await client.get(DEALLS_SEARCH_URL, params=params)
+        if resp.status_code != 200:
+            logger.warning(
+                "Dealls query '%s' (page %d) returned HTTP %s", query, page, resp.status_code
+            )
+            return []
+        payload = resp.json().get("data") or {}
+        items = payload.get("docs") or []
+    except Exception as exc:
+        logger.warning("Dealls query '%s' (page %d) failed: %s", query, page, exc)
+        return []
+
+    jobs: list[Job] = []
+    for item in items:
+        try:
+            job = dealls_item_to_job(item)
+        except Exception as exc:
+            logger.debug("Skipped malformed Dealls item: %s", exc)
+            continue
+        if job is not None:
+            jobs.append(job)
+    return jobs
+
+
+async def fetch_dealls_id_jobs(
+    queries: Iterable[str] = DEFAULT_DEALLS_QUERIES,
+    pages: int = _DEALLS_MAX_PAGES,
+    limit: int = _DEALLS_PAGE_SIZE,
+    timeout: float = 25.0,
+) -> list[Job]:
+    """Fetch Indonesian full-time roles from Dealls' public explore-job API."""
+    query_list = list(queries)
+    # Only the broad feed is deep enough to page; keyword searches return few hits.
+    requests = [
+        (query, page)
+        for query in query_list
+        for page in range(1, (max(1, pages) if not query else 2) + 1)
+    ]
+    async with httpx.AsyncClient(
+        timeout=timeout, headers=_BROWSER_HEADERS, follow_redirects=True
+    ) as client:
+        batches = await asyncio.gather(
+            *[_fetch_dealls_page(client, q, page, limit) for q, page in requests],
+            return_exceptions=True,
+        )
+
+    jobs: list[Job] = []
+    for batch in batches:
+        if isinstance(batch, list):
+            jobs.extend(batch)
+        else:
+            logger.warning("Dealls page error: %s", batch)
+    logger.info("Dealls: %d full-time Indonesian candidate roles fetched", len(jobs))
+    return jobs
+
+
+async def fetch_all_id_board_jobs() -> list[Job]:
+    """Concurrently fetch Kalibrr + Dealls Indonesian roles."""
+    batches = await asyncio.gather(
+        fetch_kalibrr_id_jobs(),
+        fetch_dealls_id_jobs(),
+        return_exceptions=True,
+    )
+    jobs: list[Job] = []
+    for batch in batches:
+        if isinstance(batch, list):
+            jobs.extend(batch)
+        else:
+            logger.warning("Indonesian board source error: %s", batch)
+    return jobs

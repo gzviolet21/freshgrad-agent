@@ -10,7 +10,7 @@ A **CV-aligned, Telegram-first AI career agent** for fresh graduates seeking ful
   - `⚡ Tailor CV & DM` — generates ATS keywords, 3 bullet rewrites, and a concise recruiter cold DM.
   - `🔖 Save` — adds to `/saved` pipeline and triggers automatic **48-hour deadline reminders**.
   - `👍 More` / `👎 Not for me` — instant next match or preference refinement.
-- **Public ATS + Curated SEA Seeding**: Seeds 12 verified SEA fresh-grad roles on first boot and supports live ingestion from Greenhouse, Lever, and Ashby.
+- **Public ATS + Indonesian Board Ingestion**: Seeds 12 verified SEA fresh-grad roles on first boot, then ingests live roles from **Kalibrr** and **Dealls** (quota-free Indonesian boards, Jabodetabek-heavy) alongside Greenhouse, Lever, Ashby, Jobicy, Remotive, Adzuna, and RapidAPI JSearch.
 
 ## Quickstart
 
@@ -39,4 +39,4 @@ A **CV-aligned, Telegram-first AI career agent** for fresh graduates seeking ful
 - `GET /health` — check server, Gemini, and Telegram config status
 - `GET /j/{short_code}?u={user_id}` — tracked redirect to the employer's apply URL
 - `GET /api/stats` — live funnel metrics (CV upload rate, matches sent, saves, CTR)
-- `POST /api/ingest?include_live_ats=true` — run live Greenhouse/Lever/Ashby ingestion for SEA roles
+- `POST /api/ingest?include_live_ats=true` — run live ingestion (Kalibrr, Dealls, Greenhouse, Lever, Ashby, Jobicy, Remotive, JSearch)
