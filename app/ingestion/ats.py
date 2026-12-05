@@ -423,19 +423,14 @@ async def fetch_jsearch_sea_jobs(
         return []
 
     jobs: list[Job] = []
-    # (query, country, language, default_country, use_job_requirements, date_posted)
+    # Keep to 5 high-signal queries (5 credits/day = ~150/month, inside RapidAPI's 200/month free tier).
     # Note: Google for Jobs Indonesia requires language="id" to return results!
     queries = [
-        ("lowongan fresh graduate Jakarta", "id", "id", "Indonesia", False, "week"),
-        ("management trainee Jakarta", "id", "id", "Indonesia", False, "month"),
         ("process engineer chemical engineer fresh graduate Jakarta Cikarang Karawang Cilegon", "id", "id", "Indonesia", False, "week"),
         ("production engineer manufacturing engineer quality control fresh graduate Jakarta Cikarang Karawang", "id", "id", "Indonesia", False, "week"),
         ("supply chain PPIC HSE K3 fresh graduate Jakarta Bekasi Tangerang", "id", "id", "Indonesia", False, "week"),
-        ("junior software engineer Jakarta", "id", "id", "Indonesia", False, "week"),
-        ("fresh graduate data analyst Jakarta", "id", "id", "Indonesia", False, "week"),
-        ("fresh graduate finance accounting Jakarta", "id", "id", "Indonesia", False, "month"),
-        ("lowongan fresh graduate Tangerang Bekasi Depok Bogor", "id", "id", "Indonesia", False, "week"),
-        ("graduate engineer in Singapore", "sg", "", "Singapore", True, "month"),
+        ("management trainee fresh graduate Jakarta", "id", "id", "Indonesia", False, "month"),
+        ("lowongan fresh graduate Jakarta", "id", "id", "Indonesia", False, "week"),
     ]
     headers = {
         "X-RapidAPI-Key": settings.rapidapi_key,
@@ -519,6 +514,7 @@ async def fetch_jsearch_sea_jobs(
 async def fetch_all_live_ats_jobs(
     settings: Optional[Settings] = None,
     extra_queries: Iterable[str] = (),
+    include_jsearch: bool = True,
 ) -> list[Job]:
     """Concurrently fetch live SEA & APAC-remote jobs from all configured sources."""
     # Imported here to avoid a circular import: id_boards reuses this module's normalizers.
@@ -535,20 +531,21 @@ async def fetch_all_live_ats_jobs(
     cfg = settings or get_settings()
     kalibrr_queries = merge_board_queries(DEFAULT_KALIBRR_QUERIES, extra_queries)
     dealls_queries = merge_board_queries(DEFAULT_DEALLS_QUERIES, extra_queries, max_extra=5)
-    batches = await asyncio.gather(
+    tasks = [
         fetch_greenhouse_jobs(),
         fetch_lever_jobs(),
         fetch_ashby_jobs(),
         fetch_jobicy_apac_jobs(),
         fetch_remotive_apac_jobs(),
         fetch_adzuna_sg_jobs(cfg),
-        fetch_jsearch_sea_jobs(cfg),
         fetch_kalibrr_id_jobs(queries=kalibrr_queries),
         fetch_dealls_id_jobs(queries=dealls_queries),
         fetch_karirhub_id_jobs(),
         fetch_workday_id_jobs(),
-        return_exceptions=True,
-    )
+    ]
+    if include_jsearch:
+        tasks.append(fetch_jsearch_sea_jobs(cfg))
+    batches = await asyncio.gather(*tasks, return_exceptions=True)
     results: list[Job] = []
     for batch in batches:
         if isinstance(batch, list):

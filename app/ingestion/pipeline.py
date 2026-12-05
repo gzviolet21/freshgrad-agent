@@ -128,10 +128,30 @@ async def run_ingestion(
     if include_seed:
         raw_jobs.extend(get_sea_seed_jobs())
     if include_live_ats:
+        cfg = settings or get_settings()
         demand_roles = db.list_active_target_roles(limit=8)
         if demand_roles:
             logger.info("Demand-driven ingestion roles: %s", demand_roles)
-        live = await fetch_all_live_ats_jobs(settings=settings, extra_queries=demand_roles)
+
+        include_jsearch = True
+        last_jsearch = db.get_last_source_seen_at("jsearch:")
+        if last_jsearch is not None and cfg.jsearch_interval_hours > 0:
+            from datetime import datetime, timedelta, timezone
+
+            age = datetime.now(timezone.utc) - last_jsearch
+            if age < timedelta(hours=cfg.jsearch_interval_hours):
+                include_jsearch = False
+                logger.info(
+                    "Skipping JSearch (cooldown %dh active; last run %.1fh ago) — free boards still refreshing.",
+                    cfg.jsearch_interval_hours,
+                    age.total_seconds() / 3600.0,
+                )
+
+        live = await fetch_all_live_ats_jobs(
+            settings=cfg,
+            extra_queries=demand_roles,
+            include_jsearch=include_jsearch,
+        )
         raw_jobs.extend(live)
 
     summary = ingest_jobs(db, ai, raw_jobs)

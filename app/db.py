@@ -628,6 +628,15 @@ class Database:
             ).fetchone()
             return int(row[0]) if row else 0
 
+    def get_last_source_seen_at(self, source_prefix: str) -> Optional[datetime]:
+        """Return the most recent ``last_seen_at`` (or ``created_at``) for a source prefix."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT MAX(COALESCE(last_seen_at, created_at)) FROM jobs WHERE source LIKE ?",
+                (f"{source_prefix}%",),
+            ).fetchone()
+        return _from_iso(row[0]) if row and row[0] else None
+
     def get_cached_embeddings(
         self,
     ) -> tuple[dict[tuple[str, str], tuple[int, list[float]]], dict[str, tuple[int, list[float]]]]:

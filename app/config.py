@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     port: int = 8000
 
     ingest_interval_hours: int = 2
+    jsearch_interval_hours: int = 24
     digest_interval_hours: int = 24
     reminder_interval_hours: int = 12
     instant_alert_min_score: float = 0.78

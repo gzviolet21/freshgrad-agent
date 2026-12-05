@@ -281,3 +281,25 @@ def test_incremental_embedding_cache_and_stale_ttl(tmp_path) -> None:
     with db._conn() as conn:
         conn.execute("UPDATE jobs SET last_seen_at = ?", (stale_ts,))
     assert db.list_unmatched_fresh_grad_jobs(user.id) == []
+
+
+
+def test_get_last_source_seen_at_tracks_jsearch_cooldown(tmp_path) -> None:
+    from app.db import Database
+    from app.models import Job
+
+    db = Database(tmp_path / "cooldown.db")
+    assert db.get_last_source_seen_at("jsearch:") is None
+    db.upsert_job(
+        Job(
+            external_id="js-1",
+            source="jsearch:id",
+            title="Process Engineer",
+            company="PT Kimia",
+            location="Jakarta",
+            country="Indonesia",
+            apply_url="https://example.com/js1",
+        )
+    )
+    assert db.get_last_source_seen_at("jsearch:") is not None
+    assert db.get_last_source_seen_at("workday:") is None
