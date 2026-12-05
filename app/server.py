@@ -30,7 +30,52 @@ def create_app(
         return {
             "status": "ok",
             "gemini_live": ai_client.is_live,
+            "gemini_fast_model": cfg.gemini_fast_model,
+            "gemini_embed_model": cfg.gemini_embed_model,
             "telegram_configured": cfg.has_telegram,
+        }
+
+    @app.get("/health/ai")
+    async def health_ai() -> dict[str, object]:
+        """Run a tiny live probe against Gemini generation + embedding models."""
+        if not ai_client.is_live or ai_client._client is None:
+            return {"ok": False, "reason": "GEMINI_API_KEY is not configured"}
+
+        fast_ok = False
+        fast_error = ""
+        embed_ok = False
+        embed_dim = 0
+        embed_error = ""
+
+        try:
+            res = ai_client._client.models.generate_content(
+                model=cfg.gemini_fast_model,
+                contents="Reply with OK",
+            )
+            fast_ok = bool(res.text)
+        except Exception as exc:
+            fast_error = str(exc)[:300]
+
+        try:
+            emb = ai_client._client.models.embed_content(
+                model=cfg.gemini_embed_model,
+                contents="health check",
+            )
+            if emb.embeddings and emb.embeddings[0].values:
+                embed_ok = True
+                embed_dim = len(emb.embeddings[0].values)
+        except Exception as exc:
+            embed_error = str(exc)[:300]
+
+        return {
+            "ok": fast_ok and embed_ok,
+            "fast_model": cfg.gemini_fast_model,
+            "fast_ok": fast_ok,
+            "fast_error": fast_error,
+            "embed_model": cfg.gemini_embed_model,
+            "embed_ok": embed_ok,
+            "embed_dim": embed_dim,
+            "embed_error": embed_error,
         }
 
     @app.get("/j/{short_code}")
