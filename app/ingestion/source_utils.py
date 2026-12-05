@@ -18,8 +18,10 @@ FRESH_GRAD_MAX_YOE = 2
 
 _ID_LOC_RE = re.compile(
     r"\b(indonesia|idn|jakarta|jabodetabek|bogor|depok|tangerang|tangsel|bekasi|bsd|serpong|cikarang|"
-    r"karawaci|karawang|cilegon|serang|purwakarta|bandung|surabaya|sidoarjo|gresik|semarang|"
-    r"yogyakarta|jogja|solo|surakarta|malang|medan|makassar|balikpapan|palembang|batam|bali|denpasar)\b",
+    r"karawaci|karawang|cilegon|serang|purwakarta|bandung|surabaya|sidoarjo|gresik|semarang|jawa\s+tengah|"
+    r"yogyakarta|jogja|yogya|diy|sleman|bantul|kulon\s+progo|gunungkidul|"
+    r"solo|surakarta|soloraya|sukoharjo|karanganyar|boyolali|klaten|sragen|wonogiri|"
+    r"malang|medan|makassar|balikpapan|palembang|batam|bali|denpasar)\b",
     re.IGNORECASE,
 )
 _MT_TITLE_RE = re.compile(r"management\s+trainee", re.IGNORECASE)

@@ -76,8 +76,17 @@ _MAX_YOE = 2
 _JABODETABEK_CITIES = ("JAKARTA", "BOGOR", "DEPOK", "TANGERANG", "BEKASI")
 _MAJOR_ID_CITIES = (
     "BANDUNG", "CIMAHI", "KARAWANG", "PURWAKARTA", "SERANG", "CILEGON",
-    "SURABAYA", "SIDOARJO", "GRESIK", "MALANG", "SEMARANG", "YOGYAKARTA", "SLEMAN",
+    "SURABAYA", "SIDOARJO", "GRESIK", "MALANG", "SEMARANG",
+    "YOGYAKARTA", "SLEMAN", "BANTUL", "KULON PROGO", "GUNUNGKIDUL",
+    "SURAKARTA", "SOLO", "SUKOHARJO", "KARANGANYAR", "BOYOLALI", "KLATEN", "SRAGEN", "WONOGIRI",
     "MEDAN", "MAKASSAR", "DENPASAR", "BADUNG", "BATAM", "PALEMBANG", "BALIKPAPAN",
+)
+DEFAULT_KARIRHUB_REGION_KEYWORDS: tuple[str, ...] = (
+    "Yogyakarta",
+    "Surakarta",
+    "Solo",
+    "Sleman",
+    "Sukoharjo",
 )
 
 # Manual / frontline roles that Karirhub is full of but which don't match a D3/S1 CV.
@@ -332,17 +341,27 @@ async def _get_json(
             return None
 
 
-async def fetch_karirhub_id_jobs(max_pages: int = 12, page_size: int = 50, timeout: float = 25.0) -> list[Job]:
-    """Fetch active full-time D3/S1 0-2 YOE Karirhub roles (Jabodetabek first)."""
+async def fetch_karirhub_id_jobs(
+    max_pages: int = 12,
+    page_size: int = 50,
+    timeout: float = 25.0,
+    region_keywords: tuple[str, ...] = DEFAULT_KARIRHUB_REGION_KEYWORDS,
+    region_pages: int = 2,
+) -> list[Job]:
+    """Fetch active full-time D3/S1 0-2 YOE Karirhub roles (Jabodetabek & Soloraya/DIY)."""
     sem = asyncio.Semaphore(6)
     now = datetime.now(timezone.utc)
     async with httpx.AsyncClient(timeout=timeout, headers=_HEADERS, follow_redirects=True) as client:
-        pages = await asyncio.gather(
-            *(
-                _get_json(client, sem, KARIRHUB_LIST_URL, {"limit": page_size, "page": p})
-                for p in range(1, max_pages + 1)
-            )
-        )
+        list_calls = [
+            _get_json(client, sem, KARIRHUB_LIST_URL, {"limit": page_size, "page": p})
+            for p in range(1, max_pages + 1)
+        ]
+        for kw in region_keywords:
+            for p in range(1, region_pages + 1):
+                list_calls.append(
+                    _get_json(client, sem, KARIRHUB_LIST_URL, {"limit": page_size, "page": p, "keyword": kw})
+                )
+        pages = await asyncio.gather(*list_calls)
 
         candidates: dict[str, dict[str, Any]] = {}
         for page in pages:

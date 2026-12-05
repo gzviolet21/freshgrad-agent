@@ -33,7 +33,16 @@ from app.models import Job
 logger = logging.getLogger(__name__)
 
 JOOBLE_SOURCE_PREFIX = "jooble:"
-DEFAULT_JOOBLE_LOCATIONS: tuple[str, ...] = ("Jakarta", "Bekasi", "Tangerang", "Karawang", "Surabaya", "Bandung")
+DEFAULT_JOOBLE_LOCATIONS: tuple[str, ...] = (
+    "Jakarta",
+    "Bekasi",
+    "Tangerang",
+    "Karawang",
+    "Surabaya",
+    "Bandung",
+    "Yogyakarta",
+    "Surakarta",
+)
 DEFAULT_JOOBLE_KEYWORDS: tuple[str, ...] = (
     "fresh graduate",
     "management trainee",

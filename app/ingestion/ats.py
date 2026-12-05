@@ -423,7 +423,7 @@ async def fetch_jsearch_sea_jobs(
         return []
 
     jobs: list[Job] = []
-    # Keep to 5 high-signal queries (5 credits/day = ~150/month, inside RapidAPI's 200/month free tier).
+    # Keep to 6 high-signal queries (6 credits/day = ~180/month, inside RapidAPI's 200/month free tier).
     # Note: Google for Jobs Indonesia requires language="id" to return results!
     queries = [
         ("process engineer chemical engineer fresh graduate Jakarta Cikarang Karawang Cilegon", "id", "id", "Indonesia", False, "week"),
@@ -431,6 +431,7 @@ async def fetch_jsearch_sea_jobs(
         ("supply chain PPIC HSE K3 fresh graduate Jakarta Bekasi Tangerang", "id", "id", "Indonesia", False, "week"),
         ("management trainee fresh graduate Jakarta", "id", "id", "Indonesia", False, "month"),
         ("lowongan fresh graduate Jakarta", "id", "id", "Indonesia", False, "week"),
+        ("lowongan fresh graduate Yogyakarta Solo Surakarta", "id", "id", "Indonesia", False, "week"),
     ]
     headers = {
         "X-RapidAPI-Key": settings.rapidapi_key,

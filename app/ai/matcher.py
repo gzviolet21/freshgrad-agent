@@ -12,6 +12,27 @@ from app.ingestion.dedup import normalize_title
 from app.models import Job, TailoringResult, User, UserCV
 
 
+_SOLO_JOGJA_ALIASES: list[str] = [
+    "solo",
+    "surakarta",
+    "soloraya",
+    "sukoharjo",
+    "karanganyar",
+    "boyolali",
+    "klaten",
+    "sragen",
+    "wonogiri",
+    "yogyakarta",
+    "jogja",
+    "yogya",
+    "diy",
+    "daerah istimewa yogyakarta",
+    "sleman",
+    "bantul",
+    "kulon progo",
+    "gunungkidul",
+]
+
 _LOCATION_ALIASES: dict[str, list[str]] = {
     "jabodetabek": [
         "jabodetabek",
@@ -35,6 +56,11 @@ _LOCATION_ALIASES: dict[str, list[str]] = {
         "cilegon",
         "serang",
     ],
+    "solo/jogja": _SOLO_JOGJA_ALIASES,
+    "solo_jogja": _SOLO_JOGJA_ALIASES,
+    "solo": _SOLO_JOGJA_ALIASES,
+    "jogja": _SOLO_JOGJA_ALIASES,
+    "yogyakarta": _SOLO_JOGJA_ALIASES,
     "indonesia": [
         "indonesia",
         "jabodetabek",
@@ -51,7 +77,10 @@ _LOCATION_ALIASES: dict[str, list[str]] = {
         "serang",
         "bandung",
         "surabaya",
-        "yogyakarta",
+        "semarang",
+        "jawa tengah",
+        "central java",
+        *_SOLO_JOGJA_ALIASES,
         "bali",
         "id",
     ],

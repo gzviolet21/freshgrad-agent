@@ -78,10 +78,13 @@ def _location_keyboard(lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
         [
             [
                 InlineKeyboardButton(t(lang, "btn_loc_jabodetabek"), callback_data="loc:Jabodetabek"),
-                InlineKeyboardButton(t(lang, "btn_loc_indonesia"), callback_data="loc:Indonesia"),
+                InlineKeyboardButton(t(lang, "btn_loc_solo_jogja"), callback_data="loc:Solo/Jogja"),
             ],
             [
+                InlineKeyboardButton(t(lang, "btn_loc_indonesia"), callback_data="loc:Indonesia"),
                 InlineKeyboardButton(t(lang, "btn_loc_remote"), callback_data="loc:Jabodetabek,Remote"),
+            ],
+            [
                 InlineKeyboardButton(t(lang, "btn_loc_sea"), callback_data="loc:SEA,Remote"),
             ],
         ]
@@ -100,7 +103,7 @@ def _visa_keyboard(lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
 MAX_ROLE_PILLS = 5
 
 # Locations where a visa question is pointless for our (Indonesian) users: skip it.
-_NO_VISA_LOCATIONS = {"jabodetabek", "indonesia", "remote"}
+_NO_VISA_LOCATIONS = {"jabodetabek", "solo/jogja", "solo_jogja", "indonesia", "remote"}
 
 
 def _role_options(cv: StructuredCV) -> list[str]:

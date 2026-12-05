@@ -149,7 +149,11 @@ def test_expired_posting_is_rejected():
 def test_non_major_city_is_rejected():
     item = _by_title("Product Specialist")
     assert item["city_name"] == "KOTA SURAKARTA"
-    assert karirhub_item_to_job(item, now=NOW) is None
+    # Surakarta (Solo) is now a supported Soloraya city.
+    assert karirhub_item_to_job(item, now=NOW) is not None
+    # Non-major rural regencies remain filtered out.
+    rural = {**item, "city_name": "KAB. GROBOGAN"}
+    assert karirhub_item_to_job(rural, now=NOW) is None
 
 
 def test_closed_status_or_zero_quota_is_rejected():
@@ -228,10 +232,11 @@ def test_fetch_karirhub_id_jobs_with_mock_transport(monkeypatch):
         lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
     )
 
-    jobs = asyncio.run(karirhub.fetch_karirhub_id_jobs(max_pages=2, page_size=50))
+    jobs = asyncio.run(karirhub.fetch_karirhub_id_jobs(max_pages=2, page_size=50, region_keywords=()))
 
     ids = [j.external_id for j in jobs]
-    assert set(ids) == {ID_PEMASARAN, ID_TEKNIK, ID_TUTOR}
+    surakarta_id = _by_title("Product Specialist")["id"]
+    assert set(ids) == {ID_PEMASARAN, ID_TEKNIK, ID_TUTOR, surakarta_id}
     assert all(j.source == "karirhub:id" for j in jobs)
     # Detail requests are only spent on prefiltered candidates (not on SMA/expired/contract).
     detail_calls = {p.rsplit("/", 1)[-1] for p in requested if "/vacancies/" in p}

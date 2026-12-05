@@ -63,6 +63,8 @@ DEFAULT_KALIBRR_QUERIES: tuple[str, ...] = (
     "production engineer",
     "finance accounting staff",
     "marketing admin",
+    "yogyakarta",
+    "solo",
 )
 
 
