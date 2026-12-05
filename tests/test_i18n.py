@@ -368,8 +368,10 @@ def _callbacks(markup) -> list[str]:
 def test_match_keyboard_labels_localized_callbacks_stable() -> None:
     url = "https://www.kalibrr.com/jobs/42"
     en, idk = _match_keyboard(42, url), _match_keyboard(42, url, "id")
-    assert _labels(en) == ["🔗 Apply Now", "⚡ Tailor CV & DM", "🔖 Save", "👍 More", "👎 Not for me"]
-    assert _labels(idk) == ["🔗 Lamar Sekarang", "⚡ Sesuaikan CV & Pesan", "🔖 Simpan", "👍 Lagi", "👎 Kurang cocok"]
+    assert _labels(en) == ["🔗 Apply Now", "⚡ Tailor CV & DM", "🔖 Save", "➡️ Next Match", "👎 Not for me"]
+    assert _labels(idk) == [
+        "🔗 Lamar Sekarang", "⚡ Sesuaikan CV & Pesan", "🔖 Simpan", "➡️ Loker Berikutnya", "👎 Kurang cocok"
+    ]
     assert _callbacks(en) == _callbacks(idk) == ["tailor:42", "save:42", "more:42", "skip:42"]
     assert idk.inline_keyboard[0][0].url == url
     # localhost apply links are still dropped

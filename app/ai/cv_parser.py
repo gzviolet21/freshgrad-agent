@@ -793,6 +793,10 @@ def _embed_cv(structured: StructuredCV, ai: AIClient) -> list[float]:
     return ai.embed(embed_text)
 
 
+# Public name for callers outside the parser (e.g. re-embedding after role calibration).
+embed_cv = _embed_cv
+
+
 def parse_cv(raw_text: str, ai: AIClient, *, source: str = "text") -> tuple[StructuredCV, list[float]]:
     """Parse raw CV text into structured JSON + embedding vector (Gemini, else offline heuristic)."""
     heuristic = _heuristic_parse_cv(raw_text)

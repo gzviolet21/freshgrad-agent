@@ -91,10 +91,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "btn_apply": "🔗 Apply Now",
         "btn_tailor": "⚡ Tailor CV & DM",
         "btn_save": "🔖 Save",
-        "btn_more": "👍 More",
+        "btn_more": "➡️ Next Match",
         "btn_skip": "👎 Not for me",
-        "btn_cv_ok": "Looks good ✅",
-        "btn_cv_edit": "Edit roles ✏️",
+        "btn_cv_ok": "Confirm Roles ✅",
+        "btn_cv_edit": "Type Custom Roles ✏️",
+        "btn_deal_nosales": "🚫 No Sales/Canvassing",
+        "btn_deal_skip": "Skip ✅",
+        "btn_reason_domain": "Wrong field",
+        "btn_reason_senior": "Too senior",
+        "btn_reason_location": "Location",
         "btn_loc_jabodetabek": "🏙️ Jabodetabek",
         "btn_loc_indonesia": "🇮🇩 All Indonesia",
         "btn_loc_remote": "💻 Remote (ID / APAC)",
@@ -153,7 +158,12 @@ STRINGS: dict[str, dict[str, str]] = {
             "Reply with your preferred roles separated by commas "
             "(e.g. `Backend Engineer, Data Analyst, Management Trainee`)."
         ),
-        "loc_ack": "Got it ({locs}).\n\n🛂 <b>Last tap:</b> Can you work there without visa sponsorship?",
+        "loc_ack": "Got it ({locs}).\n\n🛂 <b>Quick check:</b> Can you work there without visa sponsorship?",
+        "loc_saved": "Got it ({locs}).",
+        "dealbreaker_prompt": "🚫 <b>Last tap (optional):</b> Any dealbreakers? I'll hide those roles for you.",
+        "deal_saved": "🚫 Got it — no sales, canvassing or telemarketing roles.",
+        "cv_roles_hint": "<i>👇 Tap a role to turn it on/off, then confirm.</i>",
+        "role_min_one": "Keep at least 1 target role selected 🙂",
         "all_set": "You're all set! Checking verified 0–2 YOE full-time matches aligned to your CV...",
         "saved_ack": (
             "🔖 Saved <b>{title}</b> @ {company}. "
@@ -162,7 +172,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "applied_ack": "🎉 Marked <b>{title}</b> @ {company} as Applied! Good luck!",
         "upload_cv_first": "Upload your CV first via /cv so I can tailor it!",
         "tailoring_wait": "Tailoring your CV bullets & recruiter DM...",
-        "skip_ack": "Got it — I'll refine future matches away from roles like this.",
+        "skip_reason_prompt": "Hidden 👌 What was off? (1 tap helps me learn)",
+        "skip_learned_domain": "✅ Noted — I'll stop showing <b>{keyword}</b> roles. Here's your next match:",
+        "skip_thanks": "✅ Thanks for the feedback! Here's your next match:",
         "reminder": (
             "⏰ <b>Deadline Reminder!</b>\n\n"
             "Your saved role <b>{title}</b> @ {company} ({deadline}).\n"
@@ -224,10 +236,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "btn_apply": "🔗 Lamar Sekarang",
         "btn_tailor": "⚡ Sesuaikan CV & Pesan",
         "btn_save": "🔖 Simpan",
-        "btn_more": "👍 Lagi",
+        "btn_more": "➡️ Loker Berikutnya",
         "btn_skip": "👎 Kurang cocok",
-        "btn_cv_ok": "Sudah sesuai ✅",
-        "btn_cv_edit": "Ubah posisi ✏️",
+        "btn_cv_ok": "Konfirmasi Posisi ✅",
+        "btn_cv_edit": "Ketik Posisi Sendiri ✏️",
+        "btn_deal_nosales": "🚫 Tanpa Sales/Canvassing",
+        "btn_deal_skip": "Lanjut ✅",
+        "btn_reason_domain": "Beda bidang",
+        "btn_reason_senior": "Terlalu senior",
+        "btn_reason_location": "Lokasi kejauhan",
         "btn_loc_jabodetabek": "🏙️ Jabodetabek",
         "btn_loc_indonesia": "🇮🇩 Seluruh Indonesia",
         "btn_loc_remote": "💻 Remote (ID / APAC)",
@@ -285,7 +302,12 @@ STRINGS: dict[str, dict[str, str]] = {
             "Balas dengan posisi yang kamu incar, pisahkan dengan koma "
             "(contoh: `Backend Engineer, Data Analyst, Management Trainee`)."
         ),
-        "loc_ack": "Oke ({locs}).\n\n🛂 <b>Terakhir:</b> Apakah kamu bisa bekerja di sana tanpa sponsor visa?",
+        "loc_ack": "Oke ({locs}).\n\n🛂 <b>Cek cepat:</b> Apakah kamu bisa bekerja di sana tanpa sponsor visa?",
+        "loc_saved": "Oke ({locs}).",
+        "dealbreaker_prompt": "🚫 <b>Terakhir (opsional):</b> Ada posisi yang pasti kamu hindari? Nanti aku sembunyikan.",
+        "deal_saved": "🚫 Oke — lowongan sales, canvassing, atau telemarketing nggak akan aku tampilkan.",
+        "cv_roles_hint": "<i>👇 Klik posisi untuk pilih/batal, lalu konfirmasi.</i>",
+        "role_min_one": "Pilih minimal 1 posisi incaran ya 🙂",
         "all_set": "Siap! Aku cek lowongan full-time 0–2 tahun pengalaman yang cocok dengan CV kamu...",
         "saved_ack": (
             "🔖 <b>{title}</b> @ {company} sudah disimpan. "
@@ -294,7 +316,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "applied_ack": "🎉 <b>{title}</b> @ {company} ditandai Sudah Lamar! Semoga lancar ya!",
         "upload_cv_first": "Upload CV kamu dulu lewat /cv supaya bisa aku sesuaikan!",
         "tailoring_wait": "Lagi menyesuaikan poin CV & pesan untuk HR...",
-        "skip_ack": "Oke — lowongan seperti ini akan aku kurangi ke depannya.",
+        "skip_reason_prompt": "Disembunyikan 👌 Kurang cocoknya di mana? (1 klik bantu aku belajar)",
+        "skip_learned_domain": "✅ Siap — lowongan <b>{keyword}</b> nggak akan aku tampilkan lagi. Ini lowongan berikutnya:",
+        "skip_thanks": "✅ Makasih masukannya! Ini lowongan berikutnya:",
         "reminder": (
             "⏰ <b>Pengingat Deadline!</b>\n\n"
             "Lowongan tersimpan kamu <b>{title}</b> @ {company} ({deadline}).\n"

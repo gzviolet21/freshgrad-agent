@@ -16,6 +16,9 @@ class StructuredCV(BaseModel):
     graduation_year: Optional[int] = None
     skills: list[str] = Field(default_factory=list)
     inferred_roles: list[str] = Field(default_factory=list)
+    # Up to 5 role pills offered in the bot's calibration keyboard. `inferred_roles` holds the
+    # currently selected subset; keeping the full list lets users toggle a role back on.
+    role_options: list[str] = Field(default_factory=list)
     projects_and_experience: list[str] = Field(default_factory=list)
     languages: list[str] = Field(default_factory=list)
     summary: str = ""

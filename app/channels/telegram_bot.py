@@ -17,8 +17,14 @@ from telegram.ext import (
 )
 
 from app.ai.client import AIClient
-from app.ai.cv_parser import MAX_CV_BYTES, SUPPORTED_EXTS, CVValidationError, parse_cv_upload
-from app.ai.matcher import rank_jobs_for_user, tailor_cv_and_dm
+from app.ai.cv_parser import MAX_CV_BYTES, SUPPORTED_EXTS, CVValidationError, embed_cv, parse_cv_upload
+from app.ai.matcher import (
+    SALES_DEALBREAKER_KEYWORDS,
+    merge_negative_keywords,
+    negative_keyword_from_title,
+    rank_jobs_for_user,
+    tailor_cv_and_dm,
+)
 from app.channels.base import (
     format_cv_summary_html,
     format_deadline,
@@ -31,7 +37,7 @@ from app.channels.base import (
 from app.config import Settings
 from app.db import Database
 from app.i18n import DEFAULT_LANG, SUPPORTED_LANGS, Lang, lang_of, normalize_lang, t
-from app.models import User
+from app.models import StructuredCV, User
 
 logger = logging.getLogger(__name__)
 
@@ -91,13 +97,58 @@ def _visa_keyboard(lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
     )
 
 
-def _cv_confirm_keyboard(lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
+MAX_ROLE_PILLS = 5
+
+# Locations where a visa question is pointless for our (Indonesian) users: skip it.
+_NO_VISA_LOCATIONS = {"jabodetabek", "indonesia", "remote"}
+
+
+def _role_options(cv: StructuredCV) -> list[str]:
+    """Roles offered as toggle pills: the stored option list, else the parser's inferred roles."""
+    return list((cv.role_options or cv.inferred_roles)[:MAX_ROLE_PILLS])
+
+
+def _cv_confirm_keyboard(lang: Lang = DEFAULT_LANG, cv: StructuredCV | None = None) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    if cv is not None:
+        selected = {r.casefold() for r in cv.inferred_roles}
+        for idx, role in enumerate(_role_options(cv)):
+            mark = "✅" if role.casefold() in selected else "⬜"
+            rows.append([InlineKeyboardButton(f"{mark} {role}", callback_data=f"role_toggle:{idx}")])
+    rows.append(
+        [
+            InlineKeyboardButton(t(lang, "btn_cv_ok"), callback_data="cv_ok"),
+            InlineKeyboardButton(t(lang, "btn_cv_edit"), callback_data="cv_edit_roles"),
+        ]
+    )
+    return InlineKeyboardMarkup(rows)
+
+
+def _cv_summary_text(cv: StructuredCV, lang: Lang = DEFAULT_LANG) -> str:
+    text = format_cv_summary_html(cv, lang)
+    return f"{text}\n{t(lang, 'cv_roles_hint')}" if _role_options(cv) else text
+
+
+def _dealbreaker_keyboard(lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(t(lang, "btn_deal_nosales"), callback_data="deal:nosales")],
+            [InlineKeyboardButton(t(lang, "btn_deal_skip"), callback_data="deal:skip")],
+        ]
+    )
+
+
+def _skip_reason_keyboard(job_id: int, lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton(t(lang, "btn_cv_ok"), callback_data="cv_ok"),
-                InlineKeyboardButton(t(lang, "btn_cv_edit"), callback_data="cv_edit_roles"),
-            ]
+                InlineKeyboardButton(t(lang, "btn_reason_domain"), callback_data=f"skip_reason:domain:{job_id}"),
+                InlineKeyboardButton(t(lang, "btn_reason_senior"), callback_data=f"skip_reason:senior:{job_id}"),
+            ],
+            [
+                InlineKeyboardButton(t(lang, "btn_reason_location"), callback_data=f"skip_reason:location:{job_id}"),
+                InlineKeyboardButton(t(lang, "btn_more"), callback_data=f"more:{job_id}"),
+            ],
         ]
     )
 
@@ -334,16 +385,54 @@ class TelegramBotService:
             await status_msg.edit_text(t(lang, "cv_err_generic"))
             return
 
+        # Calibration pills: every inferred role starts selected; users tap to drop/restore.
+        structured.role_options = list(structured.inferred_roles[:MAX_ROLE_PILLS])
         self.db.upsert_user_cv(user.id, filename, raw_text, structured, embedding)
 
         next_step = "confirm_cv" if user.onboarding_step != "ready" else "ready"
         self.db.update_user(user.id, onboarding_step=next_step)
 
         await status_msg.edit_text(
-            format_cv_summary_html(structured, lang),
+            _cv_summary_text(structured, lang),
             parse_mode=ParseMode.HTML,
-            reply_markup=_cv_confirm_keyboard(lang),
+            reply_markup=_cv_confirm_keyboard(lang, structured),
         )
+
+    async def _toggle_role(self, query, user: User, raw_idx: str) -> None:
+        lang = lang_of(user)
+        cv = self.db.get_user_cv(user.id)
+        if cv is None or not raw_idx.isdigit():
+            return
+        s = cv.structured
+        options = _role_options(s)
+        idx = int(raw_idx)
+        if idx >= len(options):
+            return
+        selected = {r.casefold() for r in s.inferred_roles if r.casefold() in {o.casefold() for o in options}}
+        role_key = options[idx].casefold()
+        if role_key in selected:
+            if len(selected) <= 1:
+                await query.message.reply_text(t(lang, "role_min_one"))
+                return
+            selected.discard(role_key)
+        else:
+            selected.add(role_key)
+
+        s.role_options = options
+        s.inferred_roles = [o for o in options if o.casefold() in selected]
+        embedding = await asyncio.to_thread(embed_cv, s, self.ai)
+        self.db.upsert_user_cv(user.id, cv.filename, cv.raw_text, s, embedding)
+        await query.edit_message_text(
+            _cv_summary_text(s, lang),
+            parse_mode=ParseMode.HTML,
+            reply_markup=_cv_confirm_keyboard(lang, s),
+        )
+
+    async def _finish_onboarding(self, message, user: User, prefix: str = "") -> None:
+        lang = lang_of(user)
+        user = self.db.update_user(user.id, onboarding_step="ready")
+        await message.reply_text(f"{prefix}{t(lang, 'all_set')}")
+        await self._send_top_matches(message.chat_id, user, count=2)
 
     async def handle_text(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.effective_user or not update.message or not update.message.text:
@@ -355,8 +444,9 @@ class TelegramBotService:
         if user.onboarding_step == "editing_roles":
             cv = self.db.get_user_cv(user.id)
             if cv:
-                roles = [r.strip() for r in text.split(",") if r.strip()][:5]
+                roles = [r.strip() for r in text.split(",") if r.strip()][:MAX_ROLE_PILLS]
                 cv.structured.inferred_roles = roles or cv.structured.inferred_roles
+                cv.structured.role_options = list(cv.structured.inferred_roles)
                 new_emb = self.ai.embed(
                     f"Roles: {', '.join(cv.structured.inferred_roles)}. Skills: {', '.join(cv.structured.skills)}"
                 )
@@ -414,20 +504,63 @@ class TelegramBotService:
             await query.message.reply_text(t(lang, "edit_roles_prompt"))
             return
 
+        if data.startswith("role_toggle:"):
+            await self._toggle_role(query, user, data.split(":", 1)[1])
+            return
+
         if data.startswith("loc:"):
             locs = [x.strip() for x in data[4:].split(",") if x.strip()]
-            self.db.update_user(user.id, target_locations=locs, onboarding_step="awaiting_visa")
-            await query.message.reply_html(
-                t(lang, "loc_ack", locs=escape(", ".join(locs))),
-                reply_markup=_visa_keyboard(lang),
-            )
+            locs_html = escape(", ".join(locs))
+            if locs and all(loc.lower() in _NO_VISA_LOCATIONS for loc in locs):
+                # Indonesia / remote: no visa question, jump straight to the optional dealbreaker.
+                self.db.update_user(
+                    user.id, target_locations=locs, needs_visa=False, onboarding_step="awaiting_dealbreakers"
+                )
+                await query.message.reply_html(
+                    f"{t(lang, 'loc_saved', locs=locs_html)}\n\n{t(lang, 'dealbreaker_prompt')}",
+                    reply_markup=_dealbreaker_keyboard(lang),
+                )
+            else:
+                self.db.update_user(user.id, target_locations=locs, onboarding_step="awaiting_visa")
+                await query.message.reply_html(
+                    t(lang, "loc_ack", locs=locs_html),
+                    reply_markup=_visa_keyboard(lang),
+                )
             return
 
         if data.startswith("visa:"):
             needs_visa = data == "visa:yes"
-            user = self.db.update_user(user.id, needs_visa=needs_visa, onboarding_step="ready")
-            await query.message.reply_text(t(lang, "all_set"))
-            await self._send_top_matches(query.message.chat_id, user, count=2)
+            self.db.update_user(user.id, needs_visa=needs_visa, onboarding_step="awaiting_dealbreakers")
+            await query.message.reply_html(t(lang, "dealbreaker_prompt"), reply_markup=_dealbreaker_keyboard(lang))
+            return
+
+        if data.startswith("deal:"):
+            prefix = ""
+            if data == "deal:nosales":
+                negs = merge_negative_keywords(user.negative_keywords, SALES_DEALBREAKER_KEYWORDS)
+                user = self.db.update_user(user.id, negative_keywords=negs)
+                prefix = f"{t(lang, 'deal_saved')}\n\n"
+            await self._finish_onboarding(query.message, user, prefix)
+            return
+
+        if data.startswith("skip_reason:"):
+            parts = data.split(":")
+            if len(parts) != 3 or not parts[2].isdigit():
+                return
+            reason, job_id = parts[1], int(parts[2])
+            job = self.db.get_job(job_id)
+            if job is None or reason not in ("domain", "senior", "location"):
+                return
+            self.db.update_match_status(user.id, job_id, "dismissed")
+            text = t(lang, "skip_thanks")
+            if reason == "domain":
+                keyword = negative_keyword_from_title(job.title)
+                if keyword:
+                    negs = merge_negative_keywords(user.negative_keywords, [keyword])
+                    user = self.db.update_user(user.id, negative_keywords=negs)
+                    text = t(lang, "skip_learned_domain", keyword=escape(keyword))
+            await query.message.reply_html(text)
+            await self._send_top_matches(query.message.chat_id, user, count=1)
             return
 
         if ":" in data:
@@ -461,7 +594,9 @@ class TelegramBotService:
                 await self._send_top_matches(query.message.chat_id, user, count=1)
             elif action == "skip":
                 self.db.update_match_status(user.id, job_id, "dismissed")
-                await query.message.reply_text(t(lang, "skip_ack"))
+                await query.message.reply_text(
+                    t(lang, "skip_reason_prompt"), reply_markup=_skip_reason_keyboard(job_id, lang)
+                )
 
     # ── Proactive Background Digests & Reminders ─────────────────────────
 

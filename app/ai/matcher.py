@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from app.ai.client import AIClient, cosine_similarity
 from app.ai.cv_parser import find_known_skills
 from app.i18n import DEFAULT_LANG, Lang, lang_of, t
+from app.ingestion.dedup import normalize_title
 from app.models import Job, TailoringResult, User, UserCV
 
 
@@ -78,11 +79,84 @@ def _passes_hard_filters(user: User, job: Job) -> bool:
         return False
     if not _location_matches(user, job):
         return False
-    title_lower = job.title.lower()
-    for neg in user.negative_keywords:
-        if neg.lower() in title_lower:
-            return False
+    if title_hits_negative_keyword(job.title, user.negative_keywords):
+        return False
     return True
+
+
+# ── Negative keywords (dealbreakers + 👎 feedback learning) ──────────────
+
+# 1-tap onboarding dealbreaker: "🚫 No Sales/Canvassing".
+SALES_DEALBREAKER_KEYWORDS: tuple[str, ...] = (
+    "sales",
+    "canvassing",
+    "canvasser",
+    "door-to-door",
+    "telemarketing",
+)
+MAX_NEGATIVE_KEYWORDS = 30
+
+# Leading seniority words dropped from a learned keyword so "Junior Sales Executive"
+# also blocks "Sales Executive".
+_SENIORITY_TOKENS = {"junior", "senior", "entry", "associate", "graduate", "trainee"}
+# A learned keyword that is only one of these would block whole unrelated fields.
+_GENERIC_ROLE_TOKENS = {
+    "staff", "officer", "engineer", "executive", "specialist", "assistant", "analyst",
+    "admin", "administrator", "associate", "coordinator", "supervisor", "developer",
+    "consultant", "representative", "agent", "trainee", "management", "programme", "program",
+}
+
+
+def title_hits_negative_keyword(title: str, negative_keywords: list[str]) -> bool:
+    """True if any negative keyword appears in the job title.
+
+    Matches the raw lowercase title (substring, the original behaviour) or the
+    normalized title as whole words, so "door-to-door" also hits "Door to Door Sales"
+    and a learned "sales executive" hits "Sr. Sales Exec - Jakarta".
+    """
+    if not negative_keywords:
+        return False
+    raw = (title or "").lower()
+    norm = f" {normalize_title(title)} "
+    for neg in negative_keywords:
+        n = (neg or "").strip().lower()
+        if not n:
+            continue
+        if n in raw:
+            return True
+        nn = normalize_title(n)
+        if nn and f" {nn} " in norm:
+            return True
+    return False
+
+
+def negative_keyword_from_title(title: str) -> str:
+    """Clean, normalized role keyword learned from a 👎 "wrong field" job title.
+
+    "Junior Sales Executive (Fresh Graduate) - Jakarta" → "sales executive".
+    Returns "" when nothing specific is left (e.g. just "Staff"), so we never learn a
+    keyword broad enough to wipe out unrelated roles.
+    """
+    tokens = normalize_title(title).split()
+    while tokens and tokens[0] in _SENIORITY_TOKENS:
+        tokens.pop(0)
+    tokens = tokens[:4]
+    keyword = " ".join(tokens)
+    if len(keyword) < 3 or all(tok in _GENERIC_ROLE_TOKENS for tok in tokens):
+        return ""
+    return keyword
+
+
+def merge_negative_keywords(existing: list[str], new: list[str] | tuple[str, ...]) -> list[str]:
+    """Append new keywords (case-insensitive dedupe), keeping the most recent MAX_NEGATIVE_KEYWORDS."""
+    merged = list(existing)
+    seen = {k.strip().lower() for k in merged}
+    for kw in new:
+        k = kw.strip().lower()
+        if k and k not in seen:
+            merged.append(k)
+            seen.add(k)
+    return merged[-MAX_NEGATIVE_KEYWORDS:]
 
 
 # Appended to Gemini prompts so generated text comes back in the user's language.
