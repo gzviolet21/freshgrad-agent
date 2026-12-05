@@ -38,8 +38,16 @@ A **CV-aligned, Telegram-first AI career agent** for fresh graduates seeking ful
 ## Useful Endpoints
 - `GET /health` — check server, Gemini, and Telegram config status
 - `GET /j/{short_code}?u={user_id}` — tracked redirect to the employer's apply URL
-- `GET /api/stats` — live funnel metrics (CV upload rate, matches sent, saves, CTR)
-- `POST /api/ingest?include_live_ats=true` — run live ingestion (Kalibrr, Dealls, Greenhouse, Lever, Ashby, Jobicy, Remotive, JSearch)
+- `GET /api/stats` 🔒 — live funnel metrics (CV upload rate, matches sent, saves, CTR)
+- `POST /api/ingest?include_live_ats=true` 🔒 — run live ingestion (Kalibrr, Dealls, Greenhouse, Lever, Ashby, Jobicy, Remotive, JSearch)
+- `GET /health/ai` 🔒 — live Gemini probe (spends API quota)
+
+🔒 = admin endpoint. Set `ADMIN_API_TOKEN` in `.env` (generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`) and send it as a header:
+```bash
+curl -H "Authorization: Bearer $ADMIN_API_TOKEN" https://<your-host>/api/stats
+curl -X POST -H "Authorization: Bearer $ADMIN_API_TOKEN" "https://<your-host>/api/ingest?include_live_ats=true"
+```
+`X-Admin-Token: <token>` works too. If `ADMIN_API_TOKEN` is empty, these endpoints return `503` so they are never left open by accident; a wrong or missing token returns `401`.
 
 
 ## 24/7 Cloud Deployment (Railway / Render)
@@ -54,9 +62,11 @@ Deployment configs (`Dockerfile`, `.dockerignore`, `render.yaml`, `railway.json`
    - `GEMINI_API_KEY`
    - `RAPIDAPI_KEY` *(optional — Kalibrr + Dealls run quota-free without it)*
    - `PUBLIC_BASE_URL` = `https://<your-service>.onrender.com` *(automatically switches match links from direct URLs to tracked `/j/{short_code}` redirects!)*
+   - `ADMIN_API_TOKEN` is generated for you by the blueprint. Copy it from the service's **Environment** tab to call the admin endpoints.
 
 ### Option B: Railway (`railway.json` + `Dockerfile`)
 1. Create a new project from your GitHub repo (`gzviolet21/freshgrad-agent`).
 2. Add a **Volume** mounted at `/data` and set `DATABASE_PATH=/data/freshgrad.db`.
 3. Generate a public domain in Railway Settings and set `PUBLIC_BASE_URL=https://<your-app>.up.railway.app` along with `TELEGRAM_BOT_TOKEN` and `GEMINI_API_KEY`.
+   Also add `ADMIN_API_TOKEN` (paste the output of `python -c "import secrets; print(secrets.token_urlsafe(32))"`); without it the admin endpoints stay disabled.
 4. Verify deployment at `https://<your-app>/health` (`status: "ok"`, `telegram_configured: true`).

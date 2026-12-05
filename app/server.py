@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import secrets
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import RedirectResponse
 
 from app.ai.client import AIClient
@@ -25,6 +26,30 @@ def create_app(
     app.state.ai = ai_client
     app.state.settings = cfg
 
+    async def require_admin(
+        authorization: Optional[str] = Header(default=None),
+        x_admin_token: Optional[str] = Header(default=None),
+    ) -> None:
+        """Guard admin endpoints with the ADMIN_API_TOKEN shared secret (fails closed)."""
+        if not cfg.has_admin_token:
+            raise HTTPException(
+                status_code=503,
+                detail="Admin endpoints are disabled: set ADMIN_API_TOKEN to enable them",
+            )
+        supplied = x_admin_token
+        if supplied is None and authorization:
+            scheme, _, value = authorization.partition(" ")
+            if scheme.lower() == "bearer":
+                supplied = value
+        if not supplied or not secrets.compare_digest(
+            supplied.strip().encode("utf-8"), cfg.admin_api_token.strip().encode("utf-8")
+        ):
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid or missing admin token",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
     @app.get("/health")
     async def health() -> dict[str, object]:
         return {
@@ -35,7 +60,7 @@ def create_app(
             "telegram_configured": cfg.has_telegram,
         }
 
-    @app.get("/health/ai")
+    @app.get("/health/ai", dependencies=[Depends(require_admin)])
     async def health_ai() -> dict[str, object]:
         """Run a tiny live probe against Gemini generation + embedding models."""
         if not ai_client.is_live or ai_client._client is None:
@@ -88,11 +113,11 @@ def create_app(
             raise HTTPException(status_code=404, detail="Job link not found")
         return RedirectResponse(url=job.apply_url, status_code=302)
 
-    @app.get("/api/stats")
+    @app.get("/api/stats", dependencies=[Depends(require_admin)])
     async def stats() -> dict[str, object]:
         return database.get_stats()
 
-    @app.post("/api/ingest")
+    @app.post("/api/ingest", dependencies=[Depends(require_admin)])
     async def trigger_ingest(
         include_seed: bool = True,
         include_live_ats: bool = False,

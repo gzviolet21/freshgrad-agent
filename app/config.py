@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     track_apply_links: bool = False
     database_path: str = "./data/freshgrad.db"
 
+    # Shared secret for the admin endpoints (/api/stats, /api/ingest, /health/ai).
+    # Send it as "Authorization: Bearer <token>" or "X-Admin-Token: <token>".
+    # When empty, those endpoints are disabled (503) so a deploy never ships them open.
+    admin_api_token: str = ""
+
     host: str = "0.0.0.0"
     port: int = 8000
 
@@ -46,6 +51,11 @@ class Settings(BaseSettings):
     @property
     def has_gemini(self) -> bool:
         return bool(self.gemini_api_key and not self.gemini_api_key.startswith("your_"))
+
+    @property
+    def has_admin_token(self) -> bool:
+        token = self.admin_api_token.strip()
+        return bool(token and not token.startswith("your_"))
 
     @property
     def has_telegram(self) -> bool:
