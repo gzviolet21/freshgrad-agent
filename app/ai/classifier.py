@@ -115,8 +115,23 @@ def heuristic_classify_job(job: Job) -> JobClassification:
     )
 
 
-def enrich_and_classify_job(job: Job, ai: AIClient, use_llm: bool = False) -> Job:
-    """Classify fresh-grad eligibility (0-2 YOE full-time) and compute job embedding."""
+def build_job_embed_text(job: Job) -> str:
+    return (
+        f"Title: {job.title}. Company: {job.company} ({job.company_summary}). "
+        f"Location: {job.location} {job.country}. "
+        f"Skills: {', '.join(job.skills_required)}. "
+        f"Description: {job.description_text[:2500]}"
+    )
+
+
+def enrich_and_classify_job(
+    job: Job,
+    ai: AIClient,
+    use_llm: bool = False,
+    *,
+    compute_embed: bool = True,
+) -> Job:
+    """Classify fresh-grad eligibility (0-2 YOE full-time) and optionally compute job embedding."""
     # Deterministic Rp/juta salary + "batas lamaran"/"ditutup" deadline parsing first, so
     # structured board values win, regex fills gaps, and the LLM only fills what's left.
     fill_salary_and_deadline(job)
@@ -147,14 +162,8 @@ def enrich_and_classify_job(job: Job, ai: AIClient, use_llm: bool = False) -> Jo
     if classification.company_summary and not job.company_summary:
         job.company_summary = classification.company_summary
 
-    if not job.is_fresh_grad:
+    if not job.is_fresh_grad or not compute_embed:
         return job
 
-    embed_text = (
-        f"Title: {job.title}. Company: {job.company} ({job.company_summary}). "
-        f"Location: {job.location} {job.country}. "
-        f"Skills: {', '.join(job.skills_required)}. "
-        f"Description: {job.description_text[:2500]}"
-    )
-    job.embedding = ai.embed(embed_text)
+    job.embedding = ai.embed(build_job_embed_text(job))
     return job

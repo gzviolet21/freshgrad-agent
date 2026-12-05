@@ -104,7 +104,9 @@ DEFAULT_DEALLS_QUERIES: tuple[str, ...] = (
 )
 
 _DEALLS_PAGE_SIZE = 50  # API hard-caps `limit` at 55
-_DEALLS_MAX_PAGES = 4
+_DEALLS_MAX_PAGES = 18  # covers full ~900 active full-time Indonesian feed
+_KALIBRR_BROAD_PAGES = 16  # 16 * 50 = 800 unfiltered 0-2 YOE Indonesia roles
+_BOARD_CONCURRENCY = 6
 
 
 def _parse_iso_datetime(raw: Optional[str]) -> Optional[datetime]:
@@ -204,18 +206,31 @@ def kalibrr_item_to_job(item: dict[str, Any]) -> Optional[Job]:
 
 
 async def _fetch_kalibrr_page(
-    client: httpx.AsyncClient, query: str, offset: int, limit: int
+    client: httpx.AsyncClient,
+    query: str,
+    offset: int,
+    limit: int,
+    *,
+    experience_bands: tuple[int, ...] = (),
+    sem: Optional[asyncio.Semaphore] = None,
 ) -> list[Job]:
-    params = {
-        "country": "Indonesia",
-        "limit": str(limit),
-        "offset": str(offset),
-        "sort_direction": "DESC",
-    }
+    params: list[tuple[str, str]] = [
+        ("country", "Indonesia"),
+        ("limit", str(limit)),
+        ("offset", str(offset)),
+        ("sort_direction", "DESC"),
+    ]
     if query:
-        params["text"] = query
+        params.append(("text", query))
+    for band in experience_bands:
+        params.append(("work_experience", str(band)))
+
     try:
-        resp = await client.get(KALIBRR_SEARCH_URL, params=params)
+        if sem is not None:
+            async with sem:
+                resp = await client.get(KALIBRR_SEARCH_URL, params=params)
+        else:
+            resp = await client.get(KALIBRR_SEARCH_URL, params=params)
         if resp.status_code != 200:
             logger.warning(
                 "Kalibrr query '%s' (offset %d) returned HTTP %s", query, offset, resp.status_code
@@ -242,19 +257,35 @@ async def fetch_kalibrr_id_jobs(
     queries: Iterable[str] = DEFAULT_KALIBRR_QUERIES,
     pages: int = 2,
     limit: int = 100,
+    broad_pages: int = _KALIBRR_BROAD_PAGES,
     timeout: float = 25.0,
 ) -> list[Job]:
-    """Fetch Indonesian (Jabodetabek-first) full-time 0-2 YOE roles from Kalibrr."""
-    requests = [
-        (query, page * limit) for query in queries for page in range(max(1, pages))
-    ]
+    """Fetch Indonesian (Jabodetabek-first) full-time 0-2 YOE roles from Kalibrr.
+
+    Combines a deep unfiltered 0-2 YOE sweep (``work_experience=100,200``) with
+    targeted role keyword sweeps so niche roles and high-volume general feeds are both covered.
+    """
+    sem = asyncio.Semaphore(_BOARD_CONCURRENCY)
     async with httpx.AsyncClient(
         timeout=timeout, headers=_BROWSER_HEADERS, follow_redirects=True
     ) as client:
-        batches = await asyncio.gather(
-            *[_fetch_kalibrr_page(client, q, offset, limit) for q, offset in requests],
-            return_exceptions=True,
+        coros = [
+            _fetch_kalibrr_page(
+                client,
+                "",
+                page * 50,
+                50,
+                experience_bands=(_KALIBRR_FRESH_GRAD_EXPERIENCE, _KALIBRR_MAX_EXPERIENCE),
+                sem=sem,
+            )
+            for page in range(max(0, broad_pages))
+        ]
+        coros.extend(
+            _fetch_kalibrr_page(client, q, page * limit, limit, sem=sem)
+            for q in queries
+            for page in range(max(1, pages))
         )
+        batches = await asyncio.gather(*coros, return_exceptions=True)
 
     jobs: list[Job] = []
     for batch in batches:
@@ -401,11 +432,17 @@ async def fetch_dealls_id_jobs(
         for query in query_list
         for page in range(1, (max(1, pages) if not query else 2) + 1)
     ]
+    sem = asyncio.Semaphore(_BOARD_CONCURRENCY)
+
+    async def _guarded(q: str, page: int) -> list[Job]:
+        async with sem:
+            return await _fetch_dealls_page(client, q, page, limit)
+
     async with httpx.AsyncClient(
         timeout=timeout, headers=_BROWSER_HEADERS, follow_redirects=True
     ) as client:
         batches = await asyncio.gather(
-            *[_fetch_dealls_page(client, q, page, limit) for q, page in requests],
+            *[_guarded(q, page) for q, page in requests],
             return_exceptions=True,
         )
 

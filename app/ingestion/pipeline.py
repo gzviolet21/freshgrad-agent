@@ -7,12 +7,12 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Optional
 
-from app.ai.classifier import enrich_and_classify_job
+from app.ai.classifier import build_job_embed_text, enrich_and_classify_job
 from app.ai.client import AIClient
 from app.config import Settings, get_settings
 from app.db import Database
 from app.ingestion.ats import fetch_all_live_ats_jobs
-from app.ingestion.dedup import dedupe_jobs
+from app.ingestion.dedup import dedupe_jobs, job_fingerprint
 from app.ingestion.seed_sea import get_sea_seed_jobs
 
 logger = logging.getLogger(__name__)
@@ -27,6 +27,8 @@ class IngestSummary:
     seed_cleared: int = 0
     # Raw copies collapsed into another posting inside this batch (same fingerprint).
     deduped_in_batch: int = 0
+    embedded_new: int = 0
+    reused_cached_embeddings: int = 0
     by_country: dict[str, int] = field(default_factory=dict)
     by_source: dict[str, int] = field(default_factory=dict)
 
@@ -36,15 +38,16 @@ def ingest_jobs(
     ai: AIClient,
     raw_jobs: list,
 ) -> IngestSummary:
-    """Dedupe, classify (strict 0-2 YOE full-time), embed, and upsert jobs.
+    """Dedupe, classify (strict 0-2 YOE full-time), batch-embed new jobs, and upsert.
 
     Cross-source duplicates are merged *before* classification so the classifier and
-    embedding see the richest description, and we don't pay to embed copies.
-    Duplicates of rows already in the DB are merged by ``Database.upsert_job``.
+    embedding see the richest description, and unchanged jobs already in SQLite
+    reuse their cached embeddings (saving ~90% of embedding calls on refresh).
     """
     accepted = 0
     inserted = 0
     updated = 0
+    reused_cached = 0
     countries: Counter[str] = Counter()
     sources: Counter[str] = Counter()
 
@@ -52,10 +55,36 @@ def ingest_jobs(
     if deduped:
         logger.info("Dedup: collapsed %d duplicate postings in this batch", deduped)
 
+    # 1. Classify all unique candidates without calling embed yet.
+    eligible_jobs = []
     for job in unique_jobs:
-        enriched = enrich_and_classify_job(job, ai, use_llm=False)
+        enriched = enrich_and_classify_job(job, ai, use_llm=False, compute_embed=False)
         if not enriched.is_fresh_grad:
             continue
+        if not enriched.fingerprint:
+            enriched.fingerprint = job_fingerprint(enriched)
+        eligible_jobs.append(enriched)
+
+    # 2. Reuse cached embeddings for unchanged existing jobs; batch-embed only new/richer ones.
+    cached_by_key, cached_by_fp = db.get_cached_embeddings()
+    to_embed = []
+    for job in eligible_jobs:
+        cached = cached_by_key.get((job.source, job.external_id))
+        if cached is None and job.fingerprint:
+            cached = cached_by_fp.get(job.fingerprint)
+        if cached is not None and len(job.description_text) <= cached[0]:
+            job.embedding = cached[1]
+            reused_cached += 1
+        else:
+            to_embed.append(job)
+
+    if to_embed:
+        vectors = ai.embed_batch([build_job_embed_text(j) for j in to_embed])
+        for job, vec in zip(to_embed, vectors):
+            job.embedding = vec
+
+    # 3. Upsert into SQLite.
+    for enriched in eligible_jobs:
         accepted += 1
         countries[enriched.country or "SEA"] += 1
         sources[enriched.source.split(":")[0]] += 1
@@ -71,6 +100,8 @@ def ingest_jobs(
         inserted=inserted,
         updated=updated,
         deduped_in_batch=deduped,
+        embedded_new=len(to_embed),
+        reused_cached_embeddings=reused_cached,
         by_country=dict(countries),
         by_source=dict(sources),
     )

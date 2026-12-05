@@ -229,3 +229,55 @@ def test_demand_driven_queries_and_active_target_roles(tmp_path) -> None:
     assert "fresh graduate" in merged
     assert "Chemical Engineer" in merged
     assert sum(1 for q in merged if q.lower() == "process engineer") == 1
+
+
+
+def test_incremental_embedding_cache_and_stale_ttl(tmp_path) -> None:
+    from datetime import datetime, timedelta, timezone
+    from app.ai.client import AIClient
+    from app.config import Settings
+    from app.db import Database
+    from app.ingestion.pipeline import ingest_jobs
+    from app.models import Job
+
+    db = Database(tmp_path / "scale.db")
+    ai = AIClient(Settings(gemini_api_key=""))
+    batch_calls: list[int] = []
+    orig_embed_batch = ai.embed_batch
+
+    def tracked_embed_batch(texts, batch_size=50):
+        batch_calls.append(len(texts))
+        return orig_embed_batch(texts, batch_size=batch_size)
+
+    ai.embed_batch = tracked_embed_batch  # type: ignore[method-assign]
+
+    job = Job(
+        external_id="k-1",
+        source="kalibrr:id",
+        title="Graduate Process Engineer",
+        company="PT Petro Nusantara",
+        location="Jakarta Selatan, Indonesia",
+        country="Indonesia",
+        apply_url="https://www.kalibrr.com/c/petro/jobs/1/grad-process",
+        description_text="Open to fresh graduates in Chemical Engineering (0-1 years experience).",
+    )
+    first = ingest_jobs(db, ai, [job])
+    assert first.inserted == 1
+    assert first.embedded_new == 1
+    assert first.reused_cached_embeddings == 0
+    assert batch_calls == [1]
+
+    # Second ingest of the exact same job reuses the cached embedding (0 new embed calls!)
+    second = ingest_jobs(db, ai, [job.model_copy()])
+    assert second.updated == 1
+    assert second.embedded_new == 0
+    assert second.reused_cached_embeddings == 1
+    assert batch_calls == [1]
+
+    # Stale job (>7 days old last_seen_at) is excluded from unmatched feed
+    user, _ = db.get_or_create_user("500", name="Azmi")
+    assert len(db.list_unmatched_fresh_grad_jobs(user.id)) == 1
+    stale_ts = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()
+    with db._conn() as conn:
+        conn.execute("UPDATE jobs SET last_seen_at = ?", (stale_ts,))
+    assert db.list_unmatched_fresh_grad_jobs(user.id) == []

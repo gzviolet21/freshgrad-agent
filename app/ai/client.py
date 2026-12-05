@@ -81,6 +81,39 @@ class AIClient:
 
         return local_hash_embedding(cleaned)
 
+    def embed_batch(self, texts: list[str], batch_size: int = 50) -> list[list[float]]:
+        """Batch-embed many texts in chunks to minimize Gemini API calls on large ingests."""
+        if not texts:
+            return []
+        cleaned = [t.strip()[:8000] for t in texts]
+        if self._client is None:
+            return [local_hash_embedding(t) for t in cleaned]
+
+        results: list[list[float]] = []
+        size = max(1, batch_size)
+        for i in range(0, len(cleaned), size):
+            chunk = cleaned[i : i + size]
+            non_empty_indices = [idx for idx, txt in enumerate(chunk) if txt]
+            chunk_vecs: list[list[float]] = [local_hash_embedding(txt) for txt in chunk]
+            if non_empty_indices:
+                try:
+                    res = self._client.models.embed_content(
+                        model=self.settings.gemini_embed_model,
+                        contents=[chunk[idx] for idx in non_empty_indices],
+                    )
+                    if res.embeddings and len(res.embeddings) == len(non_empty_indices):
+                        for pos, emb in zip(non_empty_indices, res.embeddings):
+                            if emb.values:
+                                chunk_vecs[pos] = list(emb.values)
+                except Exception as exc:
+                    logger.warning(
+                        "Gemini batch embed failed (%d items), falling back to local hash: %s",
+                        len(non_empty_indices),
+                        exc,
+                    )
+            results.extend(chunk_vecs)
+        return results
+
     def generate_json(self, prompt: str, schema_cls: type[T]) -> Optional[T]:
         if self._client is None:
             return None

@@ -166,6 +166,9 @@ class Database:
             added_fingerprint = "fingerprint" not in columns
             if added_fingerprint:
                 conn.execute("ALTER TABLE jobs ADD COLUMN fingerprint TEXT NOT NULL DEFAULT ''")
+            if "last_seen_at" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN last_seen_at TEXT")
+                conn.execute("UPDATE jobs SET last_seen_at = created_at WHERE last_seen_at IS NULL")
             # Must run after the column exists (old DBs skip it in CREATE TABLE).
             conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_fingerprint ON jobs(fingerprint)")
         self.backfill_fingerprints()
@@ -551,6 +554,7 @@ class Database:
 
             if existing:
                 self._write_job_content(conn, existing["id"], merged)
+                conn.execute("UPDATE jobs SET last_seen_at = ? WHERE id = ?", (now, existing["id"]))
                 row = conn.execute("SELECT * FROM jobs WHERE id = ?", (existing["id"],)).fetchone()
                 return self._row_to_job(row), False
 
@@ -562,8 +566,8 @@ class Database:
                     location, country, is_remote, min_yoe, max_yoe,
                     is_fresh_grad, visa_sponsored, salary_text, deadline_at,
                     recruiter_contact, apply_url, short_code, description_text,
-                    skills_json, embedding_json, created_at, fingerprint
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    skills_json, embedding_json, created_at, fingerprint, last_seen_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     job.external_id,
@@ -588,6 +592,7 @@ class Database:
                     json.dumps(job.embedding),
                     now,
                     fp,
+                    now,
                 ),
             )
             row = conn.execute("SELECT * FROM jobs WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -617,8 +622,31 @@ class Database:
             ).fetchone()
             return int(row[0]) if row else 0
 
-    def list_unmatched_fresh_grad_jobs(self, user_id: int) -> list[Job]:
-        now = _to_iso(_utcnow())
+    def get_cached_embeddings(
+        self,
+    ) -> tuple[dict[tuple[str, str], tuple[int, list[float]]], dict[str, tuple[int, list[float]]]]:
+        """Return existing job embeddings keyed by (source, external_id) and fingerprint."""
+        by_key: dict[tuple[str, str], tuple[int, list[float]]] = {}
+        by_fp: dict[str, tuple[int, list[float]]] = {}
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT source, external_id, fingerprint, LENGTH(description_text) AS desc_len, embedding_json "
+                "FROM jobs WHERE embedding_json != '[]'"
+            ).fetchall()
+        for r in rows:
+            emb = json.loads(r["embedding_json"] or "[]")
+            if not emb:
+                continue
+            entry = (int(r["desc_len"] or 0), emb)
+            by_key[(r["source"], r["external_id"])] = entry
+            if r["fingerprint"]:
+                by_fp.setdefault(r["fingerprint"], entry)
+        return by_key, by_fp
+
+    def list_unmatched_fresh_grad_jobs(self, user_id: int, max_stale_days: int = 7) -> list[Job]:
+        now_dt = _utcnow()
+        now = _to_iso(now_dt)
+        stale_cutoff = _to_iso(now_dt - timedelta(days=max_stale_days))
         with self._conn() as conn:
             rows = conn.execute(
                 """
@@ -626,10 +654,11 @@ class Database:
                 WHERE j.is_fresh_grad = 1
                   AND j.max_yoe <= 2
                   AND (j.deadline_at IS NULL OR j.deadline_at > ?)
+                  AND (j.source = ? OR j.last_seen_at IS NULL OR j.last_seen_at >= ?)
                   AND j.id NOT IN (SELECT job_id FROM matches WHERE user_id = ?)
                 ORDER BY j.created_at DESC
                 """,
-                (now, user_id),
+                (now, SEED_SOURCE, stale_cutoff, user_id),
             ).fetchall()
             return [self._row_to_job(r) for r in rows]
 
