@@ -196,3 +196,36 @@ def test_salary_formatter_handles_idr_partial_and_missing_values() -> None:
     assert _format_salary_range(None, None) == ""
     assert _format_salary_range("", 0) == ""
     assert _format_salary_range(4000, 6000, "SGD", "month") == "SGD 4,000 – 6,000/month"
+
+
+
+def test_demand_driven_queries_and_active_target_roles(tmp_path) -> None:
+    from app.db import Database
+    from app.ingestion.id_boards import merge_board_queries
+    from app.models import StructuredCV
+
+    db = Database(tmp_path / "demand.db")
+    u1, _ = db.get_or_create_user("1", name="Azmi")
+    u2, _ = db.get_or_create_user("2", name="Dina")
+    db.upsert_user_cv(
+        u1.id,
+        "cv1.pdf",
+        "raw",
+        StructuredCV(inferred_roles=["Process Engineer", "Supply Chain"]),
+        [],
+    )
+    db.upsert_user_cv(
+        u2.id,
+        "cv2.pdf",
+        "raw",
+        StructuredCV(inferred_roles=["process engineer", "Chemical Engineer"]),
+        [],
+    )
+    roles = db.list_active_target_roles(limit=5)
+    assert roles[0].lower() == "process engineer"
+    assert "Chemical Engineer" in roles
+
+    merged = merge_board_queries(["fresh graduate", "process engineer"], roles, max_extra=5)
+    assert "fresh graduate" in merged
+    assert "Chemical Engineer" in merged
+    assert sum(1 for q in merged if q.lower() == "process engineer") == 1

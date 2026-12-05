@@ -58,9 +58,40 @@ DEFAULT_KALIBRR_QUERIES: tuple[str, ...] = (
     "junior staff",
     "data analyst",
     "software engineer",
+    "process engineer",
+    "supply chain",
+    "production engineer",
     "finance accounting staff",
     "marketing admin",
 )
+
+
+def merge_board_queries(
+    defaults: Iterable[str],
+    extra_queries: Iterable[str] = (),
+    max_extra: int = 8,
+) -> list[str]:
+    """Merge default board queries with deduplicated user-demanded target roles."""
+    seen: set[str] = set()
+    merged: list[str] = []
+    for q in defaults:
+        key = q.strip().lower()
+        if key not in seen:
+            seen.add(key)
+            merged.append(q.strip())
+
+    added = 0
+    for q in extra_queries:
+        cleaned = " ".join(str(q).split()).strip()
+        key = cleaned.lower()
+        if not cleaned or key in seen:
+            continue
+        seen.add(key)
+        merged.append(cleaned)
+        added += 1
+        if added >= max_extra:
+            break
+    return merged
 
 # Dealls' `search` param matches narrowly, so we mostly page the full-time feed
 # (which is already Indonesia-only) and add a few high-signal keyword sweeps.
@@ -388,11 +419,13 @@ async def fetch_dealls_id_jobs(
     return jobs
 
 
-async def fetch_all_id_board_jobs() -> list[Job]:
-    """Concurrently fetch Kalibrr + Dealls Indonesian roles."""
+async def fetch_all_id_board_jobs(extra_queries: Iterable[str] = ()) -> list[Job]:
+    """Concurrently fetch Kalibrr + Dealls Indonesian roles (including user-demanded roles)."""
+    kalibrr_q = merge_board_queries(DEFAULT_KALIBRR_QUERIES, extra_queries)
+    dealls_q = merge_board_queries(DEFAULT_DEALLS_QUERIES, extra_queries, max_extra=5)
     batches = await asyncio.gather(
-        fetch_kalibrr_id_jobs(),
-        fetch_dealls_id_jobs(),
+        fetch_kalibrr_id_jobs(queries=kalibrr_q),
+        fetch_dealls_id_jobs(queries=dealls_q),
         return_exceptions=True,
     )
     jobs: list[Job] = []

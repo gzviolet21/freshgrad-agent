@@ -424,6 +424,26 @@ class Database:
             ).fetchone()
             return self._row_to_cv(row) if row else None
 
+    def list_active_target_roles(self, limit: int = 8) -> list[str]:
+        """Aggregate the most-requested confirmed roles across active users for demand-driven ingestion."""
+        counts: dict[str, tuple[int, str]] = {}
+        with self._conn() as conn:
+            rows = conn.execute("SELECT structured_json FROM user_cvs").fetchall()
+        for row in rows:
+            try:
+                data = json.loads(row["structured_json"] or "{}")
+            except ValueError:
+                continue
+            for role in data.get("inferred_roles") or []:
+                cleaned = " ".join(str(role).split()).strip()
+                if len(cleaned) < 3:
+                    continue
+                key = cleaned.lower()
+                prev_cnt, display = counts.get(key, (0, cleaned))
+                counts[key] = (prev_cnt + 1, display)
+        ranked = sorted(counts.values(), key=lambda item: (-item[0], item[1].lower()))
+        return [display for _, display in ranked[:limit]]
+
     # ── Jobs ─────────────────────────────────────────────────────────────
 
     def _row_to_job(self, row: sqlite3.Row) -> Job:

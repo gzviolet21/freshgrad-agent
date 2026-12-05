@@ -97,7 +97,10 @@ async def run_ingestion(
     if include_seed:
         raw_jobs.extend(get_sea_seed_jobs())
     if include_live_ats:
-        live = await fetch_all_live_ats_jobs(settings=settings)
+        demand_roles = db.list_active_target_roles(limit=8)
+        if demand_roles:
+            logger.info("Demand-driven ingestion roles: %s", demand_roles)
+        live = await fetch_all_live_ats_jobs(settings=settings, extra_queries=demand_roles)
         raw_jobs.extend(live)
 
     summary = ingest_jobs(db, ai, raw_jobs)
