@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: freshgrad-agent
+    runtime: docker
+    plan: starter
+    region: singapore
+    healthCheckPath: /health
+    disk:
+      name: freshgrad-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: RAPIDAPI_KEY
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: DATABASE_PATH
+        value: /data/freshgrad.db
+      - key: INGEST_INTERVAL_HOURS
+        value: "6"
+      - key: DIGEST_INTERVAL_HOURS
+        value: "24"
+      - key: REMINDER_INTERVAL_HOURS
+        value: "12"

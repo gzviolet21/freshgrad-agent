@@ -40,3 +40,23 @@ A **CV-aligned, Telegram-first AI career agent** for fresh graduates seeking ful
 - `GET /j/{short_code}?u={user_id}` — tracked redirect to the employer's apply URL
 - `GET /api/stats` — live funnel metrics (CV upload rate, matches sent, saves, CTR)
 - `POST /api/ingest?include_live_ats=true` — run live ingestion (Kalibrr, Dealls, Greenhouse, Lever, Ashby, Jobicy, Remotive, JSearch)
+
+
+## 24/7 Cloud Deployment (Railway / Render)
+
+Deployment configs (`Dockerfile`, `.dockerignore`, `render.yaml`, `railway.json`) are included so you can run the bot 24/7 with persistent SQLite storage and HTTPS click-through tracking:
+
+### Option A: Render (1-Click Blueprint via `render.yaml`)
+1. Go to https://dashboard.render.com → **New +** → **Blueprint** → connect `gzviolet21/freshgrad-agent`.
+2. Render automatically provisions the Docker web service (Singapore region) + a 1GB persistent disk at `/data`.
+3. Fill in the prompted environment variables:
+   - `TELEGRAM_BOT_TOKEN`
+   - `GEMINI_API_KEY`
+   - `RAPIDAPI_KEY` *(optional — Kalibrr + Dealls run quota-free without it)*
+   - `PUBLIC_BASE_URL` = `https://<your-service>.onrender.com` *(automatically switches match links from direct URLs to tracked `/j/{short_code}` redirects!)*
+
+### Option B: Railway (`railway.json` + `Dockerfile`)
+1. Create a new project from your GitHub repo (`gzviolet21/freshgrad-agent`).
+2. Add a **Volume** mounted at `/data` and set `DATABASE_PATH=/data/freshgrad.db`.
+3. Generate a public domain in Railway Settings and set `PUBLIC_BASE_URL=https://<your-app>.up.railway.app` along with `TELEGRAM_BOT_TOKEN` and `GEMINI_API_KEY`.
+4. Verify deployment at `https://<your-app>/health` (`status: "ok"`, `telegram_configured: true`).
