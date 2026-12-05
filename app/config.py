@@ -30,9 +30,11 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
 
-    ingest_interval_hours: int = 6
+    ingest_interval_hours: int = 2
     digest_interval_hours: int = 24
     reminder_interval_hours: int = 12
+    instant_alert_min_score: float = 0.78
+    instant_alert_daily_cap: int = 2
 
     @property
     def db_path(self) -> Path:

@@ -31,6 +31,9 @@ _LOCATION_ALIASES: dict[str, list[str]] = {
         "bekasi",
         "cikarang",
         "karawaci",
+        "karawang",
+        "cilegon",
+        "serang",
     ],
     "indonesia": [
         "indonesia",
@@ -43,6 +46,9 @@ _LOCATION_ALIASES: dict[str, list[str]] = {
         "bsd",
         "serpong",
         "cikarang",
+        "karawang",
+        "cilegon",
+        "serang",
         "bandung",
         "surabaya",
         "yogyakarta",
@@ -504,6 +510,26 @@ def _rerank_with_llm(
     return [(job, score, reasons) for job, score, _, reasons in kept]
 
 
+def _freshness_adjustment(job: Job) -> float:
+    """Boost recently posted time-sensitive roles (<=7d) and softly decay stale rolling roles (>14d)."""
+    if job.posted_at is None:
+        return 0.0
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+    posted = job.posted_at if job.posted_at.tzinfo else job.posted_at.replace(tzinfo=timezone.utc)
+    age_hours = (now - posted).total_seconds() / 3600.0
+    if age_hours < 0:
+        return 0.0
+    if age_hours <= 48:
+        return 0.10
+    if age_hours <= 24 * 7:
+        return 0.04
+    if age_hours > 24 * 14 and job.deadline_at is None:
+        return -0.12
+    return 0.0
+
+
 def rank_jobs_for_user(
     user: User,
     cv: UserCV,
@@ -512,15 +538,17 @@ def rank_jobs_for_user(
     top_k: int = 3,
     min_score: float = DEFAULT_MIN_SCORE,
     judge_pool_size: int = JUDGE_POOL_SIZE,
+    llm_min_score: float = LLM_MIN_SCORE,
 ) -> list[tuple[Job, float, list[str]]]:
     """Two-stage ranking.
 
     Stage 1: hard filters → JD eligibility (``check_eligibility``: hard fails dropped, soft
-    penalty subtracted) → vector similarity + domain-weighted skill / phrase-level role overlap.
+    penalty subtracted) → vector similarity + domain-weighted skill / phrase-level role overlap
+    + recency boost/decay for time-sensitive rolling roles.
     Stage 2 (live): one batch Gemini recruiter call over the top ``judge_pool_size`` candidates,
     including each job's soft eligibility notes; only jobs it marks ``is_good_fit`` with
-    score >= 0.72 survive. Offline (or if the judge fails), jobs below ``min_score`` are
-    dropped instead. May return fewer than ``top_k``.
+    score >= ``llm_min_score`` survive. Offline (or if the judge fails), jobs below ``min_score``
+    are dropped instead. May return fewer than ``top_k``.
     """
     lang = lang_of(user)
     scored: list[tuple[Job, float, list[str]]] = []
@@ -535,7 +563,8 @@ def rank_jobs_for_user(
 
         vec_sim = cosine_similarity(cv.embedding, job.embedding)
         overlap_score, reasons = _skill_and_role_overlap(cv, job, lang)
-        raw_score = 0.25 * vec_sim + 0.75 * overlap_score - eligibility.soft_penalty
+        fresh_adj = _freshness_adjustment(job)
+        raw_score = 0.25 * vec_sim + 0.75 * overlap_score + fresh_adj - eligibility.soft_penalty
         final_score = round(max(0.0, min(0.99, raw_score)), 3)
         scored.append((job, final_score, reasons))
         if eligibility.soft_notes:
@@ -545,7 +574,12 @@ def rank_jobs_for_user(
 
     if ai.is_live and scored:
         judged = _rerank_with_llm(
-            cv, scored[: max(top_k, judge_pool_size)], ai, lang, eligibility_notes=notes_by_job
+            cv,
+            scored[: max(top_k, judge_pool_size)],
+            ai,
+            lang,
+            min_score=llm_min_score,
+            eligibility_notes=notes_by_job,
         )
         if judged is not None:
             return judged[:top_k]

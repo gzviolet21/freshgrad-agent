@@ -27,6 +27,9 @@ _SEA_LOCATION_KEYWORDS = (
     "serpong",
     "cikarang",
     "karawaci",
+    "karawang",
+    "cilegon",
+    "serang",
     "indonesia",
     "bandung",
     "surabaya",
@@ -111,6 +114,9 @@ def _detect_country(location: str) -> str:
             "serpong",
             "cikarang",
             "karawaci",
+            "karawang",
+            "cilegon",
+            "serang",
             "bandung",
             "surabaya",
             "yogyakarta",
@@ -417,28 +423,31 @@ async def fetch_jsearch_sea_jobs(
         return []
 
     jobs: list[Job] = []
-    # (query, country, language, default_country, use_job_requirements)
+    # (query, country, language, default_country, use_job_requirements, date_posted)
     # Note: Google for Jobs Indonesia requires language="id" to return results!
     queries = [
-        ("lowongan fresh graduate Jakarta", "id", "id", "Indonesia", False),
-        ("management trainee Jakarta", "id", "id", "Indonesia", False),
-        ("junior software engineer Jakarta", "id", "id", "Indonesia", False),
-        ("fresh graduate data analyst Jakarta", "id", "id", "Indonesia", False),
-        ("fresh graduate finance accounting Jakarta", "id", "id", "Indonesia", False),
-        ("lowongan fresh graduate Tangerang Bekasi Depok Bogor", "id", "id", "Indonesia", False),
-        ("graduate engineer in Singapore", "sg", "", "Singapore", True),
+        ("lowongan fresh graduate Jakarta", "id", "id", "Indonesia", False, "week"),
+        ("management trainee Jakarta", "id", "id", "Indonesia", False, "month"),
+        ("process engineer chemical engineer fresh graduate Jakarta Cikarang Karawang Cilegon", "id", "id", "Indonesia", False, "week"),
+        ("production engineer manufacturing engineer quality control fresh graduate Jakarta Cikarang Karawang", "id", "id", "Indonesia", False, "week"),
+        ("supply chain PPIC HSE K3 fresh graduate Jakarta Bekasi Tangerang", "id", "id", "Indonesia", False, "week"),
+        ("junior software engineer Jakarta", "id", "id", "Indonesia", False, "week"),
+        ("fresh graduate data analyst Jakarta", "id", "id", "Indonesia", False, "week"),
+        ("fresh graduate finance accounting Jakarta", "id", "id", "Indonesia", False, "month"),
+        ("lowongan fresh graduate Tangerang Bekasi Depok Bogor", "id", "id", "Indonesia", False, "week"),
+        ("graduate engineer in Singapore", "sg", "", "Singapore", True, "month"),
     ]
     headers = {
         "X-RapidAPI-Key": settings.rapidapi_key,
         "X-RapidAPI-Host": "jsearch.p.rapidapi.com",
     }
     async with httpx.AsyncClient(timeout=timeout, headers=headers, follow_redirects=True) as client:
-        for query_text, country_code, lang_code, default_country, use_req in queries:
+        for query_text, country_code, lang_code, default_country, use_req, date_window in queries:
             try:
                 params: dict[str, str] = {
                     "query": query_text,
                     "country": country_code,
-                    "date_posted": "month",
+                    "date_posted": date_window,
                     "exclude_job_publishers": "BeeBe,JobLeads",
                     "num_pages": "1",
                 }
@@ -476,6 +485,17 @@ async def fetch_jsearch_sea_jobs(
                         if sal_min and sal_max
                         else ""
                     )
+                    raw_posted = item.get("job_posted_at_datetime_utc")
+                    posted_dt = None
+                    if raw_posted:
+                        try:
+                            from datetime import datetime, timezone
+
+                            posted_dt = datetime.fromisoformat(str(raw_posted).replace("Z", "+00:00"))
+                            if posted_dt.tzinfo is None:
+                                posted_dt = posted_dt.replace(tzinfo=timezone.utc)
+                        except ValueError:
+                            posted_dt = None
                     jobs.append(
                         Job(
                             external_id=str(item.get("job_id")),
@@ -486,6 +506,7 @@ async def fetch_jsearch_sea_jobs(
                             country=_detect_country(loc) if loc else default_country,
                             is_remote=bool(item.get("job_is_remote")),
                             salary_text=salary_text,
+                            posted_at=posted_dt,
                             apply_url=apply_url,
                             description_text=_strip_html(item.get("job_description") or "")[:6000],
                         )

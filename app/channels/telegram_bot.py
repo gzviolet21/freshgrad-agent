@@ -608,6 +608,77 @@ class TelegramBotService:
 
     # ── Proactive Background Digests & Reminders ─────────────────────────
 
+    async def send_instant_alerts(self, max_age_hours: int = 24) -> int:
+        """Proactively push brand-new high-confidence matches right after 2h ingestion.
+
+        Respects ``instant_alert_daily_cap`` per user so time-sensitive rolling roles
+        reach fresh grads within hours of posting without spamming.
+        """
+        from datetime import datetime, timedelta, timezone
+
+        sent_total = 0
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
+        min_score = self.settings.instant_alert_min_score
+        daily_cap = self.settings.instant_alert_daily_cap
+
+        for user in self.db.list_ready_users():
+            try:
+                if self.db.count_matches_sent_today(user.id) >= daily_cap:
+                    continue
+                cv = self.db.get_user_cv(user.id)
+                if cv is None:
+                    continue
+                candidates = self.db.list_unmatched_fresh_grad_jobs(user.id)
+                fresh_candidates = [
+                    j
+                    for j in candidates
+                    if (j.posted_at and j.posted_at >= cutoff)
+                    or (j.created_at and j.created_at >= cutoff)
+                ]
+                if not fresh_candidates:
+                    continue
+
+                ranked = await asyncio.to_thread(
+                    rank_jobs_for_user,
+                    user,
+                    cv,
+                    fresh_candidates,
+                    self.ai,
+                    1,
+                    min_score,
+                    12,
+                    min_score,
+                )
+                if not ranked:
+                    continue
+
+                lang = lang_of(user)
+                job, score, reasons = ranked[0]
+                assert job.id is not None
+                self.db.create_match(user.id, job.id, score, reasons)
+                apply_link = resolve_apply_link(
+                    job, user.id, self.settings.public_base_url, track_clicks=self.settings.track_apply_links
+                )
+                card = t(lang, "instant_alert_prefix") + format_match_card_html(
+                    user,
+                    job,
+                    score,
+                    reasons,
+                    self.settings.public_base_url,
+                    track_clicks=self.settings.track_apply_links,
+                )
+                await self.app.bot.send_message(
+                    chat_id=user.channel_user_id,
+                    text=card,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=_match_keyboard(job.id, apply_link, lang),
+                    disable_web_page_preview=True,
+                )
+                sent_total += 1
+            except Exception as exc:
+                logger.warning("Failed instant alert for user %s: %s", user.id, exc)
+        return sent_total
+
     async def send_daily_digests(self) -> int:
         sent_total = 0
         for user in self.db.list_ready_users():

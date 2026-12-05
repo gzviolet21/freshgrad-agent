@@ -63,6 +63,23 @@ def format_deadline(deadline_at: datetime | None, lang: Lang = DEFAULT_LANG) -> 
     return t(lang, "deadline_days", days=days, date=date_str)
 
 
+def format_freshness_badge(posted_at: datetime | None, lang: Lang = DEFAULT_LANG) -> str:
+    """Return a concise urgency badge for jobs posted within the last 7 days."""
+    if posted_at is None:
+        return ""
+    now = datetime.now(timezone.utc)
+    posted = posted_at if posted_at.tzinfo else posted_at.replace(tzinfo=timezone.utc)
+    age_hours = (now - posted).total_seconds() / 3600.0
+    if age_hours < 0 or age_hours > 24 * 7:
+        return ""
+    if age_hours <= 24:
+        return t(lang, "fresh_today")
+    if age_hours <= 48:
+        return t(lang, "fresh_yesterday")
+    days = max(2, int(age_hours // 24))
+    return t(lang, "fresh_days", days=days)
+
+
 def format_cv_summary_html(cv: StructuredCV, lang: Lang = DEFAULT_LANG) -> str:
     roles = ", ".join(cv.inferred_roles) or t(lang, "cv_default_roles")
     skills = ", ".join(cv.skills[:10]) or t(lang, "cv_default_skills")
@@ -112,7 +129,12 @@ def format_match_card_html(
     ]
     if job.salary_text:
         lines.append(f"💰 {escape(job.salary_text)}")
-    lines.append(f"⏳ {escape(format_deadline(job.deadline_at, lang))}")
+    fresh_badge = format_freshness_badge(job.posted_at, lang)
+    deadline_line = f"⏳ {escape(format_deadline(job.deadline_at, lang))}"
+    if fresh_badge:
+        lines.append(f"{escape(fresh_badge)} · {deadline_line}")
+    else:
+        lines.append(deadline_line)
 
     if fit_reasons:
         lines.append("")

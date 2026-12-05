@@ -393,3 +393,41 @@ def test_llm_judge_failure_falls_back_to_offline_gate(ai, pool) -> None:
     assert len(ranked) == 3
     assert all(_domain(j) in {"software", "data"} for j, _, _ in ranked)
     assert all(s >= 0.45 for _, s, _ in ranked)
+
+
+
+def test_freshness_boost_decay_badges_and_industrial_corridor() -> None:
+    from datetime import datetime, timedelta, timezone
+    from app.ai.matcher import _freshness_adjustment, _location_matches
+    from app.channels.base import format_freshness_badge
+    from app.models import Job, User
+
+    now = datetime.now(timezone.utc)
+    base = dict(
+        external_id="f1",
+        source="kalibrr:id",
+        title="Process Engineer",
+        company="PT Kimia",
+        location="Cilegon, Banten",
+        country="Indonesia",
+        apply_url="https://example.com/1",
+    )
+    fresh = Job(**base, posted_at=now - timedelta(hours=6))
+    week_old = Job(**base, posted_at=now - timedelta(days=4))
+    stale_rolling = Job(**base, posted_at=now - timedelta(days=20), deadline_at=None)
+    stale_with_deadline = Job(**base, posted_at=now - timedelta(days=20), deadline_at=now + timedelta(days=10))
+
+    assert _freshness_adjustment(fresh) == 0.10
+    assert _freshness_adjustment(week_old) == 0.04
+    assert _freshness_adjustment(stale_rolling) == -0.12
+    assert _freshness_adjustment(stale_with_deadline) == 0.0
+
+    assert "Baru hari ini" in format_freshness_badge(fresh.posted_at, "id")
+    assert "Posted today" in format_freshness_badge(fresh.posted_at, "en")
+    assert "4 hari lalu" in format_freshness_badge(week_old.posted_at, "id")
+    assert format_freshness_badge(stale_rolling.posted_at, "id") == ""
+
+    u = User(id=1, channel_user_id="1", target_locations=["Jabodetabek"], created_at=now)
+    assert _location_matches(u, fresh) is True
+    karawang_job = Job(**{**base, "location": "Karawang, Jawa Barat"})
+    assert _location_matches(u, karawang_job) is True

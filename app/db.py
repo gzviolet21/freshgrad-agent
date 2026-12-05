@@ -169,6 +169,8 @@ class Database:
             if "last_seen_at" not in columns:
                 conn.execute("ALTER TABLE jobs ADD COLUMN last_seen_at TEXT")
                 conn.execute("UPDATE jobs SET last_seen_at = created_at WHERE last_seen_at IS NULL")
+            if "posted_at" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN posted_at TEXT")
             # Must run after the column exists (old DBs skip it in CREATE TABLE).
             conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_fingerprint ON jobs(fingerprint)")
         self.backfill_fingerprints()
@@ -465,6 +467,7 @@ class Database:
             is_fresh_grad=bool(row["is_fresh_grad"]),
             visa_sponsored=bool(row["visa_sponsored"]),
             salary_text=row["salary_text"],
+            posted_at=_from_iso(row["posted_at"]) if "posted_at" in row.keys() else None,
             deadline_at=_from_iso(row["deadline_at"]),
             recruiter_contact=row["recruiter_contact"],
             apply_url=row["apply_url"],
@@ -485,7 +488,8 @@ class Database:
                 title = ?, company = ?, company_summary = ?, location = ?,
                 country = ?, is_remote = ?, min_yoe = ?, max_yoe = ?,
                 is_fresh_grad = ?, visa_sponsored = ?, salary_text = ?,
-                deadline_at = ?, recruiter_contact = ?, apply_url = ?,
+                posted_at = COALESCE(?, posted_at), deadline_at = ?,
+                recruiter_contact = ?, apply_url = ?,
                 description_text = ?, skills_json = ?, embedding_json = ?,
                 fingerprint = ?
             WHERE id = ?
@@ -502,6 +506,7 @@ class Database:
                 1 if job.is_fresh_grad else 0,
                 1 if job.visa_sponsored else 0,
                 job.salary_text,
+                _to_iso(job.posted_at),
                 _to_iso(job.deadline_at),
                 job.recruiter_contact,
                 job.apply_url,
@@ -564,10 +569,10 @@ class Database:
                 INSERT INTO jobs (
                     external_id, source, title, company, company_summary,
                     location, country, is_remote, min_yoe, max_yoe,
-                    is_fresh_grad, visa_sponsored, salary_text, deadline_at,
+                    is_fresh_grad, visa_sponsored, salary_text, posted_at, deadline_at,
                     recruiter_contact, apply_url, short_code, description_text,
                     skills_json, embedding_json, created_at, fingerprint, last_seen_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     job.external_id,
@@ -583,6 +588,7 @@ class Database:
                     1 if job.is_fresh_grad else 0,
                     1 if job.visa_sponsored else 0,
                     job.salary_text,
+                    _to_iso(job.posted_at),
                     _to_iso(job.deadline_at),
                     job.recruiter_contact,
                     job.apply_url,
@@ -814,6 +820,15 @@ class Database:
                 "UPDATE matches SET reminder_sent_at = ? WHERE user_id = ? AND job_id = ?",
                 (_to_iso(_utcnow()), user_id, job_id),
             )
+
+    def count_matches_sent_today(self, user_id: int) -> int:
+        cutoff = _to_iso(_utcnow() - timedelta(hours=24))
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM matches WHERE user_id = ? AND created_at >= ?",
+                (user_id, cutoff),
+            ).fetchone()
+            return int(row[0]) if row else 0
 
     def reset_user_feed(self, user_id: int) -> int:
         """Clear seen/dismissed matches and blocked keywords while preserving saved/applied jobs."""

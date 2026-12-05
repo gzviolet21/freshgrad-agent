@@ -326,6 +326,7 @@ def karirhub_item_to_job(item: dict[str, Any], now: Optional[datetime] = None) -
         max_yoe=max(min_yoe, 1 if fresh_grad_hint else 2),
         fresh_grad_hint=fresh_grad_hint,
         salary_text=salary_text,
+        posted_at=_epoch_to_dt(detail.get("created_at") or item.get("created_at")),
         deadline_at=_epoch_to_dt(item.get("expires_at")),
         apply_url=karirhub_web_url(vacancy_id, title),
         description_text=description_text[:6000],

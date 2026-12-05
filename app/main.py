@@ -74,12 +74,26 @@ async def run_all() -> None:
         await bot_service.app.updater.start_polling(drop_pending_updates=True)
         logger.info("Telegram bot polling started.")
 
+        async def _ingest_and_alert() -> None:
+            summary = await run_ingestion(
+                db,
+                ai,
+                include_seed=False,
+                include_live_ats=True,
+                clear_seed_on_live=True,
+                settings=settings,
+            )
+            if summary.inserted > 0 and bot_service is not None:
+                sent = await bot_service.send_instant_alerts(max_age_hours=24)
+                if sent:
+                    logger.info("Sent %d proactive instant alerts for fresh matches.", sent)
+
         tasks.append(
             asyncio.create_task(
                 _periodic_loop(
                     settings.ingest_interval_hours,
-                    "live_ats_ingestion",
-                    lambda: run_ingestion(db, ai, include_seed=False, include_live_ats=True),
+                    "live_ats_ingestion_and_alerts",
+                    _ingest_and_alert,
                 )
             )
         )
