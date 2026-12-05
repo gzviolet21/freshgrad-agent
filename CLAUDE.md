@@ -29,7 +29,8 @@ app/
 │   └── pipeline.py        # Ingestion orchestrator + CLI (`python -m app.ingestion.pipeline --live`)
 ├── channels/
 │   ├── base.py            # Channel-agnostic card formatting + smart link resolver (direct URL on localhost, /j/{code} in prod)
-│   └── telegram_bot.py    # python-telegram-bot v22 handlers (/start, /match, /saved, /cv, /settings, /invite)
+│   └── telegram_bot.py    # python-telegram-bot v22 handlers (/start, /match, /saved, /cv, /settings, /invite, /lang)
+├── i18n.py                # EN / Bahasa Indonesia bot copy (`t(lang, key)`), ID day/month names, WIB greetings
 ├── server.py              # FastAPI app (/health, /j/{short_code}, /api/stats, /api/ingest)
 └── main.py                # Unified entrypoint: FastAPI + Telegram polling + periodic ingestion/digest/reminders
 ```

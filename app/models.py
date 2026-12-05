@@ -34,6 +34,8 @@ class User(BaseModel):
     referred_by: Optional[str] = None
     plan: Literal["free", "pro"] = "free"
     negative_keywords: list[str] = Field(default_factory=list)
+    # Bot copy, match cards, CV tailoring and recruiter DMs language (see app/i18n.py).
+    language: Literal["en", "id"] = "en"
     created_at: datetime
 
 

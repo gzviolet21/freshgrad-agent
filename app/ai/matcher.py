@@ -5,6 +5,7 @@ import re
 from pydantic import BaseModel, Field
 
 from app.ai.client import AIClient, cosine_similarity
+from app.i18n import DEFAULT_LANG, Lang, lang_of, t
 from app.models import Job, TailoringResult, User, UserCV
 
 
@@ -87,7 +88,28 @@ def _passes_hard_filters(user: User, job: Job) -> bool:
     return True
 
 
-def _skill_and_role_overlap(cv: UserCV, job: Job) -> tuple[float, list[str]]:
+# Appended to Gemini prompts so generated text comes back in the user's language.
+_LANG_INSTRUCTIONS: dict[str, str] = {
+    "en": "",
+    "id": (
+        "\n\nLANGUAGE: Write every human-readable output field in natural Bahasa Indonesia "
+        "as used by Jakarta fresh graduates and HR teams. Keep job titles, tool/skill names and "
+        "ATS keywords exactly as they appear in the job description (do not translate them)."
+    ),
+}
+
+_DM_SPEC: dict[str, str] = {
+    "en": "a warm, concise (<80 words) LinkedIn DM or email to the hiring team.",
+    "id": (
+        "a polite, concise (<90 words) LinkedIn DM or email to the HR / recruitment team in formal "
+        "Bahasa Indonesia: open with 'Yth. Tim Rekrutmen <company>' or 'Selamat pagi/siang Bapak/Ibu', "
+        "use 'saya' and 'Bapak/Ibu' (never 'kamu' or 'gue'), mention the role applied for, and close "
+        "with 'Terima kasih atas waktu dan perhatiannya'."
+    ),
+}
+
+
+def _skill_and_role_overlap(cv: UserCV, job: Job, lang: Lang = DEFAULT_LANG) -> tuple[float, list[str]]:
     cv_skills = {s.lower() for s in cv.structured.skills}
     job_skills = {s.lower() for s in job.skills_required}
     job_text = f"{job.title} {job.description_text}".lower()
@@ -103,13 +125,13 @@ def _skill_and_role_overlap(cv: UserCV, job: Job) -> tuple[float, list[str]]:
 
     reasons: list[str] = []
     if matched_skills:
-        reasons.append(f"Matches your {', '.join(matched_skills[:4])} skills")
+        reasons.append(t(lang, "reason_skills", skills=", ".join(matched_skills[:4])))
     if role_hit and cv.structured.inferred_roles:
-        reasons.append(f"Aligned with your inferred track ({cv.structured.inferred_roles[0]})")
+        reasons.append(t(lang, "reason_track", role=cv.structured.inferred_roles[0]))
     if job.min_yoe == 0:
-        reasons.append(f"Verified 0–{job.max_yoe} YOE fresh-grad full-time role")
+        reasons.append(t(lang, "reason_verified", max_yoe=job.max_yoe))
     if not reasons:
-        reasons.append(f"Strong overall profile fit for {job.company}")
+        reasons.append(t(lang, "reason_overall", company=job.company))
 
     combined = 0.65 * skill_score + 0.35 * role_score
     return combined, reasons[:2]
@@ -123,6 +145,7 @@ def rank_jobs_for_user(
     top_k: int = 3,
 ) -> list[tuple[Job, float, list[str]]]:
     """Hard-filter, score via vector similarity + CV overlap, and generate CV-specific reasons."""
+    lang = lang_of(user)
     scored: list[tuple[Job, float, list[str]]] = []
 
     for job in candidates:
@@ -130,7 +153,7 @@ def rank_jobs_for_user(
             continue
 
         vec_sim = cosine_similarity(cv.embedding, job.embedding)
-        overlap_score, reasons = _skill_and_role_overlap(cv, job)
+        overlap_score, reasons = _skill_and_role_overlap(cv, job, lang)
         final_score = round(min(0.99, 0.45 * vec_sim + 0.55 * overlap_score), 3)
         scored.append((job, final_score, reasons))
 
@@ -147,6 +170,7 @@ def rank_jobs_for_user(
                 f"CV SUMMARY: {cv.structured.model_dump_json()}\n"
                 f"JOB: {job.title} at {job.company} ({job.location}). Skills: {', '.join(job.skills_required)}. "
                 f"Desc: {job.description_text[:1500]}"
+                f"{_LANG_INSTRUCTIONS[lang]}"
             )
             res = ai.generate_json(prompt, _FitReasonOutput)
             reasons = res.fit_reasons[:2] if (res and res.fit_reasons) else fallback_reasons
@@ -157,18 +181,24 @@ def rank_jobs_for_user(
 
 
 def tailor_cv_and_dm(user: User, cv: UserCV, job: Job, ai: AIClient) -> TailoringResult:
-    """Generate ATS keywords, CV bullet rewrites, and a cold DM tailored to the job."""
+    """Generate ATS keywords, CV bullet rewrites, and a cold DM tailored to the job.
+
+    For ``user.language == 'id'`` the bullets and DM are in Bahasa Indonesia, and
+    the DM uses the formal register Indonesian HR expects (saya, Bapak/Ibu).
+    """
+    lang = lang_of(user)
     if ai.is_live:
         prompt = (
             "You are a sharp career coach for fresh graduates in Southeast Asia. "
             "Given the candidate's CV and the target full-time job, produce:\n"
             "1. ats_keywords: 4-6 high-priority keywords from the JD to include in the CV\n"
             "2. bullet_rewrites: 3 concise, metrics-oriented CV bullet suggestions tailored to this role\n"
-            "3. recruiter_dm: a warm, concise (<80 words) LinkedIn DM or email to the hiring team.\n\n"
+            f"3. recruiter_dm: {_DM_SPEC[lang]}\n\n"
             f"CANDIDATE CV:\n{cv.raw_text[:5000]}\n\n"
             f"TARGET JOB:\n{job.title} at {job.company} ({job.location})\n"
             f"Recruiter: {job.recruiter_contact}\n"
             f"Description:\n{job.description_text[:3000]}"
+            f"{_LANG_INSTRUCTIONS[lang]}"
         )
         res = ai.generate_json(prompt, TailoringResult)
         if res is not None and res.recruiter_dm:
@@ -179,19 +209,26 @@ def tailor_cv_and_dm(user: User, cv: UserCV, job: Job, ai: AIClient) -> Tailorin
     missing = [s for s in job.skills_required if s.lower() not in cv_skills_lower][:5]
     ats_keywords = missing or job.skills_required[:5] or ["Entry-Level", "Cross-Functional", "Problem Solving"]
 
-    first_skill = cv.structured.skills[0] if cv.structured.skills else "analytical"
-    second_skill = cv.structured.skills[1] if len(cv.structured.skills) > 1 else "project delivery"
-    name = cv.structured.full_name or user.name or "a fresh graduate"
+    skills = cv.structured.skills
+    first_skill = skills[0] if skills else t(lang, "fb_skill_1")
+    second_skill = skills[1] if len(skills) > 1 else t(lang, "fb_skill_2")
+    name = cv.structured.full_name or user.name or t(lang, "fb_name")
+    degree = cv.structured.degree
+    degree_phrase = t(lang, "fb_degree_phrase", degree=degree) if degree else t(lang, "fb_degree_phrase_empty")
 
     bullets = [
-        f"Highlight measurable impact from your {first_skill} / {second_skill} project directly tied to {job.title} requirements.",
-        f"Mirror JD terminology ({', '.join(ats_keywords[:3])}) in your Skills and Experience sections to pass ATS screening.",
-        f"Lead with your {cv.structured.degree or 'degree'} and availability for full-time work in {job.location}.",
+        t(lang, "fb_bullet_1", skill_1=first_skill, skill_2=second_skill, title=job.title),
+        t(lang, "fb_bullet_2", keywords=", ".join(ats_keywords[:3])),
+        t(lang, "fb_bullet_3", degree=degree or t(lang, "fb_degree"), location=job.location),
     ]
-    dm = (
-        f"Hi {job.company} Early Careers team, I'm {name}, a {cv.structured.degree or 'fresh graduate'} "
-        f"with hands-on experience in {', '.join(cv.structured.skills[:3]) or 'this domain'}. "
-        f"I just applied for the {job.title} ({job.location}) role and would love to connect or share how "
-        f"my projects align with your team. Thank you!"
+    dm = t(
+        lang,
+        "fb_dm",
+        company=job.company,
+        name=name,
+        degree_phrase=degree_phrase,
+        skills=", ".join(skills[:3]) or t(lang, "fb_domain"),
+        title=job.title,
+        location=job.location,
     )
     return TailoringResult(ats_keywords=ats_keywords, bullet_rewrites=bullets, recruiter_dm=dm)

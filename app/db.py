@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
+from app.i18n import SUPPORTED_LANGS, normalize_lang
 from app.ingestion.dedup import SEED_SOURCE, job_fingerprint, merge_jobs
 from app.models import ChannelType, Job, Match, MatchStatus, StructuredCV, User, UserCV
 
@@ -85,6 +86,7 @@ class Database:
                     referred_by TEXT,
                     plan TEXT NOT NULL DEFAULT 'free',
                     negative_keywords TEXT NOT NULL DEFAULT '[]',
+                    language TEXT NOT NULL DEFAULT 'en',
                     created_at TEXT NOT NULL,
                     UNIQUE(channel, channel_user_id)
                 );
@@ -156,6 +158,10 @@ class Database:
     def _migrate(self) -> None:
         """Idempotent in-place upgrades for databases created by older versions."""
         with self._conn() as conn:
+            user_columns = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+            if "language" not in user_columns:
+                conn.execute("ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT 'en'")
+
             columns = {r["name"] for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
             added_fingerprint = "fingerprint" not in columns
             if added_fingerprint:
@@ -252,6 +258,7 @@ class Database:
             referred_by=row["referred_by"],
             plan=row["plan"],
             negative_keywords=json.loads(row["negative_keywords"] or "[]"),
+            language=normalize_lang(row["language"]),
             created_at=_from_iso(row["created_at"]) or _utcnow(),
         )
 
@@ -308,9 +315,16 @@ class Database:
         onboarding_step: Optional[str] = None,
         negative_keywords: Optional[list[str]] = None,
         plan: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> User:
         updates: list[str] = []
         params: list[object] = []
+
+        if language is not None:
+            if language not in SUPPORTED_LANGS:
+                raise ValueError(f"Unsupported language {language!r}; expected one of {SUPPORTED_LANGS}")
+            updates.append("language = ?")
+            params.append(language)
 
         if name is not None:
             updates.append("name = ?")

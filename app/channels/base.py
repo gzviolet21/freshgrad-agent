@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from html import escape
 from urllib.parse import urlparse
 
+from app.i18n import DEFAULT_LANG, Lang, greeting_for_hour, lang_of, short_date, t
 from app.models import Job, StructuredCV, TailoringResult, User
 
 
@@ -21,41 +22,36 @@ def resolve_apply_link(job: Job, user_id: int, public_base_url: str) -> str:
     return f"{public_base_url.rstrip('/')}/j/{job.short_code}?u={user_id}"
 
 
-def _greeting_prefix() -> str:
+def _greeting_prefix(lang: Lang = DEFAULT_LANG) -> str:
     hour = datetime.now(timezone.utc).hour + 7  # WIB/SGT approximate greeting
-    hour %= 24
-    if hour < 12:
-        return "Morning"
-    if hour < 18:
-        return "Afternoon"
-    return "Evening"
+    return greeting_for_hour(hour, lang)
 
 
-def format_deadline(deadline_at: datetime | None) -> str:
+def format_deadline(deadline_at: datetime | None, lang: Lang = DEFAULT_LANG) -> str:
     if deadline_at is None:
-        return "Rolling applications"
+        return t(lang, "deadline_rolling")
     now = datetime.now(timezone.utc)
     delta = deadline_at - now
     days = max(0, delta.days)
-    date_str = deadline_at.strftime("%a %d %b")
+    date_str = short_date(deadline_at, lang)
     if days == 0:
-        return f"Closes today ({date_str})"
+        return t(lang, "deadline_today", date=date_str)
     if days == 1:
-        return f"Closes tomorrow ({date_str})"
-    return f"Closes in {days} days ({date_str})"
+        return t(lang, "deadline_tomorrow", date=date_str)
+    return t(lang, "deadline_days", days=days, date=date_str)
 
 
-def format_cv_summary_html(cv: StructuredCV) -> str:
-    roles = ", ".join(cv.inferred_roles) or "Generalist Graduate"
-    skills = ", ".join(cv.skills[:10]) or "Not explicitly listed"
-    degree = cv.degree or "Fresh Graduate"
-    grad = f" (Class of {cv.graduation_year})" if cv.graduation_year else ""
+def format_cv_summary_html(cv: StructuredCV, lang: Lang = DEFAULT_LANG) -> str:
+    roles = ", ".join(cv.inferred_roles) or t(lang, "cv_default_roles")
+    skills = ", ".join(cv.skills[:10]) or t(lang, "cv_default_skills")
+    degree = cv.degree or t(lang, "cv_default_degree")
+    grad = t(lang, "cv_class_of", year=cv.graduation_year) if cv.graduation_year else ""
     return (
-        "<b>Got your CV! Here's what I extracted:</b>\n\n"
-        f"🎓 <b>Education:</b> {escape(degree)}{escape(grad)}\n"
-        f"🎯 <b>Inferred Target Roles:</b> {escape(roles)}\n"
-        f"🛠 <b>Top Skills:</b> {escape(skills)}\n\n"
-        "Does this look right?"
+        f"{t(lang, 'cv_title')}\n\n"
+        f"{t(lang, 'cv_education', degree=escape(degree), grad=escape(grad))}\n"
+        f"{t(lang, 'cv_roles', roles=escape(roles))}\n"
+        f"{t(lang, 'cv_skills', skills=escape(skills))}\n\n"
+        f"{t(lang, 'cv_confirm')}"
     )
 
 
@@ -66,24 +62,25 @@ def format_match_card_html(
     fit_reasons: list[str],
     public_base_url: str,
 ) -> str:
-    first_name = (user.name or "there").split()[0]
+    lang = lang_of(user)
+    first_name = (user.name or t(lang, "name_fallback")).split()[0]
     pct = max(60, min(99, int(round(score * 100))))
     apply_link = resolve_apply_link(job, user.id, public_base_url)
 
     lines = [
-        f"{_greeting_prefix()} {escape(first_name)}, 1 new match 🎯 <b>({pct}% CV fit)</b>",
+        t(lang, "card_header", greeting=_greeting_prefix(lang), name=escape(first_name), pct=pct),
         "",
         f"<b>{escape(job.title)}</b>",
         f"{escape(job.company)}" + (f" · {escape(job.company_summary)}" if job.company_summary else ""),
-        f"📍 {escape(job.location)} · ✅ {job.min_yoe}–{job.max_yoe} YOE verified",
+        f"📍 {escape(job.location)} · " + t(lang, "card_yoe", min_yoe=job.min_yoe, max_yoe=job.max_yoe),
     ]
     if job.salary_text:
         lines.append(f"💰 {escape(job.salary_text)}")
-    lines.append(f"⏳ {escape(format_deadline(job.deadline_at))}")
+    lines.append(f"⏳ {escape(format_deadline(job.deadline_at, lang))}")
 
     if fit_reasons:
         lines.append("")
-        lines.append("<b>✨ Why it fits your CV:</b>")
+        lines.append(t(lang, "card_why"))
         for r in fit_reasons[:2]:
             lines.append(f"• {escape(r)}")
 
@@ -94,13 +91,24 @@ def format_match_card_html(
     return "\n".join(lines)
 
 
-def format_tailoring_html(job: Job, result: TailoringResult) -> str:
+def format_reminder_html(job: Job, apply_link: str, lang: Lang = DEFAULT_LANG) -> str:
+    return t(
+        lang,
+        "reminder",
+        title=escape(job.title),
+        company=escape(job.company),
+        deadline=escape(format_deadline(job.deadline_at, lang)),
+        link=escape(apply_link),
+    )
+
+
+def format_tailoring_html(job: Job, result: TailoringResult, lang: Lang = DEFAULT_LANG) -> str:
     kw = ", ".join(result.ats_keywords[:6])
     bullets = "\n".join(f"• {escape(b)}" for b in result.bullet_rewrites[:3])
     return (
-        f"⚡ <b>Tailored Kit for {escape(job.title)} @ {escape(job.company)}</b>\n\n"
-        f"<b>1. Priority ATS Keywords:</b>\n<code>{escape(kw)}</code>\n\n"
-        f"<b>2. CV Bullet Tweaks:</b>\n{bullets}\n\n"
-        f"<b>3. Ready-to-Send Recruiter DM:</b>\n"
+        f"{t(lang, 'tailor_title', title=escape(job.title), company=escape(job.company))}\n\n"
+        f"{t(lang, 'tailor_keywords')}\n<code>{escape(kw)}</code>\n\n"
+        f"{t(lang, 'tailor_bullets')}\n{bullets}\n\n"
+        f"{t(lang, 'tailor_dm')}\n"
         f"<i>{escape(result.recruiter_dm)}</i>"
     )

@@ -1,0 +1,320 @@
+"""Bot copy in English and Bahasa Indonesia.
+
+Every user-facing string lives in ``STRINGS`` under the same key for both
+languages, and ``t(lang, key, **kwargs)`` fills it in. The Indonesian copy uses
+the casual "kamu" tone fresh grads expect from a bot, except for text that goes
+to employers (recruiter DMs), which uses the formal "saya" / "Bapak/Ibu" tone.
+
+Templates are plain ``str.format`` strings. Escape HTML in values *before*
+passing them in; the templates themselves may contain Telegram HTML tags.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+Lang = Literal["en", "id"]
+SUPPORTED_LANGS: tuple[Lang, ...] = ("en", "id")
+DEFAULT_LANG: Lang = "en"
+
+_ID_ALIASES = {"id", "in", "ind", "id-id", "id_id", "bahasa", "indonesia", "indonesian", "bahasa indonesia"}
+
+
+def normalize_lang(value: Any) -> Lang:
+    """Map anything (None, 'ID', 'id-ID', 'Bahasa', a Telegram language_code) to 'en' or 'id'."""
+    return "id" if str(value or "").strip().lower() in _ID_ALIASES else "en"
+
+
+def lang_of(user: Any) -> Lang:
+    """Language of a User (or anything with a ``language`` attribute); 'en' if missing."""
+    return normalize_lang(getattr(user, "language", DEFAULT_LANG))
+
+
+STRINGS: dict[str, dict[str, str]] = {
+    "en": {
+        # Greetings (WIB time of day)
+        "greet_morning": "Morning",
+        "greet_midday": "Afternoon",
+        "greet_afternoon": "Afternoon",
+        "greet_evening": "Evening",
+        "name_fallback": "there",
+        # Match card
+        "card_header": "{greeting} {name}, 1 new match 🎯 <b>({pct}% CV fit)</b>",
+        "card_yoe": "✅ {min_yoe}–{max_yoe} YOE verified",
+        "card_why": "<b>✨ Why it fits your CV:</b>",
+        # Deadlines
+        "deadline_rolling": "Rolling applications",
+        "deadline_today": "Closes today ({date})",
+        "deadline_tomorrow": "Closes tomorrow ({date})",
+        "deadline_days": "Closes in {days} days ({date})",
+        # CV summary
+        "cv_title": "<b>Got your CV! Here's what I extracted:</b>",
+        "cv_education": "🎓 <b>Education:</b> {degree}{grad}",
+        "cv_roles": "🎯 <b>Inferred Target Roles:</b> {roles}",
+        "cv_skills": "🛠 <b>Top Skills:</b> {skills}",
+        "cv_confirm": "Does this look right?",
+        "cv_default_roles": "Generalist Graduate",
+        "cv_default_skills": "Not explicitly listed",
+        "cv_default_degree": "Fresh Graduate",
+        "cv_class_of": " (Class of {year})",
+        # Tailoring kit
+        "tailor_title": "⚡ <b>Tailored Kit for {title} @ {company}</b>",
+        "tailor_keywords": "<b>1. Priority ATS Keywords:</b>",
+        "tailor_bullets": "<b>2. CV Bullet Tweaks:</b>",
+        "tailor_dm": "<b>3. Ready-to-Send Recruiter DM:</b>",
+        # Fit reasons (offline ranking)
+        "reason_skills": "Matches your {skills} skills",
+        "reason_track": "Aligned with your inferred track ({role})",
+        "reason_verified": "Verified 0–{max_yoe} YOE fresh-grad full-time role",
+        "reason_overall": "Strong overall profile fit for {company}",
+        # Tailoring fallback (offline)
+        "fb_skill_1": "analytical",
+        "fb_skill_2": "project delivery",
+        "fb_name": "[Your Name]",
+        "fb_degree": "degree",
+        "fb_degree_phrase": "a {degree}",
+        "fb_degree_phrase_empty": "a fresh graduate",
+        "fb_domain": "this domain",
+        "fb_bullet_1": "Highlight measurable impact from your {skill_1} / {skill_2} project directly tied to {title} requirements.",
+        "fb_bullet_2": "Mirror JD terminology ({keywords}) in your Skills and Experience sections to pass ATS screening.",
+        "fb_bullet_3": "Lead with your {degree} and availability for full-time work in {location}.",
+        "fb_dm": (
+            "Hi {company} Early Careers team, I'm {name}, {degree_phrase} "
+            "with hands-on experience in {skills}. "
+            "I just applied for the {title} ({location}) role and would love to connect or share how "
+            "my projects align with your team. Thank you!"
+        ),
+        # Buttons
+        "btn_apply": "🔗 Apply Now",
+        "btn_tailor": "⚡ Tailor CV & DM",
+        "btn_save": "🔖 Save",
+        "btn_more": "👍 More",
+        "btn_skip": "👎 Not for me",
+        "btn_cv_ok": "Looks good ✅",
+        "btn_cv_edit": "Edit roles ✏️",
+        "btn_loc_jabodetabek": "🏙️ Jabodetabek",
+        "btn_loc_indonesia": "🇮🇩 All Indonesia",
+        "btn_loc_remote": "💻 Remote (ID / APAC)",
+        "btn_loc_sea": "🌏 SG / MY / All SEA",
+        "btn_visa_no": "Yes, I can work without visa ✅",
+        "btn_visa_yes": "I need visa sponsorship 🌍",
+        "btn_mark_applied": "Mark Applied: {company}",
+        # Bot messages
+        "start_intro": (
+            "Hey {name}! 👋\n\n"
+            "I'm your <b>Fresh-Grad Full-Time Job Agent</b> for <b>Indonesia (Jabodetabek) & SEA</b>.\n"
+            "• Only verified <b>0–2 YOE full-time</b> roles (no magang or fake entry-level spam)\n"
+            "• Matched directly to your CV + 1-tap CV tailoring & recruiter DMs\n\n"
+            "📄 <b>Step 1 of 3:</b> Drop your <b>CV (PDF or DOCX)</b> right here to get started.\n\n"
+            "🇮🇩 Mau pakai Bahasa Indonesia? Ketik /lang"
+        ),
+        "need_cv_first": "Drop your CV (PDF or DOCX) first so I can find roles aligned to your background!",
+        "caught_up": "You're all caught up — no new verified fresh-grad matches right now. I'll ping you as soon as one appears!",
+        "cv_prompt": "Send your updated CV (PDF or DOCX) right here and I'll refresh your profile!",
+        "settings_prompt": "Where are you looking for full-time roles?",
+        "saved_empty": "No saved jobs yet! Tap 🔖 Save on any match card to track it here.",
+        "saved_header": "<b>🔖 Your Saved & Active Applications:</b>\n",
+        "badge_applied": "✅ Applied",
+        "badge_saved": "🔖 Saved",
+        "invite": (
+            "<b>🎁 Invite Graduating Friends</b>\n\n"
+            "Share your link: {link}\n"
+            "Friends joined: <b>{count} / 2</b>\n\n"
+            "Invite 2 classmates to unlock daily instant alerts + unlimited CV tailoring!"
+        ),
+        "bad_file": "Please upload a PDF or DOCX resume file.",
+        "reading_cv": "Reading your CV and aligning target roles...",
+        "cv_unreadable": (
+            "I couldn't extract readable text from that file (it might be a scanned image PDF). "
+            "Try uploading a text-based PDF or DOCX!"
+        ),
+        "roles_updated": "Updated your target roles! 📍 Next: where do you want to work?",
+        "awaiting_cv_text": "Drop your CV as a PDF or DOCX file right here, and I'll set up your matches automatically!",
+        "help_text": "Use /match for a new job, /saved to check your pipeline, /cv to update your resume, or /lang to switch language.",
+        "cv_refreshed": "CV refreshed! Pulling a fresh match for you...",
+        "step2_location": "📍 <b>Step 2 of 3:</b> Where are you looking for full-time roles?",
+        "edit_roles_prompt": (
+            "Reply with your preferred roles separated by commas "
+            "(e.g. `Backend Engineer, Data Analyst, Management Trainee`)."
+        ),
+        "loc_ack": "Got it ({locs}).\n\n🛂 <b>Last tap:</b> Can you work there without visa sponsorship?",
+        "all_set": "You're all set! Checking verified 0–2 YOE full-time matches aligned to your CV...",
+        "saved_ack": (
+            "🔖 Saved <b>{title}</b> @ {company}. "
+            "I'll remind you 48 hours before it closes! View anytime via /saved."
+        ),
+        "applied_ack": "🎉 Marked <b>{title}</b> @ {company} as Applied! Good luck!",
+        "upload_cv_first": "Upload your CV first via /cv so I can tailor it!",
+        "tailoring_wait": "Tailoring your CV bullets & recruiter DM...",
+        "skip_ack": "Got it — I'll refine future matches away from roles like this.",
+        "reminder": (
+            "⏰ <b>Deadline Reminder!</b>\n\n"
+            "Your saved role <b>{title}</b> @ {company} ({deadline}).\n"
+            "🔗 {link}"
+        ),
+        "lang_prompt": "🌐 <b>Choose your language</b> for match cards, CV tailoring and recruiter DMs:",
+        "lang_set": "✅ Language set to <b>English</b>. Match cards, CV tailoring and recruiter DMs will now be in English.",
+    },
+    "id": {
+        "greet_morning": "Selamat pagi",
+        "greet_midday": "Selamat siang",
+        "greet_afternoon": "Selamat sore",
+        "greet_evening": "Selamat malam",
+        "name_fallback": "Kak",
+        "card_header": "{greeting} {name}, ada 1 lowongan baru yang cocok 🎯 <b>({pct}% sesuai CV)</b>",
+        "card_yoe": "✅ Terverifikasi {min_yoe}–{max_yoe} thn pengalaman",
+        "card_why": "<b>✨ Kenapa cocok dengan CV kamu:</b>",
+        "deadline_rolling": "Dibuka sampai posisi terisi",
+        "deadline_today": "Ditutup hari ini ({date})",
+        "deadline_tomorrow": "Ditutup besok ({date})",
+        "deadline_days": "Ditutup {days} hari lagi ({date})",
+        "cv_title": "<b>CV kamu sudah aku terima! Ini hasil bacaanku:</b>",
+        "cv_education": "🎓 <b>Pendidikan:</b> {degree}{grad}",
+        "cv_roles": "🎯 <b>Posisi yang Cocok:</b> {roles}",
+        "cv_skills": "🛠 <b>Skill Utama:</b> {skills}",
+        "cv_confirm": "Sudah sesuai?",
+        "cv_default_roles": "Fresh Graduate (Umum)",
+        "cv_default_skills": "Belum tercantum jelas",
+        "cv_default_degree": "Fresh Graduate",
+        "cv_class_of": " (Lulusan {year})",
+        "tailor_title": "⚡ <b>Paket Lamaran untuk {title} @ {company}</b>",
+        "tailor_keywords": "<b>1. Kata Kunci ATS Prioritas:</b>",
+        "tailor_bullets": "<b>2. Saran Poin CV:</b>",
+        "tailor_dm": "<b>3. Pesan Siap Kirim ke HR/Recruiter:</b>",
+        "reason_skills": "Cocok dengan skill {skills} kamu",
+        "reason_track": "Sejalan dengan jalur karier kamu ({role})",
+        "reason_verified": "Full-time terverifikasi untuk fresh graduate (0–{max_yoe} thn pengalaman)",
+        "reason_overall": "Profil kamu secara umum cocok untuk {company}",
+        "fb_skill_1": "analisis",
+        "fb_skill_2": "manajemen proyek",
+        "fb_name": "[Nama Kamu]",
+        "fb_degree": "latar belakang pendidikan",
+        "fb_degree_phrase": "lulusan {degree}",
+        "fb_degree_phrase_empty": "seorang fresh graduate",
+        "fb_domain": "bidang ini",
+        "fb_bullet_1": "Tonjolkan hasil terukur dari proyek {skill_1} / {skill_2} kamu yang langsung relevan dengan kebutuhan posisi {title}.",
+        "fb_bullet_2": "Gunakan istilah yang sama dengan JD ({keywords}) di bagian Skill dan Pengalaman agar lolos screening ATS.",
+        "fb_bullet_3": "Awali dengan {degree} kamu dan kesiapan bekerja full-time di {location}.",
+        "fb_dm": (
+            "Yth. Tim Rekrutmen {company},\n\n"
+            "Perkenalkan, saya {name}, {degree_phrase} dengan pengalaman langsung di {skills}. "
+            "Saya baru saja melamar posisi {title} ({location}) dan sangat tertarik untuk berdiskusi "
+            "lebih lanjut mengenai bagaimana pengalaman dan proyek saya dapat berkontribusi bagi tim "
+            "Bapak/Ibu. Terima kasih atas waktu dan perhatiannya.\n\nHormat saya,\n{name}"
+        ),
+        "btn_apply": "🔗 Lamar Sekarang",
+        "btn_tailor": "⚡ Sesuaikan CV & Pesan",
+        "btn_save": "🔖 Simpan",
+        "btn_more": "👍 Lagi",
+        "btn_skip": "👎 Kurang cocok",
+        "btn_cv_ok": "Sudah sesuai ✅",
+        "btn_cv_edit": "Ubah posisi ✏️",
+        "btn_loc_jabodetabek": "🏙️ Jabodetabek",
+        "btn_loc_indonesia": "🇮🇩 Seluruh Indonesia",
+        "btn_loc_remote": "💻 Remote (ID / APAC)",
+        "btn_loc_sea": "🌏 SG / MY / Seluruh SEA",
+        "btn_visa_no": "Ya, bisa kerja tanpa visa ✅",
+        "btn_visa_yes": "Saya butuh sponsor visa 🌍",
+        "btn_mark_applied": "Tandai Sudah Lamar: {company}",
+        "start_intro": (
+            "Halo {name}! 👋\n\n"
+            "Aku <b>Agen Loker Full-Time untuk Fresh Graduate</b> di <b>Indonesia (Jabodetabek) & SEA</b>.\n"
+            "• Hanya lowongan <b>full-time 0–2 tahun pengalaman</b> yang sudah diverifikasi (tanpa magang atau loker \"entry-level\" palsu)\n"
+            "• Dicocokkan langsung dengan CV kamu + sesuaikan CV & pesan ke HR dalam 1 klik\n\n"
+            "📄 <b>Langkah 1 dari 3:</b> Kirim <b>CV kamu (PDF atau DOCX)</b> di sini untuk mulai.\n\n"
+            "🇬🇧 Prefer English? Type /lang"
+        ),
+        "need_cv_first": "Kirim CV kamu (PDF atau DOCX) dulu ya, biar aku bisa carikan lowongan yang sesuai dengan latar belakangmu!",
+        "caught_up": "Semua lowongan sudah kamu lihat — belum ada lowongan fresh graduate baru yang cocok. Nanti aku kabari begitu ada yang baru!",
+        "cv_prompt": "Kirim CV terbaru kamu (PDF atau DOCX) di sini, nanti profilmu aku perbarui!",
+        "settings_prompt": "Kamu cari kerja full-time di mana?",
+        "saved_empty": "Belum ada lowongan yang disimpan! Klik 🔖 Simpan di kartu lowongan untuk memantaunya di sini.",
+        "saved_header": "<b>🔖 Lowongan Tersimpan & Lamaran Aktif:</b>\n",
+        "badge_applied": "✅ Sudah Lamar",
+        "badge_saved": "🔖 Disimpan",
+        "invite": (
+            "<b>🎁 Ajak Teman Seangkatan</b>\n\n"
+            "Bagikan link kamu: {link}\n"
+            "Teman yang bergabung: <b>{count} / 2</b>\n\n"
+            "Ajak 2 teman untuk membuka notifikasi instan harian + sesuaikan CV tanpa batas!"
+        ),
+        "bad_file": "Upload CV dalam format PDF atau DOCX ya.",
+        "reading_cv": "Lagi baca CV kamu dan mencocokkan posisi yang sesuai...",
+        "cv_unreadable": (
+            "Aku nggak bisa membaca teks dari file itu (mungkin PDF hasil scan/gambar). "
+            "Coba upload PDF berbasis teks atau DOCX ya!"
+        ),
+        "roles_updated": "Posisi incaran kamu sudah diperbarui! 📍 Selanjutnya: kamu mau kerja di mana?",
+        "awaiting_cv_text": "Kirim CV kamu dalam bentuk file PDF atau DOCX di sini, nanti aku siapkan lowongan yang cocok otomatis!",
+        "help_text": "Ketik /match untuk lowongan baru, /saved untuk cek lamaranmu, /cv untuk perbarui CV, atau /lang untuk ganti bahasa.",
+        "cv_refreshed": "CV sudah diperbarui! Aku carikan lowongan baru untukmu...",
+        "step2_location": "📍 <b>Langkah 2 dari 3:</b> Kamu cari kerja full-time di mana?",
+        "edit_roles_prompt": (
+            "Balas dengan posisi yang kamu incar, pisahkan dengan koma "
+            "(contoh: `Backend Engineer, Data Analyst, Management Trainee`)."
+        ),
+        "loc_ack": "Oke ({locs}).\n\n🛂 <b>Terakhir:</b> Apakah kamu bisa bekerja di sana tanpa sponsor visa?",
+        "all_set": "Siap! Aku cek lowongan full-time 0–2 tahun pengalaman yang cocok dengan CV kamu...",
+        "saved_ack": (
+            "🔖 <b>{title}</b> @ {company} sudah disimpan. "
+            "Aku ingatkan 48 jam sebelum ditutup! Cek kapan saja lewat /saved."
+        ),
+        "applied_ack": "🎉 <b>{title}</b> @ {company} ditandai Sudah Lamar! Semoga lancar ya!",
+        "upload_cv_first": "Upload CV kamu dulu lewat /cv supaya bisa aku sesuaikan!",
+        "tailoring_wait": "Lagi menyesuaikan poin CV & pesan untuk HR...",
+        "skip_ack": "Oke — lowongan seperti ini akan aku kurangi ke depannya.",
+        "reminder": (
+            "⏰ <b>Pengingat Deadline!</b>\n\n"
+            "Lowongan tersimpan kamu <b>{title}</b> @ {company} ({deadline}).\n"
+            "🔗 {link}"
+        ),
+        "lang_prompt": "🌐 <b>Pilih bahasa</b> untuk kartu lowongan, penyesuaian CV, dan pesan ke HR:",
+        "lang_set": "✅ Bahasa diubah ke <b>Bahasa Indonesia</b>. Kartu lowongan, saran CV, dan pesan ke HR sekarang pakai Bahasa Indonesia.",
+    },
+}
+
+# Locale-independent day/month names (strftime %a/%b depends on the OS locale).
+_DAYS = {
+    "en": ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),
+    "id": ("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"),
+}
+_MONTHS = {
+    "en": ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"),
+    "id": ("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"),
+}
+
+
+def t(lang: Any, key: str, **kwargs: Any) -> str:
+    """Look up ``key`` in the user's language (falling back to English) and format it."""
+    table = STRINGS[normalize_lang(lang)]
+    template = table.get(key)
+    if template is None:
+        template = STRINGS["en"][key]  # KeyError here means a genuinely unknown key
+    return template.format(**kwargs) if kwargs else template
+
+
+def short_date(dt: datetime, lang: Any = DEFAULT_LANG) -> str:
+    """'Fri 05 Dec' / 'Jum 05 Des'."""
+    code = normalize_lang(lang)
+    return f"{_DAYS[code][dt.weekday()]} {dt.day:02d} {_MONTHS[code][dt.month - 1]}"
+
+
+def greeting_for_hour(hour: int, lang: Any = DEFAULT_LANG) -> str:
+    """Time-of-day greeting for a local (WIB) hour.
+
+    English keeps the original 3 buckets; Indonesian uses the 4 natural ones
+    (pagi < 11, siang < 15, sore < 18, malam).
+    """
+    hour %= 24
+    if normalize_lang(lang) == "id":
+        if hour < 11:
+            key = "greet_morning"
+        elif hour < 15:
+            key = "greet_midday"
+        elif hour < 18:
+            key = "greet_afternoon"
+        else:
+            key = "greet_evening"
+    else:
+        key = "greet_morning" if hour < 12 else ("greet_afternoon" if hour < 18 else "greet_evening")
+    return t(lang, key)
