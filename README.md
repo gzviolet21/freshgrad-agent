@@ -68,5 +68,6 @@ Deployment configs (`Dockerfile`, `.dockerignore`, `render.yaml`, `railway.json`
 1. Create a new project from your GitHub repo (`gzviolet21/freshgrad-agent`).
 2. Add a **Volume** mounted at `/data` and set `DATABASE_PATH=/data/freshgrad.db`.
 3. Generate a public domain in Railway Settings and set `PUBLIC_BASE_URL=https://<your-app>.up.railway.app` along with `TELEGRAM_BOT_TOKEN` and `GEMINI_API_KEY`.
-   Also add `ADMIN_API_TOKEN` (paste the output of `python -c "import secrets; print(secrets.token_urlsafe(32))"`); without it the admin endpoints stay disabled.
-4. Verify deployment at `https://<your-app>/health` (`status: "ok"`, `telegram_configured: true`).
+4. Set the admin token: in the service's **Variables** tab click **New Variable**, name it `ADMIN_API_TOKEN`, and paste the output of `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Railway redeploys on save. Without it, `/api/stats`, `/api/ingest` and `/health/ai` return `503`.
+   *Already deployed?* Add the variable **before** this change reaches the service, so the admin endpoints never go dark.
+5. Verify deployment at `https://<your-app>/health` (`status: "ok"`, `telegram_configured: true`).
