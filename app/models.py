@@ -76,6 +76,7 @@ class Job(BaseModel):
     is_fresh_grad: bool = True
     visa_sponsored: bool = True
     salary_text: str = ""
+    posted_at: Optional[datetime] = None
     deadline_at: Optional[datetime] = None
     recruiter_contact: str = ""
     apply_url: str
