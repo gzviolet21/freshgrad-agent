@@ -182,6 +182,11 @@ STRINGS: dict[str, dict[str, str]] = {
         ),
         "lang_prompt": "🌐 <b>Choose your language</b> for match cards, CV tailoring and recruiter DMs:",
         "lang_set": "✅ Language set to <b>English</b>. Match cards, CV tailoring and recruiter DMs will now be in English.",
+        "reset_done": (
+            "🔄 <b>Feed reset!</b> Cleared {cleared} seen/skipped jobs and your blocked-keyword filters "
+            "(your /saved and Applied jobs are safe).\n\n"
+            "Send /match for fresh recommendations or /cv to upload a new CV."
+        ),
     },
     "id": {
         "greet_morning": "Selamat pagi",
@@ -326,6 +331,11 @@ STRINGS: dict[str, dict[str, str]] = {
         ),
         "lang_prompt": "🌐 <b>Pilih bahasa</b> untuk kartu lowongan, penyesuaian CV, dan pesan ke HR:",
         "lang_set": "✅ Bahasa diubah ke <b>Bahasa Indonesia</b>. Kartu lowongan, saran CV, dan pesan ke HR sekarang pakai Bahasa Indonesia.",
+        "reset_done": (
+            "🔄 <b>Feed di-reset!</b> {cleared} lowongan yang sudah dilihat/dilewati dan filter blokir sudah dibersihkan "
+            "(lowongan /saved & yang sudah dilamar tetap aman).\n\n"
+            "Ketik /match untuk cari lowongan baru atau /cv untuk upload CV baru."
+        ),
     },
 }
 

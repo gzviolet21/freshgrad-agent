@@ -185,6 +185,7 @@ class TelegramBotService:
         self.app.add_handler(CommandHandler("cv", self.cmd_cv))
         self.app.add_handler(CommandHandler("invite", self.cmd_invite))
         self.app.add_handler(CommandHandler("settings", self.cmd_settings))
+        self.app.add_handler(CommandHandler("reset", self.cmd_reset))
         self.app.add_handler(CommandHandler(["lang", "language", "bahasa"], self.cmd_lang))
         self.app.add_handler(MessageHandler(filters.Document.ALL, self.handle_document))
         self.app.add_handler(MessageHandler(filters.PHOTO, self.handle_photo))
@@ -258,6 +259,13 @@ class TelegramBotService:
         await update.message.reply_html(
             t(lang_of(user), "start_intro", name=escape(user.name or t(lang_of(user), "name_fallback")))
         )
+
+    async def cmd_reset(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not update.effective_user or not update.message:
+            return
+        user = self._user_from_update(update)
+        cleared = self.db.reset_user_feed(user.id)
+        await update.message.reply_html(t(lang_of(user), "reset_done", cleared=cleared))
 
     async def cmd_lang(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.effective_user or not update.message:

@@ -432,3 +432,46 @@ def test_merge_negative_keywords_dedupes_and_caps() -> None:
     many = merge_negative_keywords([], [f"kw{i}" for i in range(MAX_NEGATIVE_KEYWORDS + 5)])
     assert len(many) == MAX_NEGATIVE_KEYWORDS
     assert many[-1] == f"kw{MAX_NEGATIVE_KEYWORDS + 4}"  # newest kept
+
+
+
+def test_reset_user_feed_clears_sent_dismissed_and_keeps_saved(tmp_path) -> None:
+    from app.db import Database
+    from app.models import Job
+
+    db = Database(tmp_path / "reset.db")
+    user, _ = db.get_or_create_user("777", name="Azmi")
+    db.update_user(user.id, negative_keywords=["sales executive", "canvassing"])
+
+    jobs = []
+    for idx in range(3):
+        j, _ = db.upsert_job(
+            Job(
+                external_id=f"r-{idx}",
+                source="kalibrr:id",
+                title=f"Process Engineer {idx}",
+                company=f"PT Karya {idx}",
+                location="Jakarta",
+                country="Indonesia",
+                apply_url=f"https://example.com/{idx}",
+            )
+        )
+        assert j.id is not None
+        jobs.append(j)
+        db.create_match(user.id, j.id, 0.85, ["Good fit"])
+
+    db.update_match_status(user.id, jobs[0].id, "saved")
+    db.update_match_status(user.id, jobs[1].id, "dismissed")
+    # jobs[2] stays 'sent'
+
+    cleared = db.reset_user_feed(user.id)
+    assert cleared == 2
+
+    refreshed = db.get_user(user.id)
+    assert refreshed is not None
+    assert refreshed.negative_keywords == []
+
+    remaining = db.list_user_matches(user.id)
+    assert len(remaining) == 1
+    assert remaining[0][0].status == "saved"
+    assert remaining[0][1].id == jobs[0].id

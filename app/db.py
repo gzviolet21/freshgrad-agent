@@ -786,6 +786,19 @@ class Database:
                 (_to_iso(_utcnow()), user_id, job_id),
             )
 
+    def reset_user_feed(self, user_id: int) -> int:
+        """Clear seen/dismissed matches and blocked keywords while preserving saved/applied jobs."""
+        with self._conn() as conn:
+            cur = conn.execute(
+                "DELETE FROM matches WHERE user_id = ? AND status IN ('sent', 'dismissed')",
+                (user_id,),
+            )
+            conn.execute(
+                "UPDATE users SET negative_keywords = '[]' WHERE id = ?",
+                (user_id,),
+            )
+            return int(cur.rowcount or 0)
+
     def get_stats(self) -> dict[str, object]:
         with self._conn() as conn:
             users_total = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
