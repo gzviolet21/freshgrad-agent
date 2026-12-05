@@ -99,7 +99,7 @@ def format_match_card_html(
 ) -> str:
     lang = lang_of(user)
     first_name = (user.name or t(lang, "name_fallback")).split()[0]
-    pct = max(60, min(99, int(round(score * 100))))
+    pct = max(0, min(99, int(round(score * 100))))  # truthful: no artificial floor
     apply_link = resolve_apply_link(job, user.id, public_base_url, track_clicks=track_clicks)
     compact_summary = _compact_company_summary(job.company, job.company_summary)
 

@@ -5,12 +5,9 @@ import re
 from pydantic import BaseModel, Field
 
 from app.ai.client import AIClient, cosine_similarity
+from app.ai.cv_parser import find_known_skills
 from app.i18n import DEFAULT_LANG, Lang, lang_of, t
 from app.models import Job, TailoringResult, User, UserCV
-
-
-class _FitReasonOutput(BaseModel):
-    fit_reasons: list[str] = Field(default_factory=list)
 
 
 _LOCATION_ALIASES: dict[str, list[str]] = {
@@ -109,32 +106,315 @@ _DM_SPEC: dict[str, str] = {
 }
 
 
+# ── Stage 1: phrase-level role matching + domain-weighted skills ─────────
+#
+# Generic skills appear on almost every CV and JD (Excel, English, "Operations"...). They still
+# count a little, but can never outweigh core domain fit: each is weighted 0.2 and their total
+# contribution is capped, so a Process Engineer CV with "Excel, Operations" does not match an
+# IT Business Analyst JD that also lists Excel.
+
+_GENERIC_SKILLS: frozenset[str] = frozenset(
+    {
+        "excel", "microsoft excel", "ms excel", "microsoft office", "ms office", "word", "powerpoint",
+        "operations", "operasional", "sales", "marketing", "administration", "administrasi", "admin",
+        "english", "bahasa inggris", "communication", "komunikasi", "communication skills",
+        "teamwork", "leadership", "problem solving", "time management", "public speaking",
+        "customer service", "negotiation", "canva", "google workspace", "presentation",
+    }
+)
+# Broad but still somewhat informative skills.
+_SEMI_GENERIC_SKILLS: frozenset[str] = frozenset(
+    {"data analysis", "project management", "erp", "crm", "market research", "consulting"}
+)
+_GENERIC_WEIGHT = 0.2
+_SEMI_GENERIC_WEIGHT = 0.5
+_GENERIC_CAP = 0.4  # max total weight generic skills can add
+
+# Role families: (triggers matched against the CV's inferred role text,
+#                 patterns matched against the job title).
+# A role matches a job when its own phrase is in the title, or when the title matches a family
+# that the role itself belongs to. Families are deliberately narrow (no bare "analyst"/"engineer").
+_DEV = r"(?<!business )(?<!property )developer"
+_ROLE_FAMILIES: list[tuple[str, str, str]] = [
+    (
+        "software",
+        rf"software|back[- ]?end|front[- ]?end|full[- ]?stack|web dev|mobile dev|programmer|{_DEV}",
+        rf"software|back[- ]?end|front[- ]?end|full[- ]?stack|programmer|devops|{_DEV}"
+        r"|(?:web|mobile|android|ios|java|python|golang|php|node(?:\.js)?|react|flutter) (?:engineer|developer)",
+    ),
+    ("data", r"data analyst|data scien|data engineer|business intelligence|\bbi analyst",
+     r"data analyst|data scien|data engineer|business intelligence|\bbi (?:analyst|developer)|analytics"),
+    ("ml", r"machine learning|\bml\b|\bai\b|artificial intelligence",
+     r"machine learning|\bml engineer|\bai engineer|\bai\b|artificial intelligence|data scien"),
+    ("process", r"process engineer|chemical engineer|teknik kimia|process technolog",
+     r"process engineer|chemical engineer|teknik kimia|process technolog|process development"),
+    ("production_quality", r"production engineer|quality engineer|quality control|quality assurance|\bqc\b",
+     r"production engineer|quality (?:engineer|control|assurance)|\bqc\b|\bqa/qc\b"),
+    ("mechanical", r"mechanical|maintenance engineer|teknik mesin",
+     r"mechanical engineer|maintenance engineer|teknik mesin"),
+    ("hse", r"\bhse\b|\bk3\b|\bhsse\b|safety", r"\bhse\b|\bk3l?\b|\bhsse\b|\behs\b|safety (?:officer|engineer)"),
+    ("supply_chain", r"supply chain|ppic|procurement|purchasing|logistic|warehouse|inventory|export import",
+     r"supply chain|\bppic\b|procurement|purchasing|logisti[ck]|warehouse|inventory|export|import|demand plann"),
+    ("accounting", r"accountant|accounting|akuntan|\btax\b|pajak|auditor|\baudit",
+     r"accountant|accounting|akuntan|\btax\b|pajak|perpajakan|auditor|\baudit|accounts? (?:payable|receivable)"),
+    ("finance", r"financ|investment|credit analyst|treasury",
+     r"financ|investment|credit analyst|treasury|keuangan"),
+    ("hr", r"\bhr\b|human resource|recruit|talent acquisition|payroll|\bsdm\b",
+     r"\bhr\b|\bhrd\b|\bhrga\b|human (?:resource|capital)|recruit|talent acquisition|payroll|people (?:ops|operations)|\bsdm\b"),
+    ("uiux", r"ui/ux|\bux\b|\bui\b|product designer", r"ui/ux|\bux\b|\bui designer|product designer"),
+    ("product", r"product manager|product owner", r"product manager|product owner"),
+    ("marketing", r"marketing|growth|social media|content|\bseo\b|brand|copywrit",
+     r"(?<!tele)marketing|\bgrowth\b|social media|content (?:writer|creator|specialist|strategist)|\bseo\b|\bsem\b"
+     r"|brand (?:executive|associate|officer|specialist)|copywriter|pemasaran|\bkol\b"),
+    ("sales", r"\bsales\b|business development|account executive|penjualan",
+     r"\bsales\b|business development|account executive|account manager|penjualan"),
+    ("mt", r"management trainee|graduate (?:program|trainee)|officer development|\bodp\b",
+     r"management trainee|\bmt\b|officer development program|\bodp\b|graduate (?:development )?program|graduate trainee|\bgdp\b"),
+    ("business_analyst", r"business analyst", r"business analyst"),
+    ("civil", r"civil|site engineer|structural|teknik sipil",
+     r"civil engineer|site engineer|structural engineer|teknik sipil|quantity surveyor"),
+]
+_ROLE_FAMILY_PATTERNS = [
+    (name, re.compile(trig, re.IGNORECASE), re.compile(title, re.IGNORECASE)) for name, trig, title in _ROLE_FAMILIES
+]
+
+# Seniority / filler words that don't identify a role on their own.
+_ROLE_FILLER = frozenset(
+    {"junior", "jr", "jr.", "graduate", "grad", "associate", "staff", "officer", "entry", "level", "entry-level",
+     "fresh", "new", "the", "of", "and", "&", "-", "–", "program"}
+)
+# Head nouns that are too broad to count as a role match alone.
+_GENERIC_ROLE_HEADS = frozenset(
+    {"engineer", "analyst", "manager", "specialist", "executive", "developer", "consultant", "assistant",
+     "coordinator", "designer", "trainee", "associate", "staff", "officer", "admin"}
+)
+_ROLE_SPLIT_RE = re.compile(r"\s+/\s+|(?<=\w{4})/(?=\w{4})|\s*,\s*|\s+or\s+")
+
+
+def _role_phrases(role: str) -> list[str]:
+    """Core phrases of an inferred role: 'Graduate Mechanical / Maintenance Engineer' →
+    ['mechanical engineer', 'maintenance engineer']; 'Junior Accountant / Tax Staff' → ['accountant', 'tax']."""
+    alts = [
+        [w for w in a.strip().lower().split() if w not in _ROLE_FILLER] for a in _ROLE_SPLIT_RE.split(role)
+    ]
+    alts = [a for a in alts if a]
+    if not alts:
+        return []
+    last = alts[-1]
+    phrases: list[str] = []
+    for core in alts:
+        if len(core) == 1 and len(last) > 1 and core[0] != last[-1]:
+            core = core + [last[-1]]  # share the head noun: "Mechanical / Maintenance Engineer"
+        if len(core) == 1 and core[0] in _GENERIC_ROLE_HEADS:
+            continue
+        phrases.append(" ".join(core))
+    return phrases
+
+
+def _phrase_regex(phrase: str) -> re.Pattern[str]:
+    parts = [re.escape(tok) + r"(?:s|ing)?" for tok in phrase.split()]
+    return re.compile(r"(?<!\w)" + r"[\s\-/&]+".join(parts) + r"(?!\w)", re.IGNORECASE)
+
+
+# Neighbouring tracks that commonly hire from the same degree (e.g. Teknik Kimia grads into
+# production/QC). They earn partial role credit but are never named as "your track".
+_ADJACENT_FAMILIES: dict[str, set[str]] = {
+    "process": {"production_quality"},
+    "mechanical": {"production_quality"},
+    "production_quality": {"process"},
+    "accounting": {"finance"},
+    "finance": {"accounting"},
+    "software": {"data"},
+    "ml": {"data"},
+    "mt": {"business_analyst"},
+    "business_analyst": {"mt"},
+}
+_FAMILY_TITLE = {name: title_pat for name, _, title_pat in _ROLE_FAMILY_PATTERNS}
+_ROLE_EXACT, _ROLE_ADJACENT, _ROLE_IN_DESC = 1.0, 0.6, 0.4
+
+
+def _role_families(role: str) -> set[str]:
+    return {name for name, trig, _ in _ROLE_FAMILY_PATTERNS if trig.search(role)}
+
+
+def _match_role(roles: list[str], job: Job) -> tuple[float, str | None]:
+    """Return (role_score, the specific inferred role that matched the title, if any).
+
+    1.0 when a role phrase or the role's own family appears in the job title; 0.6 when the title
+    is in an adjacent family; 0.4 when the role phrase only appears in the description; else 0.
+    The role is only returned for an exact (1.0) match, so callers never claim a track that
+    didn't actually match.
+    """
+    title = job.title
+    desc_head = job.description_text[:1500]
+    best = 0.0
+    for role in roles:
+        phrases = [_phrase_regex(p) for p in _role_phrases(role)]
+        families = _role_families(role)
+        if any(p.search(title) for p in phrases) or any(_FAMILY_TITLE[f].search(title) for f in families):
+            return _ROLE_EXACT, role
+        adjacent = set().union(*(_ADJACENT_FAMILIES.get(f, set()) for f in families)) - families
+        if any(_FAMILY_TITLE[f].search(title) for f in adjacent):
+            best = max(best, _ROLE_ADJACENT)
+        elif any(p.search(desc_head) for p in phrases):
+            best = max(best, _ROLE_IN_DESC)
+    return best, None
+
+
+def _skill_weight(skill: str) -> float:
+    s = skill.lower().strip()
+    if s in _GENERIC_SKILLS:
+        return _GENERIC_WEIGHT
+    if s in _SEMI_GENERIC_SKILLS:
+        return _SEMI_GENERIC_WEIGHT
+    return 1.0
+
+
+def _job_skill_set(job: Job) -> set[str]:
+    skills = {s.lower() for s in job.skills_required}
+    skills.update(s.lower() for s in find_known_skills(f"{job.title}\n{job.description_text}"))
+    return skills
+
+
+def _match_skills(cv_skills: list[str], job: Job) -> tuple[float, list[str]]:
+    """Domain-weighted skill overlap. Returns (score 0–1, matched skills core-first)."""
+    job_skills = _job_skill_set(job)
+    job_text = f"{job.title}\n{job.description_text}"
+    matched: list[str] = []
+    seen: set[str] = set()
+    for skill in cv_skills:
+        key = skill.lower().strip()
+        if not key or key in seen:
+            continue
+        hit = key in job_skills or (
+            len(key) >= 3 and re.search(rf"(?<!\w){re.escape(key)}(?!\w)", job_text, re.IGNORECASE) is not None
+        )
+        if hit:
+            matched.append(skill)
+            seen.add(key)
+    if not matched:
+        return 0.0, []
+
+    core = sum(_skill_weight(s) for s in matched if _skill_weight(s) > _GENERIC_WEIGHT)
+    generic = min(_GENERIC_CAP, sum(_GENERIC_WEIGHT for s in matched if _skill_weight(s) == _GENERIC_WEIGHT))
+    job_total = sum(_skill_weight(s) for s in job_skills)
+    denom = max(2.5, min(job_total, 3.0))  # ~3 core skills in common = full skill credit
+    score = min(1.0, (core + generic) / denom)
+    matched.sort(key=lambda s: -_skill_weight(s))  # stable: core skills first, CV order kept
+    return score, matched
+
+
 def _skill_and_role_overlap(cv: UserCV, job: Job, lang: Lang = DEFAULT_LANG) -> tuple[float, list[str]]:
-    cv_skills = {s.lower() for s in cv.structured.skills}
-    job_skills = {s.lower() for s in job.skills_required}
-    job_text = f"{job.title} {job.description_text}".lower()
-
-    matched_skills = [s for s in cv.structured.skills if s.lower() in job_skills or s.lower() in job_text]
-    skill_score = min(1.0, len(matched_skills) / max(3, min(len(job_skills), 6))) if matched_skills else 0.0
-
-    role_hit = any(
-        any(tok in job.title.lower() for tok in role.lower().split() if len(tok) > 3)
-        for role in cv.structured.inferred_roles
-    )
-    role_score = 1.0 if role_hit else 0.2
+    skill_score, matched_skills = _match_skills(cv.structured.skills, job)
+    role_score, matched_role = _match_role(cv.structured.inferred_roles, job)
 
     reasons: list[str] = []
     if matched_skills:
         reasons.append(t(lang, "reason_skills", skills=", ".join(matched_skills[:4])))
-    if role_hit and cv.structured.inferred_roles:
-        reasons.append(t(lang, "reason_track", role=cv.structured.inferred_roles[0]))
+    if matched_role:
+        # Only name the role that actually matched this job, never blindly inferred_roles[0].
+        reasons.append(t(lang, "reason_track", role=matched_role))
     if job.min_yoe == 0:
         reasons.append(t(lang, "reason_verified", max_yoe=job.max_yoe))
     if not reasons:
         reasons.append(t(lang, "reason_overall", company=job.company))
 
-    combined = 0.65 * skill_score + 0.35 * role_score
+    combined = 0.6 * skill_score + 0.4 * role_score
     return combined, reasons[:2]
+
+
+# ── Stage 2: Gemini batch recruiter judge ────────────────────────────────
+
+
+class _JudgeVerdict(BaseModel):
+    job_index: int
+    score: int = 0  # 0–100
+    is_good_fit: bool = False
+    fit_reasons: list[str] = Field(default_factory=list)
+
+
+class _JudgeOutput(BaseModel):
+    verdicts: list[_JudgeVerdict] = Field(default_factory=list)
+
+
+DEFAULT_MIN_SCORE = 0.45  # offline quality gate on the Stage-1 score
+LLM_MIN_SCORE = 0.72  # live quality gate on the judge score
+JUDGE_POOL_SIZE = 12
+
+
+def _cv_brief(cv: UserCV) -> str:
+    s = cv.structured
+    parts = [
+        f"Degree: {s.degree or '-'}" + (f" ({s.major})" if s.major else ""),
+        f"Inferred roles: {', '.join(s.inferred_roles) or '-'}",
+        f"Skills: {', '.join(s.skills[:25]) or '-'}",
+        f"Certifications: {', '.join(s.certifications[:6]) or '-'}",
+        f"Industries: {', '.join(s.industries[:4]) or '-'}",
+        f"Full-time YOE: {s.estimated_fulltime_yoe:g}",
+    ]
+    if s.projects_and_experience:
+        parts.append("Experience/projects:\n" + "\n".join(f"- {p[:220]}" for p in s.projects_and_experience[:6]))
+    if s.summary:
+        parts.append(f"Summary: {s.summary[:400]}")
+    return "\n".join(parts)
+
+
+def _rerank_with_llm(
+    cv: UserCV,
+    pool: list[tuple[Job, float, list[str]]],
+    ai: AIClient,
+    lang: Lang = DEFAULT_LANG,
+    min_score: float = LLM_MIN_SCORE,
+) -> list[tuple[Job, float, list[str]]] | None:
+    """Score the whole Stage-1 pool in ONE structured Gemini call, acting as a strict recruiter.
+
+    Returns the jobs that pass the gate (is_good_fit and score >= min_score), sorted by judge
+    score, with the judge's CV-specific reasons. Returns None when the judge is unavailable or
+    returns nothing usable, so the caller can fall back to the offline gate.
+    """
+    if not pool:
+        return []
+    job_blocks = []
+    for idx, (job, _, _) in enumerate(pool, start=1):
+        desc = re.sub(r"\s+", " ", job.description_text)[:600]
+        job_blocks.append(
+            f"[{idx}] {job.title} — {job.company} ({job.location}); YOE {job.min_yoe}-{job.max_yoe}\n"
+            f"Skills: {', '.join(job.skills_required[:12]) or '-'}\nDesc: {desc}"
+        )
+    prompt = (
+        "You are a strict senior recruiter in Jakarta screening full-time roles for a fresh graduate "
+        "(0-2 years experience). Judge EVERY job below against the candidate's CV.\n\n"
+        "Rules:\n"
+        "- Core domain and role fit dominate: the job's main function must match the candidate's degree, "
+        "core skills, projects or inferred roles.\n"
+        "- Generic skills (Excel, English, communication, operations, sales, marketing, administration) "
+        "never make a job a fit by themselves.\n"
+        "- Cross-domain jobs (e.g. an IT business analyst role for a chemical/process engineer, or a sales "
+        "role for a backend developer) get score < 50 and is_good_fit=false.\n"
+        "- score: 0-100 (90+ ideal, 72-89 good, below 72 not worth sending).\n"
+        "- fit_reasons: exactly 2 short bullets (max 16 words each) citing concrete CV evidence "
+        "(skills, projects, degree) that match this specific job. No generic praise.\n"
+        "- Return one verdict per job, using its [index] as job_index.\n\n"
+        f"CANDIDATE CV:\n{_cv_brief(cv)}\n\n"
+        "JOBS:\n" + "\n\n".join(job_blocks) + f"{_LANG_INSTRUCTIONS[lang]}"
+    )
+    res = ai.generate_json(prompt, _JudgeOutput)
+    if res is None or not res.verdicts:
+        return None
+
+    verdicts = {v.job_index: v for v in res.verdicts}
+    kept: list[tuple[Job, float, float, list[str]]] = []
+    for idx, (job, stage1, fallback_reasons) in enumerate(pool, start=1):
+        v = verdicts.get(idx)
+        if v is None:
+            continue  # the judge didn't vouch for it
+        score = max(0.0, min(0.99, v.score / 100))
+        if not v.is_good_fit or score < min_score:
+            continue
+        reasons = [r.strip() for r in v.fit_reasons if r and r.strip()][:2] or fallback_reasons
+        kept.append((job, round(score, 3), stage1, reasons))
+    kept.sort(key=lambda item: (item[1], item[2]), reverse=True)
+    return [(job, score, reasons) for job, score, _, reasons in kept]
 
 
 def rank_jobs_for_user(
@@ -143,8 +423,16 @@ def rank_jobs_for_user(
     candidates: list[Job],
     ai: AIClient,
     top_k: int = 3,
+    min_score: float = DEFAULT_MIN_SCORE,
+    judge_pool_size: int = JUDGE_POOL_SIZE,
 ) -> list[tuple[Job, float, list[str]]]:
-    """Hard-filter, score via vector similarity + CV overlap, and generate CV-specific reasons."""
+    """Two-stage ranking.
+
+    Stage 1: hard filters → vector similarity + domain-weighted skill / phrase-level role overlap.
+    Stage 2 (live): one batch Gemini recruiter call over the top ``judge_pool_size`` candidates;
+    only jobs it marks ``is_good_fit`` with score >= 0.72 survive. Offline (or if the judge
+    fails), jobs below ``min_score`` are dropped instead. May return fewer than ``top_k``.
+    """
     lang = lang_of(user)
     scored: list[tuple[Job, float, list[str]]] = []
 
@@ -154,30 +442,17 @@ def rank_jobs_for_user(
 
         vec_sim = cosine_similarity(cv.embedding, job.embedding)
         overlap_score, reasons = _skill_and_role_overlap(cv, job, lang)
-        final_score = round(min(0.99, 0.45 * vec_sim + 0.55 * overlap_score), 3)
+        final_score = round(min(0.99, 0.25 * vec_sim + 0.75 * overlap_score), 3)
         scored.append((job, final_score, reasons))
 
     scored.sort(key=lambda item: item[1], reverse=True)
-    top = scored[:top_k]
 
-    # Optionally enrich top match reasons with Gemini when live
-    if ai.is_live:
-        enriched: list[tuple[Job, float, list[str]]] = []
-        for job, score, fallback_reasons in top:
-            prompt = (
-                "Write exactly 2 ultra-concise bullet points (max 14 words each) explaining why this "
-                "full-time fresh-grad job fits the candidate's CV. Be specific to their skills/projects.\n\n"
-                f"CV SUMMARY: {cv.structured.model_dump_json()}\n"
-                f"JOB: {job.title} at {job.company} ({job.location}). Skills: {', '.join(job.skills_required)}. "
-                f"Desc: {job.description_text[:1500]}"
-                f"{_LANG_INSTRUCTIONS[lang]}"
-            )
-            res = ai.generate_json(prompt, _FitReasonOutput)
-            reasons = res.fit_reasons[:2] if (res and res.fit_reasons) else fallback_reasons
-            enriched.append((job, score, reasons))
-        return enriched
+    if ai.is_live and scored:
+        judged = _rerank_with_llm(cv, scored[: max(top_k, judge_pool_size)], ai, lang)
+        if judged is not None:
+            return judged[:top_k]
 
-    return top
+    return [item for item in scored if item[1] >= min_score][:top_k]
 
 
 def tailor_cv_and_dm(user: User, cv: UserCV, job: Job, ai: AIClient) -> TailoringResult:
