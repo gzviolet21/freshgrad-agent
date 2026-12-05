@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal, Optional
+from pydantic import BaseModel, Field
+
+
+ChannelType = Literal["telegram", "whatsapp"]
+MatchStatus = Literal["sent", "saved", "applied", "interviewing", "dismissed"]
+
+
+class StructuredCV(BaseModel):
+    full_name: str = ""
+    degree: str = ""
+    university: str = ""
+    graduation_year: Optional[int] = None
+    skills: list[str] = Field(default_factory=list)
+    inferred_roles: list[str] = Field(default_factory=list)
+    projects_and_experience: list[str] = Field(default_factory=list)
+    languages: list[str] = Field(default_factory=list)
+    summary: str = ""
+
+
+class User(BaseModel):
+    id: int
+    channel: ChannelType = "telegram"
+    channel_user_id: str
+    name: str = ""
+    target_locations: list[str] = Field(default_factory=list)
+    needs_visa: Optional[bool] = None
+    min_salary_usd: Optional[int] = None
+    onboarding_step: str = "awaiting_cv"
+    referral_code: str = ""
+    referred_by: Optional[str] = None
+    plan: Literal["free", "pro"] = "free"
+    negative_keywords: list[str] = Field(default_factory=list)
+    created_at: datetime
+
+
+class UserCV(BaseModel):
+    id: int
+    user_id: int
+    filename: str = ""
+    raw_text: str
+    structured: StructuredCV
+    embedding: list[float] = Field(default_factory=list)
+    updated_at: datetime
+
+
+class Job(BaseModel):
+    id: Optional[int] = None
+    external_id: str
+    source: str
+    title: str
+    company: str
+    company_summary: str = ""
+    location: str
+    country: str = ""
+    is_remote: bool = False
+    min_yoe: int = 0
+    max_yoe: int = 2
+    is_fresh_grad: bool = True
+    visa_sponsored: bool = True
+    salary_text: str = ""
+    deadline_at: Optional[datetime] = None
+    recruiter_contact: str = ""
+    apply_url: str
+    short_code: str = ""
+    description_text: str = ""
+    skills_required: list[str] = Field(default_factory=list)
+    embedding: list[float] = Field(default_factory=list)
+    created_at: Optional[datetime] = None
+
+
+class Match(BaseModel):
+    id: int
+    user_id: int
+    job_id: int
+    score: float
+    fit_reasons: list[str] = Field(default_factory=list)
+    status: MatchStatus = "sent"
+    clicked_at: Optional[datetime] = None
+    reminder_sent_at: Optional[datetime] = None
+    created_at: datetime
+
+
+class TailoringResult(BaseModel):
+    ats_keywords: list[str] = Field(default_factory=list)
+    bullet_rewrites: list[str] = Field(default_factory=list)
+    recruiter_dm: str = ""

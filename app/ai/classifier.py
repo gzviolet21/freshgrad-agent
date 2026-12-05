@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import re
+from pydantic import BaseModel, Field
+
+from app.ai.client import AIClient
+from app.ai.cv_parser import _KNOWN_SKILLS
+from app.models import Job
+
+
+def extract_skills_from_text(text: str, max_skills: int = 10) -> list[str]:
+    """Fast taxonomy-based skill extraction for live ATS job descriptions."""
+    lower = text.lower()
+    found = [
+        skill
+        for skill in _KNOWN_SKILLS
+        if re.search(rf"(?<!\w){re.escape(skill.lower())}(?!\w)", lower)
+    ]
+    return found[:max_skills]
+
+
+class JobClassification(BaseModel):
+    is_fresh_grad: bool
+    min_yoe: int = 0
+    max_yoe: int = 2
+    visa_sponsored: bool = True
+    salary_text: str = ""
+    skills_required: list[str] = Field(default_factory=list)
+    company_summary: str = ""
+
+
+_SENIOR_TITLE_RE = re.compile(
+    r"\b(senior|sr\.?|staff\s+(?:software|data|ml|ai|backend|frontend|cloud|security|engineer|developer|architect|scientist|designer|product)|principal|lead|manager|manajer|director|direktur|vp|head of|kepala|architect|chief|iii|iv|l5|l6|distinguished)\b",
+    re.IGNORECASE,
+)
+_INTERN_TITLE_RE = re.compile(
+    r"\b(intern|internship|magang|pkl|kerja praktik|co-op|summer analyst|apprentice\s+intern)\b",
+    re.IGNORECASE,
+)
+_FRESH_GRAD_TITLE_RE = re.compile(
+    r"\b(graduate|new grad|fresh grad|lulusan baru|entry[- ]level|junior|jr\.?|associate|management trainee|mt\b|odp\b|mdp\b|officer development|early career|analyst|staff\b|staf\b|trainee|engineer i\b|developer i\b|level 1)\b",
+    re.IGNORECASE,
+)
+_YOE_RE = re.compile(
+    r"(?:(\d+)\s*(?:\+|to|sampai|hingga|-|–)?\s*(\d+)?\s*(?:years?|yrs?|tahun|thn)\s+(?:of\s+)?(?:relevant\s+|professional\s+|work\s+)?(?:experience|pengalaman))|(?:pengalaman\s+(?:minimal|min\.?\s*)?(\d+)\s*(?:tahun|thn))",
+    re.IGNORECASE,
+)
+
+
+def heuristic_classify_job(job: Job) -> JobClassification:
+    """Strict 0-2 YOE full-time fresh-grad filter to strip out senior/intern/fake-entry jobs."""
+    title = job.title
+    desc = job.description_text
+    combined = f"{title}\n{desc}"
+
+    if _INTERN_TITLE_RE.search(title):
+        return JobClassification(
+            is_fresh_grad=False,
+            min_yoe=0,
+            max_yoe=0,
+            skills_required=job.skills_required,
+            company_summary=job.company_summary,
+        )
+
+    if _SENIOR_TITLE_RE.search(title) and not re.search(r"management trainee", title, re.IGNORECASE):
+        return JobClassification(
+            is_fresh_grad=False,
+            min_yoe=4,
+            max_yoe=8,
+            skills_required=job.skills_required,
+            company_summary=job.company_summary,
+        )
+
+    min_yoe = job.min_yoe
+    max_yoe = job.max_yoe
+    yoe_matches = _YOE_RE.findall(combined)
+    if yoe_matches:
+        parsed_mins = [int(m[0] or m[2]) for m in yoe_matches if (m[0] or m[2]).isdigit()]
+        if parsed_mins:
+            min_yoe = min(parsed_mins)
+            if min_yoe >= 3:
+                return JobClassification(
+                    is_fresh_grad=False,
+                    min_yoe=min_yoe,
+                    max_yoe=max(min_yoe + 2, 5),
+                    skills_required=job.skills_required,
+                    company_summary=job.company_summary,
+                )
+            max_yoe = max(min_yoe, 2)
+
+    is_fg = bool(_FRESH_GRAD_TITLE_RE.search(title)) or (
+        bool(yoe_matches) and min_yoe <= 1 and max_yoe <= 2
+    )
+    no_visa = bool(
+        re.search(
+            r"(no visa sponsorship|must be authorized.*without sponsorship|citizens? only|pr only|local citizens)",
+            desc,
+            re.IGNORECASE,
+        )
+    )
+    skills = job.skills_required or extract_skills_from_text(combined)
+    return JobClassification(
+        is_fresh_grad=is_fg,
+        min_yoe=min_yoe,
+        max_yoe=max_yoe,
+        visa_sponsored=not no_visa and job.visa_sponsored,
+        salary_text=job.salary_text,
+        skills_required=skills,
+        company_summary=job.company_summary,
+    )
+
+
+def enrich_and_classify_job(job: Job, ai: AIClient, use_llm: bool = False) -> Job:
+    """Classify fresh-grad eligibility (0-2 YOE full-time) and compute job embedding."""
+    classification = heuristic_classify_job(job)
+
+    if use_llm and ai.is_live and classification.is_fresh_grad:
+        prompt = (
+            "Evaluate whether this job posting is a genuine FULL-TIME fresh-graduate / entry-level role "
+            "(0-2 years of experience, NOT an internship, NOT a mid/senior role disguised as entry-level). "
+            "Extract min_yoe, max_yoe, visa_sponsored, salary_text, skills_required (up to 10), and a 1-line company_summary.\n\n"
+            f"TITLE: {job.title}\nCOMPANY: {job.company}\nLOCATION: {job.location}\n"
+            f"DESCRIPTION:\n{job.description_text[:6000]}"
+        )
+        llm_cls = ai.generate_json(prompt, JobClassification)
+        if llm_cls is not None:
+            classification = llm_cls
+
+    job.is_fresh_grad = classification.is_fresh_grad and classification.max_yoe <= 2
+    job.min_yoe = classification.min_yoe
+    job.max_yoe = classification.max_yoe
+    job.visa_sponsored = classification.visa_sponsored
+    if classification.salary_text and not job.salary_text:
+        job.salary_text = classification.salary_text
+    if classification.skills_required:
+        job.skills_required = classification.skills_required
+    if classification.company_summary and not job.company_summary:
+        job.company_summary = classification.company_summary
+
+    if not job.is_fresh_grad:
+        return job
+
+    embed_text = (
+        f"Title: {job.title}. Company: {job.company} ({job.company_summary}). "
+        f"Location: {job.location} {job.country}. "
+        f"Skills: {', '.join(job.skills_required)}. "
+        f"Description: {job.description_text[:2500]}"
+    )
+    job.embedding = ai.embed(embed_text)
+    return job

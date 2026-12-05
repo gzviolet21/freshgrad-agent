@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import hashlib
+import logging
+import math
+import re
+from typing import Optional, TypeVar
+
+from pydantic import BaseModel
+
+from app.config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
+T = TypeVar("T", bound=BaseModel)
+
+_TOKEN_RE = re.compile(r"[a-zA-Z0-9+#.]{2,}")
+
+
+def cosine_similarity(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na == 0.0 or nb == 0.0:
+        return 0.0
+    return max(0.0, min(1.0, dot / (na * nb)))
+
+
+def local_hash_embedding(text: str, dims: int = 128) -> list[float]:
+    """Deterministic lightweight semantic-ish fallback embedding for offline/test runs."""
+    vec = [0.0] * dims
+    tokens = _TOKEN_RE.findall(text.lower())
+    if not tokens:
+        return vec
+    for tok in tokens:
+        digest = hashlib.blake2b(tok.encode("utf-8"), digest_size=8).digest()
+        idx = int.from_bytes(digest[:4], "little") % dims
+        sign = 1.0 if (digest[4] & 1) == 0 else -1.0
+        vec[idx] += sign
+    norm = math.sqrt(sum(v * v for v in vec))
+    if norm > 0:
+        vec = [v / norm for v in vec]
+    return vec
+
+
+class AIClient:
+    """Thin wrapper over google-genai with automatic offline fallback."""
+
+    def __init__(self, settings: Optional[Settings] = None) -> None:
+        self.settings = settings or get_settings()
+        self._client = None
+        if self.settings.has_gemini:
+            try:
+                from google import genai  # type: ignore
+
+                self._client = genai.Client(api_key=self.settings.gemini_api_key)
+            except Exception as exc:
+                logger.warning("Failed to initialize Gemini client, using local fallback: %s", exc)
+                self._client = None
+
+    @property
+    def is_live(self) -> bool:
+        return self._client is not None
+
+    def embed(self, text: str) -> list[float]:
+        cleaned = text.strip()[:8000]
+        if not cleaned:
+            return local_hash_embedding("")
+
+        if self._client is not None:
+            try:
+                res = self._client.models.embed_content(
+                    model=self.settings.gemini_embed_model,
+                    contents=cleaned,
+                )
+                if res.embeddings and res.embeddings[0].values:
+                    return list(res.embeddings[0].values)
+            except Exception as exc:
+                logger.warning("Gemini embed failed, falling back to local hash embedding: %s", exc)
+
+        return local_hash_embedding(cleaned)
+
+    def generate_json(self, prompt: str, schema_cls: type[T]) -> Optional[T]:
+        if self._client is None:
+            return None
+        try:
+            from google.genai import types  # type: ignore
+
+            res = self._client.models.generate_content(
+                model=self.settings.gemini_fast_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=schema_cls,
+                    temperature=0.2,
+                ),
+            )
+            if res.text:
+                return schema_cls.model_validate_json(res.text)
+        except Exception as exc:
+            logger.warning("Gemini JSON generation failed: %s", exc)
+        return None

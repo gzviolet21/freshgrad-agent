@@ -1,0 +1,649 @@
+from __future__ import annotations
+
+import json
+import secrets
+import sqlite3
+import string
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Iterator, Optional
+
+from app.models import ChannelType, Job, Match, MatchStatus, StructuredCV, User, UserCV
+
+
+_ALPHABET = string.ascii_letters + string.digits
+
+
+def _gen_code(length: int = 7) -> str:
+    return "".join(secrets.choice(_ALPHABET) for _ in range(length))
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _to_iso(dt: Optional[datetime]) -> Optional[str]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.isoformat()
+
+
+def _from_iso(val: Optional[str]) -> Optional[datetime]:
+    if not val:
+        return None
+    dt = datetime.fromisoformat(val)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+class Database:
+    """SQLite-backed repository designed for easy migration to PostgreSQL + pgvector."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+
+    @contextmanager
+    def _conn(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(str(self.db_path), timeout=30)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON;")
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def _init_schema(self) -> None:
+        with self._conn() as conn:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    channel TEXT NOT NULL DEFAULT 'telegram',
+                    channel_user_id TEXT NOT NULL,
+                    name TEXT NOT NULL DEFAULT '',
+                    target_locations TEXT NOT NULL DEFAULT '[]',
+                    needs_visa INTEGER,
+                    min_salary_usd INTEGER,
+                    onboarding_step TEXT NOT NULL DEFAULT 'awaiting_cv',
+                    referral_code TEXT NOT NULL UNIQUE,
+                    referred_by TEXT,
+                    plan TEXT NOT NULL DEFAULT 'free',
+                    negative_keywords TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL,
+                    UNIQUE(channel, channel_user_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS user_cvs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+                    filename TEXT NOT NULL DEFAULT '',
+                    raw_text TEXT NOT NULL,
+                    structured_json TEXT NOT NULL,
+                    embedding_json TEXT NOT NULL DEFAULT '[]',
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS jobs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    external_id TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    company TEXT NOT NULL,
+                    company_summary TEXT NOT NULL DEFAULT '',
+                    location TEXT NOT NULL,
+                    country TEXT NOT NULL DEFAULT '',
+                    is_remote INTEGER NOT NULL DEFAULT 0,
+                    min_yoe INTEGER NOT NULL DEFAULT 0,
+                    max_yoe INTEGER NOT NULL DEFAULT 2,
+                    is_fresh_grad INTEGER NOT NULL DEFAULT 1,
+                    visa_sponsored INTEGER NOT NULL DEFAULT 1,
+                    salary_text TEXT NOT NULL DEFAULT '',
+                    deadline_at TEXT,
+                    recruiter_contact TEXT NOT NULL DEFAULT '',
+                    apply_url TEXT NOT NULL,
+                    short_code TEXT NOT NULL UNIQUE,
+                    description_text TEXT NOT NULL DEFAULT '',
+                    skills_json TEXT NOT NULL DEFAULT '[]',
+                    embedding_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL,
+                    UNIQUE(source, external_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS matches (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+                    score REAL NOT NULL,
+                    fit_reasons_json TEXT NOT NULL DEFAULT '[]',
+                    status TEXT NOT NULL DEFAULT 'sent',
+                    clicked_at TEXT,
+                    reminder_sent_at TEXT,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(user_id, job_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS click_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+                    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                    clicked_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_jobs_fresh_grad ON jobs(is_fresh_grad, max_yoe);
+                CREATE INDEX IF NOT EXISTS idx_jobs_short_code ON jobs(short_code);
+                CREATE INDEX IF NOT EXISTS idx_matches_user_status ON matches(user_id, status);
+                """
+            )
+
+    # ── Users ────────────────────────────────────────────────────────────
+
+    def _row_to_user(self, row: sqlite3.Row) -> User:
+        return User(
+            id=row["id"],
+            channel=row["channel"],
+            channel_user_id=row["channel_user_id"],
+            name=row["name"],
+            target_locations=json.loads(row["target_locations"] or "[]"),
+            needs_visa=None if row["needs_visa"] is None else bool(row["needs_visa"]),
+            min_salary_usd=row["min_salary_usd"],
+            onboarding_step=row["onboarding_step"],
+            referral_code=row["referral_code"],
+            referred_by=row["referred_by"],
+            plan=row["plan"],
+            negative_keywords=json.loads(row["negative_keywords"] or "[]"),
+            created_at=_from_iso(row["created_at"]) or _utcnow(),
+        )
+
+    def get_or_create_user(
+        self,
+        channel_user_id: str,
+        name: str = "",
+        channel: ChannelType = "telegram",
+        referred_by: Optional[str] = None,
+    ) -> tuple[User, bool]:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM users WHERE channel = ? AND channel_user_id = ?",
+                (channel, str(channel_user_id)),
+            ).fetchone()
+            if row:
+                if name and not row["name"]:
+                    conn.execute("UPDATE users SET name = ? WHERE id = ?", (name, row["id"]))
+                    row = conn.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone()
+                return self._row_to_user(row), False
+
+            now = _to_iso(_utcnow())
+            ref_code = _gen_code(6).upper()
+            cur = conn.execute(
+                """
+                INSERT INTO users (channel, channel_user_id, name, referral_code, referred_by, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (channel, str(channel_user_id), name, ref_code, referred_by, now),
+            )
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return self._row_to_user(row), True
+
+    def get_user(self, user_id: int) -> Optional[User]:
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            return self._row_to_user(row) if row else None
+
+    def list_ready_users(self) -> list[User]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM users WHERE onboarding_step = 'ready'"
+            ).fetchall()
+            return [self._row_to_user(r) for r in rows]
+
+    def update_user(
+        self,
+        user_id: int,
+        *,
+        name: Optional[str] = None,
+        target_locations: Optional[list[str]] = None,
+        needs_visa: Optional[bool] = None,
+        min_salary_usd: Optional[int] = None,
+        onboarding_step: Optional[str] = None,
+        negative_keywords: Optional[list[str]] = None,
+        plan: Optional[str] = None,
+    ) -> User:
+        updates: list[str] = []
+        params: list[object] = []
+
+        if name is not None:
+            updates.append("name = ?")
+            params.append(name)
+        if target_locations is not None:
+            updates.append("target_locations = ?")
+            params.append(json.dumps(target_locations))
+        if needs_visa is not None:
+            updates.append("needs_visa = ?")
+            params.append(1 if needs_visa else 0)
+        if min_salary_usd is not None:
+            updates.append("min_salary_usd = ?")
+            params.append(min_salary_usd)
+        if onboarding_step is not None:
+            updates.append("onboarding_step = ?")
+            params.append(onboarding_step)
+        if negative_keywords is not None:
+            updates.append("negative_keywords = ?")
+            params.append(json.dumps(negative_keywords))
+        if plan is not None:
+            updates.append("plan = ?")
+            params.append(plan)
+
+        if updates:
+            params.append(user_id)
+            with self._conn() as conn:
+                conn.execute(
+                    f"UPDATE users SET {', '.join(updates)} WHERE id = ?",
+                    params,
+                )
+
+        user = self.get_user(user_id)
+        if user is None:
+            raise ValueError(f"User {user_id} not found")
+        return user
+
+    def count_referrals(self, referral_code: str) -> int:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM users WHERE referred_by = ?",
+                (referral_code,),
+            ).fetchone()
+            return int(row["cnt"]) if row else 0
+
+    # ── User CVs ─────────────────────────────────────────────────────────
+
+    def _row_to_cv(self, row: sqlite3.Row) -> UserCV:
+        return UserCV(
+            id=row["id"],
+            user_id=row["user_id"],
+            filename=row["filename"],
+            raw_text=row["raw_text"],
+            structured=StructuredCV.model_validate_json(row["structured_json"]),
+            embedding=json.loads(row["embedding_json"] or "[]"),
+            updated_at=_from_iso(row["updated_at"]) or _utcnow(),
+        )
+
+    def upsert_user_cv(
+        self,
+        user_id: int,
+        filename: str,
+        raw_text: str,
+        structured: StructuredCV,
+        embedding: list[float],
+    ) -> UserCV:
+        now = _to_iso(_utcnow())
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO user_cvs (user_id, filename, raw_text, structured_json, embedding_json, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    filename = excluded.filename,
+                    raw_text = excluded.raw_text,
+                    structured_json = excluded.structured_json,
+                    embedding_json = excluded.embedding_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    user_id,
+                    filename,
+                    raw_text,
+                    structured.model_dump_json(),
+                    json.dumps(embedding),
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM user_cvs WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            return self._row_to_cv(row)
+
+    def get_user_cv(self, user_id: int) -> Optional[UserCV]:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM user_cvs WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            return self._row_to_cv(row) if row else None
+
+    # ── Jobs ─────────────────────────────────────────────────────────────
+
+    def _row_to_job(self, row: sqlite3.Row) -> Job:
+        return Job(
+            id=row["id"],
+            external_id=row["external_id"],
+            source=row["source"],
+            title=row["title"],
+            company=row["company"],
+            company_summary=row["company_summary"],
+            location=row["location"],
+            country=row["country"],
+            is_remote=bool(row["is_remote"]),
+            min_yoe=row["min_yoe"],
+            max_yoe=row["max_yoe"],
+            is_fresh_grad=bool(row["is_fresh_grad"]),
+            visa_sponsored=bool(row["visa_sponsored"]),
+            salary_text=row["salary_text"],
+            deadline_at=_from_iso(row["deadline_at"]),
+            recruiter_contact=row["recruiter_contact"],
+            apply_url=row["apply_url"],
+            short_code=row["short_code"],
+            description_text=row["description_text"],
+            skills_required=json.loads(row["skills_json"] or "[]"),
+            embedding=json.loads(row["embedding_json"] or "[]"),
+            created_at=_from_iso(row["created_at"]),
+        )
+
+    def upsert_job(self, job: Job) -> tuple[Job, bool]:
+        now = _to_iso(_utcnow())
+        with self._conn() as conn:
+            existing = conn.execute(
+                "SELECT id, short_code FROM jobs WHERE source = ? AND external_id = ?",
+                (job.source, job.external_id),
+            ).fetchone()
+
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE jobs SET
+                        title = ?, company = ?, company_summary = ?, location = ?,
+                        country = ?, is_remote = ?, min_yoe = ?, max_yoe = ?,
+                        is_fresh_grad = ?, visa_sponsored = ?, salary_text = ?,
+                        deadline_at = ?, recruiter_contact = ?, apply_url = ?,
+                        description_text = ?, skills_json = ?, embedding_json = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        job.title,
+                        job.company,
+                        job.company_summary,
+                        job.location,
+                        job.country,
+                        1 if job.is_remote else 0,
+                        job.min_yoe,
+                        job.max_yoe,
+                        1 if job.is_fresh_grad else 0,
+                        1 if job.visa_sponsored else 0,
+                        job.salary_text,
+                        _to_iso(job.deadline_at),
+                        job.recruiter_contact,
+                        job.apply_url,
+                        job.description_text,
+                        json.dumps(job.skills_required),
+                        json.dumps(job.embedding),
+                        existing["id"],
+                    ),
+                )
+                row = conn.execute("SELECT * FROM jobs WHERE id = ?", (existing["id"],)).fetchone()
+                return self._row_to_job(row), False
+
+            short_code = job.short_code or _gen_code(7)
+            cur = conn.execute(
+                """
+                INSERT INTO jobs (
+                    external_id, source, title, company, company_summary,
+                    location, country, is_remote, min_yoe, max_yoe,
+                    is_fresh_grad, visa_sponsored, salary_text, deadline_at,
+                    recruiter_contact, apply_url, short_code, description_text,
+                    skills_json, embedding_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    job.external_id,
+                    job.source,
+                    job.title,
+                    job.company,
+                    job.company_summary,
+                    job.location,
+                    job.country,
+                    1 if job.is_remote else 0,
+                    job.min_yoe,
+                    job.max_yoe,
+                    1 if job.is_fresh_grad else 0,
+                    1 if job.visa_sponsored else 0,
+                    job.salary_text,
+                    _to_iso(job.deadline_at),
+                    job.recruiter_contact,
+                    job.apply_url,
+                    short_code,
+                    job.description_text,
+                    json.dumps(job.skills_required),
+                    json.dumps(job.embedding),
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM jobs WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return self._row_to_job(row), True
+
+    def get_job(self, job_id: int) -> Optional[Job]:
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            return self._row_to_job(row) if row else None
+
+    def get_job_by_short_code(self, short_code: str) -> Optional[Job]:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM jobs WHERE short_code = ?", (short_code,)
+            ).fetchone()
+            return self._row_to_job(row) if row else None
+
+    def delete_jobs_by_source(self, source: str) -> int:
+        with self._conn() as conn:
+            cur = conn.execute("DELETE FROM jobs WHERE source = ?", (source,))
+            return int(cur.rowcount or 0)
+
+    def count_live_jobs(self) -> int:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE source != 'curated_sea' AND is_fresh_grad = 1 AND max_yoe <= 2"
+            ).fetchone()
+            return int(row[0]) if row else 0
+
+    def list_unmatched_fresh_grad_jobs(self, user_id: int) -> list[Job]:
+        now = _to_iso(_utcnow())
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT j.* FROM jobs j
+                WHERE j.is_fresh_grad = 1
+                  AND j.max_yoe <= 2
+                  AND (j.deadline_at IS NULL OR j.deadline_at > ?)
+                  AND j.id NOT IN (SELECT job_id FROM matches WHERE user_id = ?)
+                ORDER BY j.created_at DESC
+                """,
+                (now, user_id),
+            ).fetchall()
+            return [self._row_to_job(r) for r in rows]
+
+    # ── Matches & Clicks ─────────────────────────────────────────────────
+
+    def _row_to_match(self, row: sqlite3.Row) -> Match:
+        return Match(
+            id=row["id"],
+            user_id=row["user_id"],
+            job_id=row["job_id"],
+            score=row["score"],
+            fit_reasons=json.loads(row["fit_reasons_json"] or "[]"),
+            status=row["status"],
+            clicked_at=_from_iso(row["clicked_at"]),
+            reminder_sent_at=_from_iso(row["reminder_sent_at"]),
+            created_at=_from_iso(row["created_at"]) or _utcnow(),
+        )
+
+    def create_match(
+        self,
+        user_id: int,
+        job_id: int,
+        score: float,
+        fit_reasons: list[str],
+    ) -> Match:
+        now = _to_iso(_utcnow())
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO matches (user_id, job_id, score, fit_reasons_json, status, created_at)
+                VALUES (?, ?, ?, ?, 'sent', ?)
+                ON CONFLICT(user_id, job_id) DO UPDATE SET
+                    score = excluded.score,
+                    fit_reasons_json = excluded.fit_reasons_json
+                """,
+                (user_id, job_id, score, json.dumps(fit_reasons), now),
+            )
+            row = conn.execute(
+                "SELECT * FROM matches WHERE user_id = ? AND job_id = ?",
+                (user_id, job_id),
+            ).fetchone()
+            return self._row_to_match(row)
+
+    def update_match_status(self, user_id: int, job_id: int, status: MatchStatus) -> Optional[Match]:
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE matches SET status = ? WHERE user_id = ? AND job_id = ?",
+                (status, user_id, job_id),
+            )
+            row = conn.execute(
+                "SELECT * FROM matches WHERE user_id = ? AND job_id = ?",
+                (user_id, job_id),
+            ).fetchone()
+            return self._row_to_match(row) if row else None
+
+    def list_user_matches(
+        self,
+        user_id: int,
+        statuses: Optional[list[MatchStatus]] = None,
+        limit: int = 20,
+    ) -> list[tuple[Match, Job]]:
+        with self._conn() as conn:
+            if statuses:
+                placeholders = ",".join("?" for _ in statuses)
+                rows = conn.execute(
+                    f"""
+                    SELECT m.*, j.id AS j_id FROM matches m
+                    JOIN jobs j ON j.id = m.job_id
+                    WHERE m.user_id = ? AND m.status IN ({placeholders})
+                    ORDER BY m.created_at DESC
+                    LIMIT ?
+                    """,
+                    [user_id, *statuses, limit],
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT m.*, j.id AS j_id FROM matches m
+                    JOIN jobs j ON j.id = m.job_id
+                    WHERE m.user_id = ?
+                    ORDER BY m.created_at DESC
+                    LIMIT ?
+                    """,
+                    (user_id, limit),
+                ).fetchall()
+
+            results: list[tuple[Match, Job]] = []
+            for r in rows:
+                job_row = conn.execute("SELECT * FROM jobs WHERE id = ?", (r["j_id"],)).fetchone()
+                if job_row:
+                    results.append((self._row_to_match(r), self._row_to_job(job_row)))
+            return results
+
+    def record_click(self, short_code: str, user_id: Optional[int] = None) -> Optional[Job]:
+        now = _to_iso(_utcnow())
+        with self._conn() as conn:
+            job_row = conn.execute(
+                "SELECT * FROM jobs WHERE short_code = ?", (short_code,)
+            ).fetchone()
+            if not job_row:
+                return None
+
+            conn.execute(
+                "INSERT INTO click_events (job_id, user_id, clicked_at) VALUES (?, ?, ?)",
+                (job_row["id"], user_id, now),
+            )
+            if user_id is not None:
+                conn.execute(
+                    "UPDATE matches SET clicked_at = COALESCE(clicked_at, ?) WHERE user_id = ? AND job_id = ?",
+                    (now, user_id, job_row["id"]),
+                )
+            return self._row_to_job(job_row)
+
+    def find_due_reminders(self, within_hours: int = 48) -> list[tuple[User, Match, Job]]:
+        now = _utcnow()
+        cutoff = now + timedelta(hours=within_hours)
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT m.user_id, m.job_id
+                FROM matches m
+                JOIN jobs j ON j.id = m.job_id
+                WHERE m.status = 'saved'
+                  AND m.reminder_sent_at IS NULL
+                  AND j.deadline_at IS NOT NULL
+                  AND j.deadline_at > ?
+                  AND j.deadline_at <= ?
+                """,
+                (_to_iso(now), _to_iso(cutoff)),
+            ).fetchall()
+
+            due: list[tuple[User, Match, Job]] = []
+            for r in rows:
+                u_row = conn.execute("SELECT * FROM users WHERE id = ?", (r["user_id"],)).fetchone()
+                m_row = conn.execute(
+                    "SELECT * FROM matches WHERE user_id = ? AND job_id = ?",
+                    (r["user_id"], r["job_id"]),
+                ).fetchone()
+                j_row = conn.execute("SELECT * FROM jobs WHERE id = ?", (r["job_id"],)).fetchone()
+                if u_row and m_row and j_row:
+                    due.append(
+                        (
+                            self._row_to_user(u_row),
+                            self._row_to_match(m_row),
+                            self._row_to_job(j_row),
+                        )
+                    )
+            return due
+
+    def mark_reminder_sent(self, user_id: int, job_id: int) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE matches SET reminder_sent_at = ? WHERE user_id = ? AND job_id = ?",
+                (_to_iso(_utcnow()), user_id, job_id),
+            )
+
+    def get_stats(self) -> dict[str, object]:
+        with self._conn() as conn:
+            users_total = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            cvs_uploaded = conn.execute("SELECT COUNT(*) FROM user_cvs").fetchone()[0]
+            jobs_active = conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE is_fresh_grad = 1 AND max_yoe <= 2"
+            ).fetchone()[0]
+            matches_sent = conn.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
+            matches_saved = conn.execute(
+                "SELECT COUNT(*) FROM matches WHERE status IN ('saved', 'applied', 'interviewing')"
+            ).fetchone()[0]
+            clicks_total = conn.execute("SELECT COUNT(*) FROM click_events").fetchone()[0]
+
+        ctr = round((clicks_total / matches_sent) * 100, 1) if matches_sent else 0.0
+        cv_rate = round((cvs_uploaded / users_total) * 100, 1) if users_total else 0.0
+        return {
+            "users_total": users_total,
+            "cvs_uploaded": cvs_uploaded,
+            "cv_upload_rate_pct": cv_rate,
+            "jobs_active_fresh_grad": jobs_active,
+            "matches_sent": matches_sent,
+            "matches_saved_or_applied": matches_saved,
+            "clicks_total": clicks_total,
+            "click_through_rate_pct": ctr,
+        }

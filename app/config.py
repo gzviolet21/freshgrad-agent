@@ -1,0 +1,53 @@
+from functools import lru_cache
+from pathlib import Path
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(PROJECT_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    telegram_bot_token: str = ""
+    gemini_api_key: str = ""
+    gemini_fast_model: str = "gemini-2.5-flash"
+    gemini_embed_model: str = "text-embedding-004"
+
+    # Optional local SEA job-board APIs
+    adzuna_app_id: str = ""
+    adzuna_app_key: str = ""
+    rapidapi_key: str = ""
+
+    public_base_url: str = "http://localhost:8000"
+    database_path: str = "./data/freshgrad.db"
+
+    host: str = "0.0.0.0"
+    port: int = 8000
+
+    ingest_interval_hours: int = 6
+    digest_interval_hours: int = 24
+    reminder_interval_hours: int = 12
+
+    @property
+    def db_path(self) -> Path:
+        path = Path(self.database_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    @property
+    def has_gemini(self) -> bool:
+        return bool(self.gemini_api_key and not self.gemini_api_key.startswith("your_"))
+
+    @property
+    def has_telegram(self) -> bool:
+        return bool(self.telegram_bot_token and not self.telegram_bot_token.startswith("your_"))
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

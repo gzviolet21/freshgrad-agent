@@ -1,0 +1,121 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+
+import uvicorn
+
+from app.ai.client import AIClient
+from app.channels.telegram_bot import TelegramBotService
+from app.config import get_settings
+from app.db import Database
+from app.ingestion.pipeline import run_ingestion
+from app.server import create_app
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+# Prevent httpx from logging Telegram bot tokens in request URLs
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logger = logging.getLogger(__name__)
+
+
+async def _periodic_loop(interval_hours: int, name: str, coro_fn) -> None:
+    interval_seconds = max(60, interval_hours * 3600)
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            logger.info("Running scheduled task: %s", name)
+            await coro_fn()
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.exception("Scheduled task %s failed: %s", name, exc)
+
+
+async def run_all() -> None:
+    settings = get_settings()
+    db = Database(settings.db_path)
+    ai = AIClient(settings)
+
+    # Ensure live SEA fresh-grad jobs are loaded on boot (fallback to demo seed only if offline)
+    if db.count_live_jobs() == 0:
+        logger.info("No live SEA jobs in database yet — fetching live ATS & APAC remote feeds...")
+        live_summary = await run_ingestion(
+            db,
+            ai,
+            include_seed=False,
+            include_live_ats=True,
+            clear_seed_on_live=True,
+            settings=settings,
+        )
+        if live_summary.accepted_fresh_grad == 0 and db.get_stats()["jobs_active_fresh_grad"] == 0:
+            logger.warning("Live ingestion returned 0 roles (offline?) — falling back to curated SEA seed.")
+            await run_ingestion(db, ai, include_seed=True, include_live_ats=False)
+
+    fastapi_app = create_app(db=db, ai=ai, settings=settings)
+    uv_config = uvicorn.Config(
+        fastapi_app,
+        host=settings.host,
+        port=settings.port,
+        log_level="info",
+    )
+    server = uvicorn.Server(uv_config)
+
+    tasks: list[asyncio.Task] = []
+    bot_service: TelegramBotService | None = None
+
+    if settings.has_telegram:
+        bot_service = TelegramBotService(db=db, ai=ai, settings=settings)
+        await bot_service.app.initialize()
+        await bot_service.app.start()
+        await bot_service.app.updater.start_polling(drop_pending_updates=True)
+        logger.info("Telegram bot polling started.")
+
+        tasks.append(
+            asyncio.create_task(
+                _periodic_loop(
+                    settings.ingest_interval_hours,
+                    "live_ats_ingestion",
+                    lambda: run_ingestion(db, ai, include_seed=False, include_live_ats=True),
+                )
+            )
+        )
+        tasks.append(
+            asyncio.create_task(
+                _periodic_loop(
+                    settings.digest_interval_hours,
+                    "daily_match_digest",
+                    bot_service.send_daily_digests,
+                )
+            )
+        )
+        tasks.append(
+            asyncio.create_task(
+                _periodic_loop(
+                    settings.reminder_interval_hours,
+                    "deadline_reminders",
+                    bot_service.send_due_reminders,
+                )
+            )
+        )
+    else:
+        logger.warning(
+            "TELEGRAM_BOT_TOKEN is not set in .env — starting FastAPI tracker only. "
+            "Set TELEGRAM_BOT_TOKEN to enable the Telegram bot."
+        )
+
+    try:
+        await server.serve()
+    finally:
+        for t in tasks:
+            t.cancel()
+        if bot_service is not None:
+            await bot_service.app.updater.stop()
+            await bot_service.app.stop()
+            await bot_service.app.shutdown()
+
+
+if __name__ == "__main__":
+    asyncio.run(run_all())
