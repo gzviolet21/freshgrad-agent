@@ -12,6 +12,7 @@ from app.ai.client import AIClient
 from app.config import Settings, get_settings
 from app.db import Database
 from app.ingestion.ats import fetch_all_live_ats_jobs
+from app.ingestion.dedup import dedupe_jobs
 from app.ingestion.seed_sea import get_sea_seed_jobs
 
 logger = logging.getLogger(__name__)
@@ -24,6 +25,8 @@ class IngestSummary:
     inserted: int
     updated: int
     seed_cleared: int = 0
+    # Raw copies collapsed into another posting inside this batch (same fingerprint).
+    deduped_in_batch: int = 0
     by_country: dict[str, int] = field(default_factory=dict)
     by_source: dict[str, int] = field(default_factory=dict)
 
@@ -33,14 +36,23 @@ def ingest_jobs(
     ai: AIClient,
     raw_jobs: list,
 ) -> IngestSummary:
-    """Synchronously classify (strict 0-2 YOE full-time), embed, and upsert jobs."""
+    """Dedupe, classify (strict 0-2 YOE full-time), embed, and upsert jobs.
+
+    Cross-source duplicates are merged *before* classification so the classifier and
+    embedding see the richest description, and we don't pay to embed copies.
+    Duplicates of rows already in the DB are merged by ``Database.upsert_job``.
+    """
     accepted = 0
     inserted = 0
     updated = 0
     countries: Counter[str] = Counter()
     sources: Counter[str] = Counter()
 
-    for job in raw_jobs:
+    unique_jobs, deduped = dedupe_jobs(raw_jobs)
+    if deduped:
+        logger.info("Dedup: collapsed %d duplicate postings in this batch", deduped)
+
+    for job in unique_jobs:
         enriched = enrich_and_classify_job(job, ai, use_llm=False)
         if not enriched.is_fresh_grad:
             continue
@@ -58,6 +70,7 @@ def ingest_jobs(
         accepted_fresh_grad=accepted,
         inserted=inserted,
         updated=updated,
+        deduped_in_batch=deduped,
         by_country=dict(countries),
         by_source=dict(sources),
     )
@@ -124,6 +137,7 @@ async def _cli_main() -> None:
     print("\n=== Live SEA Fresh-Grad Ingestion Summary ===")
     print(f"Fetched total       : {summary.fetched}")
     print(f"Verified 0-2 YOE FG : {summary.accepted_fresh_grad}")
+    print(f"Deduped in batch    : {summary.deduped_in_batch}")
     print(f"Inserted / Updated  : {summary.inserted} / {summary.updated}")
     print(f"Demo seed cleared   : {summary.seed_cleared}")
     print(f"By country          : {summary.by_country}")

@@ -70,6 +70,9 @@ class Job(BaseModel):
     skills_required: list[str] = Field(default_factory=list)
     embedding: list[float] = Field(default_factory=list)
     created_at: Optional[datetime] = None
+    # Normalized company + title + city hash used for cross-source dedup
+    # (see app/ingestion/dedup.py). Empty when the job can't be safely fingerprinted.
+    fingerprint: str = ""
     # Transient ingestion-only signal: the source board itself flagged this posting
     # as open to fresh graduates (e.g. Kalibrr `is_open_to_fresh_grads`). Used by the
     # classifier to rescue valid entry-level titles our regex taxonomy doesn't know;

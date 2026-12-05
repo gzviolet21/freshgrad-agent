@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from app.ai.client import AIClient
 from app.ai.cv_parser import _KNOWN_SKILLS
 from app.ai.id_extract import extract_salary_text, fill_salary_and_deadline
+from app.ingestion.dedup import union_skills
 from app.models import Job
 
 
@@ -142,7 +143,9 @@ def enrich_and_classify_job(job: Job, ai: AIClient, use_llm: bool = False) -> Jo
     if classification.salary_text and not job.salary_text:
         job.salary_text = classification.salary_text
     if classification.skills_required:
-        job.skills_required = classification.skills_required
+        # Union, not replace: keep board-provided skills (Dealls `skills[]`) and those
+        # merged in from cross-source duplicates, then add what we extracted.
+        job.skills_required = union_skills(job.skills_required, classification.skills_required)
     if classification.company_summary and not job.company_summary:
         job.company_summary = classification.company_summary
 

@@ -9,7 +9,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
+from app.ingestion.dedup import SEED_SOURCE, job_fingerprint, merge_jobs
 from app.models import ChannelType, Job, Match, MatchStatus, StructuredCV, User, UserCV
+
+# When two duplicate rows both have a match for the same user, keep the most
+# advanced status (e.g. a 'saved' copy beats a merely 'sent' one).
+_MATCH_STATUS_RANK = {"sent": 0, "dismissed": 1, "saved": 2, "applied": 3, "interviewing": 4}
 
 
 _ALPHABET = string.ascii_letters + string.digits
@@ -117,6 +122,7 @@ class Database:
                     skills_json TEXT NOT NULL DEFAULT '[]',
                     embedding_json TEXT NOT NULL DEFAULT '[]',
                     created_at TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL DEFAULT '',
                     UNIQUE(source, external_id)
                 );
 
@@ -145,6 +151,90 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_matches_user_status ON matches(user_id, status);
                 """
             )
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Idempotent in-place upgrades for databases created by older versions."""
+        with self._conn() as conn:
+            columns = {r["name"] for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+            added_fingerprint = "fingerprint" not in columns
+            if added_fingerprint:
+                conn.execute("ALTER TABLE jobs ADD COLUMN fingerprint TEXT NOT NULL DEFAULT ''")
+            # Must run after the column exists (old DBs skip it in CREATE TABLE).
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_fingerprint ON jobs(fingerprint)")
+        self.backfill_fingerprints()
+        if added_fingerprint:
+            self.merge_duplicate_jobs()
+
+    def backfill_fingerprints(self) -> int:
+        """Compute fingerprints for rows that don't have one yet. Returns rows updated."""
+        updated = 0
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM jobs WHERE fingerprint = ''").fetchall()
+            for row in rows:
+                fp = job_fingerprint(self._row_to_job(row))
+                if fp:
+                    conn.execute("UPDATE jobs SET fingerprint = ? WHERE id = ?", (fp, row["id"]))
+                    updated += 1
+        return updated
+
+    def merge_duplicate_jobs(self) -> int:
+        """Collapse existing rows sharing a fingerprint into the oldest row.
+
+        Content is merged (richest wins), matches/clicks are re-pointed at the kept
+        row, and the duplicates are deleted. Returns the number of rows removed.
+        """
+        removed = 0
+        with self._conn() as conn:
+            dup_fps = [
+                r["fingerprint"]
+                for r in conn.execute(
+                    """
+                    SELECT fingerprint FROM jobs
+                    WHERE fingerprint != '' AND source != ?
+                    GROUP BY fingerprint HAVING COUNT(*) > 1
+                    """,
+                    (SEED_SOURCE,),
+                ).fetchall()
+            ]
+            for fp in dup_fps:
+                rows = conn.execute(
+                    "SELECT * FROM jobs WHERE fingerprint = ? AND source != ? ORDER BY id",
+                    (fp, SEED_SOURCE),
+                ).fetchall()
+                keeper = self._row_to_job(rows[0])
+                for dup_row in rows[1:]:
+                    keeper = merge_jobs(keeper, self._row_to_job(dup_row))
+                    self._repoint_job_refs(conn, from_id=dup_row["id"], to_id=keeper.id)
+                    conn.execute("DELETE FROM jobs WHERE id = ?", (dup_row["id"],))
+                    removed += 1
+                self._write_job_content(conn, keeper.id, keeper)
+        return removed
+
+    @staticmethod
+    def _repoint_job_refs(conn: sqlite3.Connection, *, from_id: int, to_id: int) -> None:
+        conn.execute("UPDATE click_events SET job_id = ? WHERE job_id = ?", (to_id, from_id))
+        for m in conn.execute("SELECT * FROM matches WHERE job_id = ?", (from_id,)).fetchall():
+            existing = conn.execute(
+                "SELECT * FROM matches WHERE user_id = ? AND job_id = ?", (m["user_id"], to_id)
+            ).fetchone()
+            if existing is None:
+                conn.execute("UPDATE matches SET job_id = ? WHERE id = ?", (to_id, m["id"]))
+                continue
+            better_status = max(
+                (existing["status"], m["status"]), key=lambda s: _MATCH_STATUS_RANK.get(s, 0)
+            )
+            clicks = [c for c in (existing["clicked_at"], m["clicked_at"]) if c]
+            conn.execute(
+                """
+                UPDATE matches SET status = ?, score = MAX(score, ?),
+                    clicked_at = ?, reminder_sent_at = COALESCE(reminder_sent_at, ?)
+                WHERE id = ?
+                """,
+                (better_status, m["score"], min(clicks) if clicks else None,
+                 m["reminder_sent_at"], existing["id"]),
+            )
+            conn.execute("DELETE FROM matches WHERE id = ?", (m["id"],))
 
     # ── Users ────────────────────────────────────────────────────────────
 
@@ -346,48 +436,87 @@ class Database:
             skills_required=json.loads(row["skills_json"] or "[]"),
             embedding=json.loads(row["embedding_json"] or "[]"),
             created_at=_from_iso(row["created_at"]),
+            fingerprint=row["fingerprint"] or "",
         )
 
+    @staticmethod
+    def _write_job_content(conn: sqlite3.Connection, job_id: int, job: Job) -> None:
+        """Overwrite a row's content columns (identity columns are left untouched)."""
+        conn.execute(
+            """
+            UPDATE jobs SET
+                title = ?, company = ?, company_summary = ?, location = ?,
+                country = ?, is_remote = ?, min_yoe = ?, max_yoe = ?,
+                is_fresh_grad = ?, visa_sponsored = ?, salary_text = ?,
+                deadline_at = ?, recruiter_contact = ?, apply_url = ?,
+                description_text = ?, skills_json = ?, embedding_json = ?,
+                fingerprint = ?
+            WHERE id = ?
+            """,
+            (
+                job.title,
+                job.company,
+                job.company_summary,
+                job.location,
+                job.country,
+                1 if job.is_remote else 0,
+                job.min_yoe,
+                job.max_yoe,
+                1 if job.is_fresh_grad else 0,
+                1 if job.visa_sponsored else 0,
+                job.salary_text,
+                _to_iso(job.deadline_at),
+                job.recruiter_contact,
+                job.apply_url,
+                job.description_text,
+                json.dumps(job.skills_required),
+                json.dumps(job.embedding),
+                job.fingerprint,
+                job_id,
+            ),
+        )
+
+    def find_job_by_fingerprint(self, fingerprint: str) -> Optional[Job]:
+        if not fingerprint:
+            return None
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM jobs WHERE fingerprint = ? AND source != ? ORDER BY id LIMIT 1",
+                (fingerprint, SEED_SOURCE),
+            ).fetchone()
+            return self._row_to_job(row) if row else None
+
     def upsert_job(self, job: Job) -> tuple[Job, bool]:
+        """Insert or merge a job. Returns ``(stored_job, is_new)``.
+
+        Lookup order: exact ``(source, external_id)`` first; otherwise, for live
+        sources, an existing row with the same fingerprint (cross-source duplicate).
+        Either way the stored row keeps its id/short_code (so sent links and
+        matches stay valid) and absorbs the richer fields of both copies.
+        """
         now = _to_iso(_utcnow())
+        fp = job.fingerprint or job_fingerprint(job)
+        job = job.model_copy(update={"fingerprint": fp})
         with self._conn() as conn:
             existing = conn.execute(
-                "SELECT id, short_code FROM jobs WHERE source = ? AND external_id = ?",
+                "SELECT * FROM jobs WHERE source = ? AND external_id = ?",
                 (job.source, job.external_id),
             ).fetchone()
+            if existing:
+                # Same posting re-fetched: fresh data wins, but keep extras that an
+                # earlier cross-source merge contributed (salary, skills, ...).
+                merged = merge_jobs(job, self._row_to_job(existing))
+                merged = merged.model_copy(update={"fingerprint": fp})
+            elif fp and job.source != SEED_SOURCE:
+                existing = conn.execute(
+                    "SELECT * FROM jobs WHERE fingerprint = ? AND source != ? ORDER BY id LIMIT 1",
+                    (fp, SEED_SOURCE),
+                ).fetchone()
+                # Cross-source duplicate: the stored row stays primary (stable identity).
+                merged = merge_jobs(self._row_to_job(existing), job) if existing else None
 
             if existing:
-                conn.execute(
-                    """
-                    UPDATE jobs SET
-                        title = ?, company = ?, company_summary = ?, location = ?,
-                        country = ?, is_remote = ?, min_yoe = ?, max_yoe = ?,
-                        is_fresh_grad = ?, visa_sponsored = ?, salary_text = ?,
-                        deadline_at = ?, recruiter_contact = ?, apply_url = ?,
-                        description_text = ?, skills_json = ?, embedding_json = ?
-                    WHERE id = ?
-                    """,
-                    (
-                        job.title,
-                        job.company,
-                        job.company_summary,
-                        job.location,
-                        job.country,
-                        1 if job.is_remote else 0,
-                        job.min_yoe,
-                        job.max_yoe,
-                        1 if job.is_fresh_grad else 0,
-                        1 if job.visa_sponsored else 0,
-                        job.salary_text,
-                        _to_iso(job.deadline_at),
-                        job.recruiter_contact,
-                        job.apply_url,
-                        job.description_text,
-                        json.dumps(job.skills_required),
-                        json.dumps(job.embedding),
-                        existing["id"],
-                    ),
-                )
+                self._write_job_content(conn, existing["id"], merged)
                 row = conn.execute("SELECT * FROM jobs WHERE id = ?", (existing["id"],)).fetchone()
                 return self._row_to_job(row), False
 
@@ -399,8 +528,8 @@ class Database:
                     location, country, is_remote, min_yoe, max_yoe,
                     is_fresh_grad, visa_sponsored, salary_text, deadline_at,
                     recruiter_contact, apply_url, short_code, description_text,
-                    skills_json, embedding_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    skills_json, embedding_json, created_at, fingerprint
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     job.external_id,
@@ -424,6 +553,7 @@ class Database:
                     json.dumps(job.skills_required),
                     json.dumps(job.embedding),
                     now,
+                    fp,
                 ),
             )
             row = conn.execute("SELECT * FROM jobs WHERE id = ?", (cur.lastrowid,)).fetchone()
