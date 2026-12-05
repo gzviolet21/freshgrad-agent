@@ -1,0 +1,344 @@
+{
+ "_note": "Payload shapes captured live 2026-12-05 from api.smartrecruiters.com/v1/companies/{id}/postings?country=id (fields trimmed). Titles are real; a few ids and the Avery Dennison detail text were edited to cover test cases.",
+ "lists": {
+  "BoschGroup": {
+   "totalFound": 18,
+   "content": [
+    {
+     "id": "744000164485019",
+     "name": "Quality Management Officer",
+     "company": {
+      "identifier": "BoschGroup",
+      "name": "Bosch Group"
+     },
+     "releasedDate": "2026-12-01T06:46:19.318Z",
+     "location": {
+      "city": "Bekasi",
+      "country": "id",
+      "remote": false,
+      "fullLocation": "Bekasi, , Indonesia"
+     },
+     "typeOfEmployment": {
+      "id": "contract",
+      "label": "Contract"
+     },
+     "experienceLevel": {
+      "id": "entry_level",
+      "label": "Entry Level"
+     },
+     "customField": [
+      {
+       "fieldLabel": "Working hours",
+       "valueLabel": "Full-time"
+      }
+     ],
+     "ref": "https://api.smartrecruiters.com/v1/companies/BoschGroup/postings/744000164485019"
+    },
+    {
+     "id": "744000164480249",
+     "name": "Sales Order Management Intern",
+     "company": {
+      "identifier": "BoschGroup",
+      "name": "Bosch Group"
+     },
+     "releasedDate": "2026-12-01T06:29:12.047Z",
+     "location": {
+      "city": "South Jakarta",
+      "country": "id",
+      "remote": false,
+      "fullLocation": "South Jakarta, DKI Jakarta, Indonesia",
+      "region": "DKI Jakarta"
+     },
+     "typeOfEmployment": {
+      "id": "intern",
+      "label": "Intern"
+     },
+     "experienceLevel": {
+      "id": "internship",
+      "label": "Internship"
+     },
+     "customField": [
+      {
+       "fieldLabel": "Working hours",
+       "valueLabel": "Full-time"
+      }
+     ],
+     "ref": "https://api.smartrecruiters.com/v1/companies/BoschGroup/postings/744000164480249"
+    },
+    {
+     "id": "744000164400001",
+     "name": "Trade Marketing Manager",
+     "company": {
+      "identifier": "BoschGroup",
+      "name": "Bosch Group"
+     },
+     "releasedDate": "2026-11-28T06:29:12.047Z",
+     "location": {
+      "city": "Jakarta",
+      "country": "id",
+      "remote": false,
+      "fullLocation": "Jakarta, , Indonesia"
+     },
+     "typeOfEmployment": {
+      "id": "permanent",
+      "label": "Full-time"
+     },
+     "experienceLevel": {
+      "id": "mid_senior_level",
+      "label": "Mid-Senior Level"
+     },
+     "customField": [],
+     "ref": "https://api.smartrecruiters.com/v1/companies/BoschGroup/postings/744000164400001"
+    }
+   ]
+  },
+  "AveryDennison": {
+   "totalFound": 8,
+   "content": [
+    {
+     "id": "744000157268599",
+     "name": "Tax Assistant Manager",
+     "company": {
+      "identifier": "AveryDennison",
+      "name": "Avery Dennison"
+     },
+     "releasedDate": "2026-10-23T01:30:09.608Z",
+     "location": {
+      "city": "Cikarang Selatan",
+      "country": "id",
+      "remote": false,
+      "fullLocation": "Cikarang Selatan, Kabupaten Bekasi, Indonesia",
+      "region": "Kabupaten Bekasi"
+     },
+     "typeOfEmployment": {
+      "id": "permanent",
+      "label": "Full-time"
+     },
+     "experienceLevel": {
+      "id": "executive",
+      "label": "Executive"
+     },
+     "customField": [],
+     "ref": "https://api.smartrecruiters.com/v1/companies/AveryDennison/postings/744000157268599"
+    },
+    {
+     "id": "744000153670829",
+     "name": "Customer Service Officer",
+     "company": {
+      "identifier": "AveryDennison",
+      "name": "Avery Dennison"
+     },
+     "releasedDate": "2026-10-06T06:41:07.925Z",
+     "location": {
+      "city": "Kecamatan Cikarang Utara",
+      "country": "id",
+      "remote": false,
+      "fullLocation": "Kecamatan Cikarang Utara, Jawa Barat, Indonesia",
+      "region": "Jawa Barat"
+     },
+     "typeOfEmployment": {
+      "id": "permanent",
+      "label": "Full-time"
+     },
+     "experienceLevel": {
+      "id": "associate",
+      "label": "Associate"
+     },
+     "customField": [],
+     "ref": "https://api.smartrecruiters.com/v1/companies/AveryDennison/postings/744000153670829"
+    }
+   ]
+  },
+  "Grab": {
+   "totalFound": 90,
+   "content": [
+    {
+     "id": "744000165197891",
+     "name": "Intern [GIP] - Marketing (Batam)",
+     "company": {
+      "identifier": "Grab",
+      "name": "Grab"
+     },
+     "releasedDate": "2026-12-04T09:55:17.354Z",
+     "location": {
+      "city": "Batam",
+      "country": "id",
+      "remote": false,
+      "fullLocation": "Batam, , Indonesia"
+     },
+     "typeOfEmployment": {
+      "id": "permanent",
+      "label": "Full-time"
+     },
+     "experienceLevel": {
+      "id": "associate",
+      "label": "Associate"
+     },
+     "customField": [],
+     "ref": "https://api.smartrecruiters.com/v1/companies/Grab/postings/744000165197891"
+    },
+    {
+     "id": "744000165021339",
+     "name": "Senior Software Engineer, iOS - Consumer Experience",
+     "company": {
+      "identifier": "Grab",
+      "name": "Grab"
+     },
+     "releasedDate": "2026-12-03T12:10:55.844Z",
+     "location": {
+      "city": "Jakarta",
+      "country": "id",
+      "remote": false,
+      "fullLocation": "Jakarta, , Indonesia"
+     },
+     "typeOfEmployment": {
+      "id": "permanent",
+      "label": "Full-time"
+     },
+     "experienceLevel": {
+      "id": "associate",
+      "label": "Associate"
+     },
+     "customField": [],
+     "ref": "https://api.smartrecruiters.com/v1/companies/Grab/postings/744000165021339"
+    },
+    {
+     "id": "744000165100001",
+     "name": "Partner Acquisition & Engagement Associate",
+     "company": {
+      "identifier": "Grab",
+      "name": "Grab"
+     },
+     "releasedDate": "2026-12-02T03:12:28.597Z",
+     "location": {
+      "city": "Jakarta",
+      "country": "id",
+      "remote": false,
+      "fullLocation": "Jakarta, , Indonesia"
+     },
+     "typeOfEmployment": {
+      "id": "permanent",
+      "label": "Full-time"
+     },
+     "experienceLevel": {
+      "id": "entry_level",
+      "label": "Entry Level"
+     },
+     "customField": [],
+     "ref": "https://api.smartrecruiters.com/v1/companies/Grab/postings/744000165100001"
+    },
+    {
+     "id": "744000165100002",
+     "name": "Large Area Associate (Contract)",
+     "company": {
+      "identifier": "Grab",
+      "name": "Grab"
+     },
+     "releasedDate": "2026-12-02T03:12:28.597Z",
+     "location": {
+      "city": "Jakarta",
+      "country": "id",
+      "remote": false,
+      "fullLocation": "Jakarta, , Indonesia"
+     },
+     "typeOfEmployment": {
+      "id": "contract",
+      "label": "Contract"
+     },
+     "experienceLevel": {
+      "id": "associate",
+      "label": "Associate"
+     },
+     "customField": [],
+     "ref": "https://api.smartrecruiters.com/v1/companies/Grab/postings/744000165100002"
+    }
+   ]
+  },
+  "Alodokter": {
+   "totalFound": 9,
+   "content": [
+    {
+     "id": "743999784211417",
+     "name": "Android Engineer - Freshgraduate",
+     "company": {
+      "identifier": "Alodokter",
+      "name": "Alodokter"
+     },
+     "releasedDate": "2021-11-04T07:26:05.000Z",
+     "location": {
+      "city": "Kecamatan Setiabudi",
+      "country": "id",
+      "remote": false,
+      "fullLocation": "Kecamatan Setiabudi, Daerah Khusus Ibukota Jakarta, Indonesia",
+      "region": "Daerah Khusus Ibukota Jakarta"
+     },
+     "typeOfEmployment": {
+      "id": "permanent",
+      "label": "Full-time"
+     },
+     "experienceLevel": {
+      "id": "entry_level",
+      "label": "Entry Level"
+     },
+     "customField": [],
+     "ref": "https://api.smartrecruiters.com/v1/companies/Alodokter/postings/743999784211417"
+    }
+   ]
+  }
+ },
+ "details": {
+  "BoschGroup/744000164485019": {
+   "id": "744000164485019",
+   "name": "Quality Management Officer",
+   "applyUrl": "https://jobs.smartrecruiters.com/BoschGroup/744000164485019-quality-management-officer?oga=true",
+   "postingUrl": "https://jobs.smartrecruiters.com/BoschGroup/744000164485019-quality-management-officer",
+   "releasedDate": "2026-12-01T06:46:19.318Z",
+   "company": {
+    "name": "Bosch Group",
+    "identifier": "BoschGroup"
+   },
+   "jobAd": {
+    "sections": {
+     "companyDescription": {
+      "title": "Company Description",
+      "text": "<p><strong>At Bosch, we care. For you, our business, and our environment.</strong></p>"
+     },
+     "jobDescription": {
+      "title": "Job Description",
+      "text": "<ol><li>Product Audit<br>\n• Incoming inspection of product from other Bosch plant as supplier</li><li>Calibration Management<br>\n• Gauge control system, calibration and monitoring, manage Measurement System Analysis (MSA)</li></ol>"
+     },
+     "qualifications": {
+      "title": "Qualifications",
+      "text": "<ol><li>Min D3 for education</li><li>Has 1-2 years experience in Quality Management (QC, QA, QM)</li><li>Experience in automotive manufacturing with IATF 16949 certification including core tools (APQP, FMEA, PPAP, SPC, MSA) knowledge</li><li>Living around Cikarang</li></ol>"
+     },
+     "additionalInformation": {
+      "title": "Additional Information",
+      "text": "<p>This is a contract role with the possibility of extension based on performance and business needs.&#xa0;</p>"
+     }
+    }
+   }
+  },
+  "AveryDennison/744000153670829": {
+   "id": "744000153670829",
+   "name": "Customer Service Officer",
+   "postingUrl": "https://jobs.smartrecruiters.com/AveryDennison/744000153670829-customer-service-officer",
+   "releasedDate": "2026-10-06T06:41:07.925Z",
+   "company": {
+    "name": "Avery Dennison",
+    "identifier": "AveryDennison"
+   },
+   "jobAd": {
+    "sections": {
+     "jobDescription": {
+      "title": "Job Description",
+      "text": "<p>Handle customer orders &amp; complaints for our Cikarang labeling plant.</p>"
+     },
+     "qualifications": {
+      "title": "Qualifications",
+      "text": "<ul><li>Bachelor degree in any major</li><li>Minimum 3 years experience in customer service</li></ul>"
+     }
+    }
+   }
+  }
+ }
+}

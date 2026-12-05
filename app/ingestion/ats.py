@@ -515,8 +515,16 @@ async def fetch_all_live_ats_jobs(
     settings: Optional[Settings] = None,
     extra_queries: Iterable[str] = (),
     include_jsearch: bool = True,
+    include_active_jobs: bool = False,
+    include_fantastic: bool = False,
+    include_jooble: bool = False,
 ) -> list[Job]:
-    """Concurrently fetch live SEA & APAC-remote jobs from all configured sources."""
+    """Concurrently fetch live SEA & APAC-remote jobs from all configured sources.
+
+    The quota-limited keyed sources (Active Jobs DB, Fantastic.jobs, Jooble) are off by
+    default: ``run_ingestion()`` turns each on only when its DB cooldown has passed.
+    Each one returns ``[]`` on its own when its API key is unset.
+    """
     # Imported here to avoid a circular import: id_boards reuses this module's normalizers.
     from app.ingestion.id_boards import (
         DEFAULT_DEALLS_QUERIES,
@@ -525,7 +533,11 @@ async def fetch_all_live_ats_jobs(
         fetch_kalibrr_id_jobs,
         merge_board_queries,
     )
+    from app.ingestion.active_jobs import fetch_active_jobs_id
+    from app.ingestion.fantastic_jobs import fetch_fantastic_jobs_id
+    from app.ingestion.jooble import fetch_jooble_id_jobs
     from app.ingestion.karirhub import fetch_karirhub_id_jobs
+    from app.ingestion.smartrecruiters import fetch_smartrecruiters_id_jobs
     from app.ingestion.workday import fetch_workday_id_jobs
 
     cfg = settings or get_settings()
@@ -542,9 +554,16 @@ async def fetch_all_live_ats_jobs(
         fetch_dealls_id_jobs(queries=dealls_queries),
         fetch_karirhub_id_jobs(),
         fetch_workday_id_jobs(),
+        fetch_smartrecruiters_id_jobs(),
     ]
     if include_jsearch:
         tasks.append(fetch_jsearch_sea_jobs(cfg))
+    if include_active_jobs:
+        tasks.append(fetch_active_jobs_id(cfg))
+    if include_fantastic:
+        tasks.append(fetch_fantastic_jobs_id(cfg))
+    if include_jooble:
+        tasks.append(fetch_jooble_id_jobs(cfg))
     batches = await asyncio.gather(*tasks, return_exceptions=True)
     results: list[Job] = []
     for batch in batches:

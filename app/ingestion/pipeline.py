@@ -5,6 +5,7 @@ import asyncio
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Optional
 
 from app.ai.classifier import build_job_embed_text, enrich_and_classify_job
@@ -14,6 +15,7 @@ from app.db import Database
 from app.ingestion.ats import fetch_all_live_ats_jobs
 from app.ingestion.dedup import dedupe_jobs, job_fingerprint
 from app.ingestion.seed_sea import get_sea_seed_jobs
+from app.ingestion.source_utils import api_key_is_set, source_is_due
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +111,48 @@ def ingest_jobs(
     return summary
 
 
+def quota_source_configured(prefix: str, cfg: Settings) -> bool:
+    """True when a quota-limited source has the key it needs (and is enabled)."""
+    if prefix == "jsearch:":
+        return api_key_is_set(cfg.rapidapi_key)
+    if prefix == "activejobs:":
+        return cfg.active_jobs_enabled and api_key_is_set(cfg.rapidapi_key)
+    if prefix == "fantastic:":
+        return api_key_is_set(cfg.fantastic_jobs_api_key)
+    if prefix == "jooble:":
+        return api_key_is_set(cfg.jooble_api_key)
+    return False
+
+
+def quota_source_gates(
+    db: Database,
+    cfg: Settings,
+    now: Optional[datetime] = None,
+) -> dict[str, bool]:
+    """Which quota-limited sources may run now, based on DB-persisted cooldowns.
+
+    Sources without a key are reported as not due, so they never count as "ran".
+    """
+    intervals = {
+        "jsearch:": cfg.jsearch_interval_hours,
+        "activejobs:": cfg.active_jobs_interval_hours,
+        "fantastic:": cfg.fantastic_jobs_interval_hours,
+        "jooble:": cfg.jooble_interval_hours,
+    }
+    gates: dict[str, bool] = {}
+    for prefix, hours in intervals.items():
+        if not quota_source_configured(prefix, cfg):
+            gates[prefix] = False
+            continue
+        last = db.get_last_source_seen_at(prefix)
+        due = source_is_due(last, hours, now=now)
+        if not due and last is not None:
+            age_h = ((now or datetime.now(timezone.utc)) - last).total_seconds() / 3600.0
+            logger.info("Skipping %s (cooldown %dh active; last run %.1fh ago).", prefix.rstrip(":"), hours, age_h)
+        gates[prefix] = due
+    return gates
+
+
 def ingest_seed_jobs(db: Database, ai: AIClient) -> IngestSummary:
     """Ingest the curated SEA fresh-grad seed dataset without requiring an event loop."""
     return ingest_jobs(db, ai, get_sea_seed_jobs())
@@ -133,25 +177,20 @@ async def run_ingestion(
         if demand_roles:
             logger.info("Demand-driven ingestion roles: %s", demand_roles)
 
-        include_jsearch = True
-        last_jsearch = db.get_last_source_seen_at("jsearch:")
-        if last_jsearch is not None and cfg.jsearch_interval_hours > 0:
-            from datetime import datetime, timedelta, timezone
-
-            age = datetime.now(timezone.utc) - last_jsearch
-            if age < timedelta(hours=cfg.jsearch_interval_hours):
-                include_jsearch = False
-                logger.info(
-                    "Skipping JSearch (cooldown %dh active; last run %.1fh ago) — free boards still refreshing.",
-                    cfg.jsearch_interval_hours,
-                    age.total_seconds() / 3600.0,
-                )
-
+        gates = quota_source_gates(db, cfg)
         live = await fetch_all_live_ats_jobs(
             settings=cfg,
             extra_queries=demand_roles,
-            include_jsearch=include_jsearch,
+            include_jsearch=gates["jsearch:"],
+            include_active_jobs=gates["activejobs:"],
+            include_fantastic=gates["fantastic:"],
+            include_jooble=gates["jooble:"],
         )
+        # Anchor each called source's cooldown even if it returned nothing keepable
+        # (or failed auth), so restarts and empty runs never re-spend its quota.
+        for prefix, ran in gates.items():
+            if ran:
+                db.mark_source_run(prefix)
         raw_jobs.extend(live)
 
     summary = ingest_jobs(db, ai, raw_jobs)

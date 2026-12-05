@@ -23,6 +23,21 @@ class Settings(BaseSettings):
     adzuna_app_key: str = ""
     rapidapi_key: str = ""
 
+    # Active Jobs DB on RapidAPI (reuses RAPIDAPI_KEY; separate subscription/quota from JSearch)
+    active_jobs_enabled: bool = True
+    active_jobs_interval_hours: int = 24
+    active_jobs_host: str = "active-jobs-db.p.rapidapi.com"
+
+    # Fantastic.jobs direct API (fantastic.jobs, NOT RapidAPI). Bearer key from dashboard.fantastic.jobs.
+    fantastic_jobs_api_key: str = ""
+    fantastic_jobs_base_url: str = "https://data.fantastic.jobs/v1"
+    fantastic_jobs_interval_hours: int = 12
+
+    # Jooble REST API (free key per country; 100 requests/day)
+    jooble_api_key: str = ""
+    jooble_base_url: str = "https://jooble.org/api"
+    jooble_interval_hours: int = 12
+
     public_base_url: str = "http://localhost:8000"
     track_apply_links: bool = False
     database_path: str = "./data/freshgrad.db"

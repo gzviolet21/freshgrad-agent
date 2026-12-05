@@ -148,6 +148,13 @@ class Database:
                     clicked_at TEXT NOT NULL
                 );
 
+                -- Last time a quota-limited source was actually called, even when it
+                -- returned no keepable jobs, so restarts never re-spend API quota.
+                CREATE TABLE IF NOT EXISTS source_runs (
+                    source_prefix TEXT PRIMARY KEY,
+                    last_run_at TEXT NOT NULL
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_jobs_fresh_grad ON jobs(is_fresh_grad, max_yoe);
                 CREATE INDEX IF NOT EXISTS idx_jobs_short_code ON jobs(short_code);
                 CREATE INDEX IF NOT EXISTS idx_matches_user_status ON matches(user_id, status);
@@ -629,13 +636,28 @@ class Database:
             return int(row[0]) if row else 0
 
     def get_last_source_seen_at(self, source_prefix: str) -> Optional[datetime]:
-        """Return the most recent ``last_seen_at`` (or ``created_at``) for a source prefix."""
+        """Most recent time a source prefix was seen: newest job row or recorded source run."""
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT MAX(COALESCE(last_seen_at, created_at)) FROM jobs WHERE source LIKE ?",
                 (f"{source_prefix}%",),
             ).fetchone()
-        return _from_iso(row[0]) if row and row[0] else None
+            run = conn.execute(
+                "SELECT last_run_at FROM source_runs WHERE source_prefix = ?",
+                (source_prefix,),
+            ).fetchone()
+        seen = [dt for dt in (_from_iso(row[0]) if row and row[0] else None,
+                              _from_iso(run[0]) if run and run[0] else None) if dt is not None]
+        return max(seen) if seen else None
+
+    def mark_source_run(self, source_prefix: str, when: Optional[datetime] = None) -> None:
+        """Record that a quota-limited source was called (cooldown anchor for restarts)."""
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO source_runs (source_prefix, last_run_at) VALUES (?, ?) "
+                "ON CONFLICT(source_prefix) DO UPDATE SET last_run_at = excluded.last_run_at",
+                (source_prefix, _to_iso(when or _utcnow())),
+            )
 
     def get_cached_embeddings(
         self,
