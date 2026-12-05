@@ -22,6 +22,7 @@ from typing import Any, Iterable, Optional
 
 import httpx
 
+from app.ai.id_extract import format_salary_range as _format_salary_range
 from app.ingestion.ats import _detect_country, _is_sea_relevant, _strip_html
 from app.models import Job
 
@@ -87,34 +88,6 @@ def _parse_iso_datetime(raw: Optional[str]) -> Optional[datetime]:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed
 
-
-def _format_idr(amount: float) -> str:
-    """Render 6000000 as ``Rp 6.000.000`` (Indonesian thousands separator)."""
-    return "Rp " + f"{int(amount):,}".replace(",", ".")
-
-
-def _format_salary_range(
-    minimum: Any, maximum: Any, currency: str = "IDR", interval: str = "month"
-) -> str:
-    """Build a display salary from a board's structured min/max fields."""
-    try:
-        low = float(minimum) if minimum else 0.0
-        high = float(maximum) if maximum else 0.0
-    except (TypeError, ValueError):
-        return ""
-    if low <= 0 and high <= 0:
-        return ""
-
-    period = f"/{interval}" if interval else ""
-    if (currency or "IDR").upper() == "IDR":
-        if low > 0 and high > low:
-            return f"{_format_idr(low)} – {_format_idr(high)}{period}"
-        return f"{_format_idr(high or low)}{period}"
-
-    cur = (currency or "").upper()
-    if low > 0 and high > low:
-        return f"{cur} {int(low):,} – {int(high):,}{period}".strip()
-    return f"{cur} {int(high or low):,}{period}".strip()
 
 
 # ---------------------------------------------------------------------------

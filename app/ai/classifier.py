@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 from app.ai.client import AIClient
 from app.ai.cv_parser import _KNOWN_SKILLS
+from app.ai.id_extract import extract_salary_text, fill_salary_and_deadline
 from app.models import Job
 
 
@@ -109,7 +110,7 @@ def heuristic_classify_job(job: Job) -> JobClassification:
         min_yoe=min_yoe,
         max_yoe=max_yoe,
         visa_sponsored=not no_visa and job.visa_sponsored,
-        salary_text=job.salary_text,
+        salary_text=job.salary_text or extract_salary_text(desc),
         skills_required=skills,
         company_summary=job.company_summary,
     )
@@ -117,6 +118,9 @@ def heuristic_classify_job(job: Job) -> JobClassification:
 
 def enrich_and_classify_job(job: Job, ai: AIClient, use_llm: bool = False) -> Job:
     """Classify fresh-grad eligibility (0-2 YOE full-time) and compute job embedding."""
+    # Deterministic Rp/juta salary + "batas lamaran"/"ditutup" deadline parsing first, so
+    # structured board values win, regex fills gaps, and the LLM only fills what's left.
+    fill_salary_and_deadline(job)
     classification = heuristic_classify_job(job)
 
     if use_llm and ai.is_live and classification.is_fresh_grad:
