@@ -78,9 +78,11 @@ app/
 ---
 
 ## 5. Multi-Agent Collaboration Protocol (Antigravity + Claude Code)
-1. **Before starting work**: Read `TASKS.md` and run `git status` / `git log -n 5` to see what the other agent just shipped.
-2. **Claim a task**: Mark the task `[IN PROGRESS - Claude Code]` or `[IN PROGRESS - Antigravity]` in `TASKS.md` (and work on a feature branch if making large changes).
+1. **Task Sizing & Division of Labor**:
+   - **Small/medium tasks (<3 files, quick UX tweaks, endpoints, bug fixes)**: Implemented, tested, and pushed directly by Antigravity (no `claude -p` cold-start overhead).
+   - **2+ independent features or a heavy module + other work**: Run in **true parallel using `git worktree`** (e.g. `git worktree add ../freshgrad-claude -b claude/<task>`) so Claude Code builds an isolated backend/test module while Antigravity simultaneously builds a non-overlapping feature on `main`, then merge, run `pytest`, and push once.
+2. **Before starting work**: Read `TASKS.md` and run `git status` / `git log -n 5` to see what the other agent just shipped.
 3. **Before finishing**:
-   - Run `.\.venv\Scripts\python.exe -m pytest -v` and ensure all tests pass.
+   - Run `.\.venv\Scripts\python.exe -m pytest -q` and ensure all tests pass.
    - Update `TASKS.md` (move task to `Done` + add a 1-line handoff note).
    - Commit cleanly with a descriptive message (never commit `.env`, `.venv/`, or `data/*.db`).
