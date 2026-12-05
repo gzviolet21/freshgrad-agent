@@ -176,6 +176,7 @@ class TelegramBotService:
         self.ai = ai
         self.settings = settings
         self.app: Application = Application.builder().token(settings.telegram_bot_token).build()
+        self._matching_users: set[int] = set()
         self._register_handlers()
 
     def _register_handlers(self) -> None:
@@ -197,41 +198,70 @@ class TelegramBotService:
         chat_id: int | str,
         user: User,
         count: int = 1,
+        show_loading: bool = False,
     ) -> int:
-        lang = lang_of(user)
-        cv = self.db.get_user_cv(user.id)
-        if cv is None:
-            await self.app.bot.send_message(chat_id=chat_id, text=t(lang, "need_cv_first"))
+        matching_users: set[int] = getattr(self, "_matching_users", None)
+        if matching_users is None:
+            matching_users = set()
+            self._matching_users = matching_users
+        if user.id in matching_users:
             return 0
+        matching_users.add(user.id)
+        wait_msg = None
+        try:
+            lang = lang_of(user)
+            cv = self.db.get_user_cv(user.id)
+            if cv is None:
+                await self.app.bot.send_message(chat_id=chat_id, text=t(lang, "need_cv_first"))
+                return 0
 
-        candidates = self.db.list_unmatched_fresh_grad_jobs(user.id)
-        ranked = rank_jobs_for_user(user, cv, candidates, self.ai, top_k=count)
-        if not ranked:
-            await self.app.bot.send_message(chat_id=chat_id, text=t(lang, "caught_up"))
-            return 0
+            if show_loading:
+                wait_msg = await self.app.bot.send_message(
+                    chat_id=chat_id, text=t(lang, "searching_next_match")
+                )
 
-        for job, score, reasons in ranked:
-            assert job.id is not None
-            self.db.create_match(user.id, job.id, score, reasons)
-            apply_link = resolve_apply_link(
-                job, user.id, self.settings.public_base_url, track_clicks=self.settings.track_apply_links
-            )
-            card = format_match_card_html(
-                user,
-                job,
-                score,
-                reasons,
-                self.settings.public_base_url,
-                track_clicks=self.settings.track_apply_links,
-            )
-            await self.app.bot.send_message(
-                chat_id=chat_id,
-                text=card,
-                parse_mode=ParseMode.HTML,
-                reply_markup=_match_keyboard(job.id, apply_link, lang),
-                disable_web_page_preview=True,
-            )
-        return len(ranked)
+            candidates = self.db.list_unmatched_fresh_grad_jobs(user.id)
+            ranked = await asyncio.to_thread(rank_jobs_for_user, user, cv, candidates, self.ai, count)
+            if not ranked:
+                if wait_msg is not None and hasattr(wait_msg, "edit_text"):
+                    await wait_msg.edit_text(t(lang, "caught_up"))
+                else:
+                    await self.app.bot.send_message(chat_id=chat_id, text=t(lang, "caught_up"))
+                return 0
+
+            for idx, (job, score, reasons) in enumerate(ranked):
+                assert job.id is not None
+                self.db.create_match(user.id, job.id, score, reasons)
+                apply_link = resolve_apply_link(
+                    job, user.id, self.settings.public_base_url, track_clicks=self.settings.track_apply_links
+                )
+                card = format_match_card_html(
+                    user,
+                    job,
+                    score,
+                    reasons,
+                    self.settings.public_base_url,
+                    track_clicks=self.settings.track_apply_links,
+                )
+                kb = _match_keyboard(job.id, apply_link, lang)
+                if idx == 0 and wait_msg is not None and hasattr(wait_msg, "edit_text"):
+                    await wait_msg.edit_text(
+                        card,
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=kb,
+                        disable_web_page_preview=True,
+                    )
+                else:
+                    await self.app.bot.send_message(
+                        chat_id=chat_id,
+                        text=card,
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=kb,
+                        disable_web_page_preview=True,
+                    )
+            return len(ranked)
+        finally:
+            self._matching_users.discard(user.id)
 
     def _user_from_update(self, update: Update) -> User:
         assert update.effective_user is not None
@@ -299,7 +329,7 @@ class TelegramBotService:
         if not update.effective_user or not update.message:
             return
         user = self._user_from_update(update)
-        await self._send_top_matches(update.effective_chat.id, user, count=1)
+        await self._send_top_matches(update.effective_chat.id, user, count=1, show_loading=True)
 
     async def cmd_saved(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.effective_user or not update.message:
@@ -599,7 +629,7 @@ class TelegramBotService:
                     parse_mode=ParseMode.HTML,
                 )
             elif action == "more":
-                await self._send_top_matches(query.message.chat_id, user, count=1)
+                await self._send_top_matches(query.message.chat_id, user, count=1, show_loading=True)
             elif action == "skip":
                 self.db.update_match_status(user.id, job_id, "dismissed")
                 await query.message.reply_text(

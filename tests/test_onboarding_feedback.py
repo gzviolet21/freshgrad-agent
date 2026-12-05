@@ -59,12 +59,27 @@ class _Query:
         self.edits.append((text, kw))
 
 
+class _SentMessage:
+    def __init__(self, payload: dict) -> None:
+        self.payload = payload
+        self.edits: list[tuple[str, dict]] = []
+
+    async def edit_text(self, text: str, **kw):
+        self.edits.append((text, kw))
+        self.payload["text"] = text
+        self.payload.update(kw)
+
+
 class _Bot:
     def __init__(self) -> None:
         self.sent: list[dict] = []
+        self.messages: list[_SentMessage] = []
 
     async def send_message(self, **kw):
         self.sent.append(kw)
+        msg = _SentMessage(kw)
+        self.messages.append(msg)
+        return msg
 
 
 def _labels(markup) -> list[str]:
@@ -475,3 +490,36 @@ def test_reset_user_feed_clears_sent_dismissed_and_keeps_saved(tmp_path) -> None
     assert len(remaining) == 1
     assert remaining[0][0].status == "saved"
     assert remaining[0][1].id == jobs[0].id
+
+
+def test_more_match_shows_loading_and_edits_in_place(tmp_path) -> None:
+    svc, bot, uid = _service(tmp_path, lang="id")
+    sales, _ = _ready_user_with_jobs(svc, uid)
+    svc.db.create_match(uid, sales.id, 0.8, ["ok"])
+
+    _press(svc, f"more:{sales.id}")
+
+    # First sends loading message, then edits it in place with the match card.
+    assert len(bot.messages) == 1
+    assert len(bot.messages[0].edits) == 1
+    edited_text, edited_kw = bot.messages[0].edits[0]
+    assert "Junior Software Engineer" in edited_text
+    assert "more:" in str(_callbacks(edited_kw["reply_markup"]))
+
+    # Pressing again when caught up edits the loading message to caught_up.
+    _press(svc, f"more:{sales.id}")
+    assert len(bot.messages) == 2
+    assert bot.messages[1].edits[0][0] == t("id", "caught_up")
+
+
+def test_more_match_ignores_double_click_while_in_flight(tmp_path) -> None:
+    svc, bot, uid = _service(tmp_path, lang="id")
+    sales, _ = _ready_user_with_jobs(svc, uid)
+    user = svc.db.get_user(uid)
+    assert user is not None
+
+    # Simulate an in-flight lookup for this user.
+    svc._matching_users = {uid}
+    sent_count = asyncio.run(svc._send_top_matches(777, user, count=1, show_loading=True))
+    assert sent_count == 0
+    assert bot.sent == []
