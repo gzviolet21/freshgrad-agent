@@ -41,10 +41,72 @@ _FRESH_GRAD_TITLE_RE = re.compile(
     r"\b(graduate|new grad|fresh grad|lulusan baru|entry[- ]level|junior|jr\.?|associate|management trainee|mt\b|odp\b|mdp\b|officer development|early career|analyst|staff\b|staf\b|trainee|engineer i\b|developer i\b|level 1)\b",
     re.IGNORECASE,
 )
-_YOE_RE = re.compile(
-    r"(?:(\d+)\s*(?:\+|to|sampai|hingga|-|–)?\s*(\d+)?\s*(?:years?|yrs?|tahun|thn)\s+(?:of\s+)?(?:relevant\s+|professional\s+|work\s+)?(?:experience|pengalaman))|(?:pengalaman\s+(?:kerja\s+)?(?:minimal|min\.?\s*)?(\d+)\s*(?:tahun|thn))",
-    re.IGNORECASE,
+# --- Required years-of-experience parsing (shared by the classifier and source fetchers) ---
+# Handles English and Bahasa Indonesia phrasings in either order, e.g.
+#   "3+ years of relevant experience", "minimum 3 years experience", "at least three years' experience",
+#   "Experience: 3-5 years", "pengalaman minimal 3 tahun", "minimal pengalaman kerja 2 thn",
+#   "min. 3 tahun pengalaman", "berpengalaman di bidang yang sama minimal 3 tahun".
+_NUM_WORDS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "nol": 0, "satu": 1, "dua": 2, "tiga": 3, "empat": 4, "lima": 5,
+    "enam": 6, "tujuh": 7, "delapan": 8, "sembilan": 9, "sepuluh": 10,
+}
+_NUM = r"(?:\d{1,2}|" + "|".join(_NUM_WORDS) + r")"
+_QUALIFIER = (
+    r"(?:(?:minimal|minimum|min\.?|at\s+least|lebih\s+dari|more\s+than|over|sekurang-kurangnya|"
+    r"setidaknya|paling\s+sedikit)\s*(?:of\s+)?)?"
 )
+# Lower bound in a named group; optional "+", range end, or "or more"/"atau lebih".
+_QTY = (
+    _QUALIFIER
+    + r"\b(?P<n>" + _NUM + r")\b"
+    + r"(?:\s*\+|\s*(?:-|–|—|to|sampai|hingga|s/d|s\.d\.?)\s*" + _NUM + r"|\s+or\s+more|\s+atau\s+lebih)?"
+    + r"\s*(?:\+\s*)?(?:years?|yrs?|tahun|thn)\b(?:'s|')?"
+)
+_EXP_WORD = r"(?:experience|experiences|pengalaman|berpengalaman)"
+_YOE_PATTERNS = [
+    # "<qty> [of] [up to 3 words] experience" -> "3+ years of hands-on work experience", "3 tahun pengalaman"
+    re.compile(_QTY + r"(?:\s+of)?\s+(?:[\w-]+\s+){0,3}?" + _EXP_WORD + r"\b", re.IGNORECASE),
+    # "<qty> in a similar role / di bidang yang sama"
+    re.compile(
+        _QTY + r"\s+(?:working\s+|bekerja\s+)?(?:in|di|dalam|pada)\s+(?:a\s+|the\s+)?"
+        r"(?:similar|relevant|related|same|bidang|posisi|industri|industry|role|field)\b",
+        re.IGNORECASE,
+    ),
+    # "experience [kerja] [in/di ... ≤40 chars] [:] <qty>" -> "pengalaman minimal 3 tahun",
+    # "Experience: 3-5 years", "pengalaman di bidang yang sama minimal 3 tahun"
+    re.compile(
+        r"\b" + _EXP_WORD + r"(?:\s+kerja)?"
+        r"(?:\s+(?:of|in|as|with|di|dalam|sebagai|pada|bidang)\b[\w\s/&,()-]{0,40}?)?"
+        r"\s*[:\-–]?\s*" + _QTY,
+        re.IGNORECASE,
+    ),
+]
+
+
+def _num_value(raw: str) -> int:
+    raw = raw.lower()
+    return int(raw) if raw.isdigit() else _NUM_WORDS[raw]
+
+
+def required_yoe_values(text: str) -> list[int]:
+    """Every lower-bound years-of-experience figure stated in ``text`` (EN + ID)."""
+    found: list[int] = []
+    for pattern in _YOE_PATTERNS:
+        for m in pattern.finditer(text or ""):
+            found.append(_num_value(m.group("n")))
+    return found
+
+
+def required_yoe_from_text(text: str) -> int | None:
+    """Highest lower-bound YOE requirement stated in a JD, or ``None`` if none is stated.
+
+    The highest one wins so a single "minimal 3 tahun" anywhere disqualifies the role,
+    even if the JD also mentions "1-2 years with Excel".
+    """
+    found = required_yoe_values(text)
+    return max(found) if found else None
 
 
 def heuristic_classify_job(job: Job) -> JobClassification:
@@ -73,20 +135,19 @@ def heuristic_classify_job(job: Job) -> JobClassification:
 
     min_yoe = job.min_yoe
     max_yoe = job.max_yoe
-    yoe_matches = _YOE_RE.findall(combined)
+    required_yoe = required_yoe_from_text(combined)
+    yoe_matches = required_yoe is not None
     if yoe_matches:
-        parsed_mins = [int(m[0] or m[2]) for m in yoe_matches if (m[0] or m[2]).isdigit()]
-        if parsed_mins:
-            min_yoe = min(parsed_mins)
-            if min_yoe >= 3:
-                return JobClassification(
-                    is_fresh_grad=False,
-                    min_yoe=min_yoe,
-                    max_yoe=max(min_yoe + 2, 5),
-                    skills_required=job.skills_required,
-                    company_summary=job.company_summary,
-                )
-            max_yoe = max(min_yoe, 2)
+        min_yoe = required_yoe
+        if min_yoe >= 3:
+            return JobClassification(
+                is_fresh_grad=False,
+                min_yoe=min_yoe,
+                max_yoe=max(min_yoe + 2, 5),
+                skills_required=job.skills_required,
+                company_summary=job.company_summary,
+            )
+        max_yoe = max(min_yoe, 2)
 
     # Reached only after the intern / senior / 3+ YOE rejections above, so a source
     # board's own fresh-grad flag can rescue valid Indonesian entry-level titles
@@ -94,7 +155,7 @@ def heuristic_classify_job(job: Job) -> JobClassification:
     is_fg = (
         bool(_FRESH_GRAD_TITLE_RE.search(title))
         or job.fresh_grad_hint
-        or (bool(yoe_matches) and min_yoe <= 1 and max_yoe <= 2)
+        or (yoe_matches and min_yoe <= 1 and max_yoe <= 2)
     )
     no_visa = bool(
         re.search(

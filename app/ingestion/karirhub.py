@@ -32,7 +32,7 @@ from typing import Any, Optional
 
 import httpx
 
-from app.ai.classifier import _SENIOR_TITLE_RE, _YOE_RE, extract_skills_from_text
+from app.ai.classifier import _SENIOR_TITLE_RE, extract_skills_from_text, required_yoe_from_text
 from app.ai.id_extract import format_salary_range
 from app.ingestion.ats import _strip_html
 from app.models import Job
@@ -94,11 +94,6 @@ _INTERN_TITLE_RE = re.compile(r"\b(intern|internship|magang|pkl|praktik\s+kerja|
 _DEGREE_TEXT_RE = re.compile(r"\b(d-?3|d-?4|diploma|s-?1|sarjana|bachelor'?s?|strata\s*1)\b", re.I)
 # Covers "pengalaman minimal 3 tahun", "min. 3 thn pengalaman", "minimum 3-5 years" that the
 # shared classifier regex misses.
-_YOE_TEXT_RE = re.compile(
-    r"(?:pengalaman|experience)\s+(?:kerja\s+)?(?:minimal|minimum|min\.?|at\s+least)\s*(\d{1,2})\s*(?:\+|-|–|—|sampai|s/d)?\s*(?:\d{1,2}\s*)?(?:tahun|thn|years?|yrs?)"
-    r"|(?:minimal|minimum|min\.?|at\s+least)\s*(\d{1,2})\s*(?:\+|-|–|—|sampai|s/d)?\s*(?:\d{1,2}\s*)?(?:tahun|thn|years?|yrs?)\s+(?:of\s+)?(?:\w+\s+){0,3}?(?:pengalaman|experience|berpengalaman)",
-    re.I,
-)
 _FRESH_GRAD_TEXT_RE = re.compile(
     r"\b(fresh\s*grad(?:uate)?s?|lulusan\s+baru|tanpa\s+pengalaman|belum\s+berpengalaman|"
     r"tidak\s+(?:harus|wajib|perlu)\s+berpengalaman|terbuka\s+untuk\s+(?:fresh|lulusan))",
@@ -173,20 +168,6 @@ def _epoch_to_dt(value: Any) -> Optional[datetime]:
     return None
 
 
-def _required_yoe_from_text(text: str) -> Optional[int]:
-    """Highest lower-bound YOE requirement stated in the JD text, if any."""
-    found: list[int] = []
-    for m in _YOE_RE.finditer(text or ""):
-        raw = m.group(1) or m.group(3)
-        if raw and raw.isdigit():
-            found.append(int(raw))
-    for m in _YOE_TEXT_RE.finditer(text or ""):
-        raw = m.group(1) or m.group(2)
-        if raw:
-            found.append(int(raw))
-    return max(found) if found else None
-
-
 def _skill_names(raw: Any) -> list[str]:
     names: list[str] = []
     for s in raw or []:
@@ -250,7 +231,7 @@ def karirhub_item_to_job(item: dict[str, Any], now: Optional[datetime] = None) -
     structured_yoe = detail.get("min_year_experience")
     if isinstance(structured_yoe, (int, float)) and structured_yoe > _MAX_YOE:
         return None
-    text_yoe = _required_yoe_from_text(jd_text)
+    text_yoe = required_yoe_from_text(jd_text)
     if text_yoe is not None and text_yoe > _MAX_YOE:
         return None
     min_yoe = int(structured_yoe) if isinstance(structured_yoe, (int, float)) else (text_yoe or 0)
