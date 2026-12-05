@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.ai.client import AIClient, cosine_similarity
 from app.ai.cv_parser import find_known_skills
+from app.ai.eligibility import check_eligibility
 from app.i18n import DEFAULT_LANG, Lang, lang_of, t
 from app.ingestion.dedup import normalize_title
 from app.models import Job, TailoringResult, User, UserCV
@@ -439,22 +440,31 @@ def _rerank_with_llm(
     ai: AIClient,
     lang: Lang = DEFAULT_LANG,
     min_score: float = LLM_MIN_SCORE,
+    eligibility_notes: dict[int, list[str]] | None = None,
 ) -> list[tuple[Job, float, list[str]]] | None:
     """Score the whole Stage-1 pool in ONE structured Gemini call, acting as a strict recruiter.
 
     Returns the jobs that pass the gate (is_good_fit and score >= min_score), sorted by judge
     score, with the judge's CV-specific reasons. Returns None when the judge is unavailable or
     returns nothing usable, so the caller can fall back to the offline gate.
+
+    ``eligibility_notes`` maps ``id(job)`` to soft notes from ``check_eligibility`` (GPA slightly
+    short, different major); they are shown to the judge under each job.
     """
     if not pool:
         return []
+    eligibility_notes = eligibility_notes or {}
     job_blocks = []
     for idx, (job, _, _) in enumerate(pool, start=1):
         desc = re.sub(r"\s+", " ", job.description_text)[:600]
-        job_blocks.append(
+        block = (
             f"[{idx}] {job.title} — {job.company} ({job.location}); YOE {job.min_yoe}-{job.max_yoe}\n"
             f"Skills: {', '.join(job.skills_required[:12]) or '-'}\nDesc: {desc}"
         )
+        notes = eligibility_notes.get(id(job))
+        if notes:
+            block += f"\nEligibility notes: {'; '.join(notes)}"
+        job_blocks.append(block)
     prompt = (
         "You are a strict senior recruiter in Jakarta screening full-time roles for a fresh graduate "
         "(0-2 years experience). Judge EVERY job below against the candidate's CV.\n\n"
@@ -465,6 +475,9 @@ def _rerank_with_llm(
         "never make a job a fit by themselves.\n"
         "- Cross-domain jobs (e.g. an IT business analyst role for a chemical/process engineer, or a sales "
         "role for a backend developer) get score < 50 and is_good_fit=false.\n"
+        "- 'Eligibility notes' flag soft gaps against the JD's stated requirements (e.g. GPA slightly "
+        "below the minimum, a different major). Lower the score accordingly, but they are not automatic "
+        "rejections.\n"
         "- score: 0-100 (90+ ideal, 72-89 good, below 72 not worth sending).\n"
         "- fit_reasons: exactly 2 short bullets (max 16 words each) citing concrete CV evidence "
         "(skills, projects, degree) that match this specific job. No generic praise.\n"
@@ -502,27 +515,38 @@ def rank_jobs_for_user(
 ) -> list[tuple[Job, float, list[str]]]:
     """Two-stage ranking.
 
-    Stage 1: hard filters → vector similarity + domain-weighted skill / phrase-level role overlap.
-    Stage 2 (live): one batch Gemini recruiter call over the top ``judge_pool_size`` candidates;
-    only jobs it marks ``is_good_fit`` with score >= 0.72 survive. Offline (or if the judge
-    fails), jobs below ``min_score`` are dropped instead. May return fewer than ``top_k``.
+    Stage 1: hard filters → JD eligibility (``check_eligibility``: hard fails dropped, soft
+    penalty subtracted) → vector similarity + domain-weighted skill / phrase-level role overlap.
+    Stage 2 (live): one batch Gemini recruiter call over the top ``judge_pool_size`` candidates,
+    including each job's soft eligibility notes; only jobs it marks ``is_good_fit`` with
+    score >= 0.72 survive. Offline (or if the judge fails), jobs below ``min_score`` are
+    dropped instead. May return fewer than ``top_k``.
     """
     lang = lang_of(user)
     scored: list[tuple[Job, float, list[str]]] = []
+    notes_by_job: dict[int, list[str]] = {}
 
     for job in candidates:
         if not _passes_hard_filters(user, job):
             continue
+        eligibility = check_eligibility(cv, job)
+        if not eligibility.passed:
+            continue
 
         vec_sim = cosine_similarity(cv.embedding, job.embedding)
         overlap_score, reasons = _skill_and_role_overlap(cv, job, lang)
-        final_score = round(min(0.99, 0.25 * vec_sim + 0.75 * overlap_score), 3)
+        raw_score = 0.25 * vec_sim + 0.75 * overlap_score - eligibility.soft_penalty
+        final_score = round(max(0.0, min(0.99, raw_score)), 3)
         scored.append((job, final_score, reasons))
+        if eligibility.soft_notes:
+            notes_by_job[id(job)] = eligibility.soft_notes
 
     scored.sort(key=lambda item: item[1], reverse=True)
 
     if ai.is_live and scored:
-        judged = _rerank_with_llm(cv, scored[: max(top_k, judge_pool_size)], ai, lang)
+        judged = _rerank_with_llm(
+            cv, scored[: max(top_k, judge_pool_size)], ai, lang, eligibility_notes=notes_by_job
+        )
         if judged is not None:
             return judged[:top_k]
 
