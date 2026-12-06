@@ -65,8 +65,12 @@ def test_web_static_assets_and_traversal_block(tmp_path) -> None:
     client, _ = _make_web_client(tmp_path)
     idx = client.get("/")
     assert idx.status_code == 200 and "ShareLok" in idx.text
+    assert "/static/logo.jpg" in idx.text
     assert client.get("/static/app.css").status_code == 200
     assert client.get("/static/app.js").status_code == 200
+    logo = client.get("/static/logo.jpg")
+    assert logo.status_code == 200
+    assert logo.headers["content-type"].startswith("image/jpeg")
     assert client.get("/static/nonexistent.js").status_code == 404
     assert client.get("/static/../config.py").status_code == 404
 
@@ -105,6 +109,7 @@ def test_web_end_to_end_cv_score_match_tailor_pdf_chat_and_saved(tmp_path) -> No
     up_body = up.json()
     assert up_body["cv"]["full_name"] == "Rina Wijaya" or up_body["cv"]["skills"]
     assert 60 <= up_body["ats_score"]["score"] <= 100
+    assert len(up_body["ats_score"]["pillars"]) == 4
     assert "ShareLok" in up_body["ats_score"]["share_text"]
 
     # 2. Update preferences (Solo/Jogja, auto needs_visa=False)

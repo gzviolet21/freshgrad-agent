@@ -3,22 +3,31 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0F172A" />
+  <meta name="theme-color" content="#FAF9F7" />
   <title>ShareLok — Agen Karier AI Fresh Grad</title>
-  <link rel="stylesheet" href="/static/app.css" />
+  <link rel="icon" type="image/jpeg" href="/static/logo.jpg" />
+  <link rel="apple-touch-icon" href="/static/logo.jpg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/app.css?v=2" />
 </head>
 <body>
   <div class="app-shell">
     <!-- Top Header -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-badge">SL</div>
-        <div>
+        <img src="/static/logo.jpg" alt="ShareLok" class="brand-logo" width="34" height="34" />
+        <div class="brand-copy">
           <div class="brand-name">ShareLok</div>
           <div class="brand-sub" id="active-jobs-pill">Memuat loker...</div>
         </div>
       </div>
-      <button type="button" class="lang-toggle" id="lang-toggle" aria-label="Ganti Bahasa">ID / EN</button>
+      <button type="button" class="lang-toggle" id="lang-toggle" aria-label="Ganti Bahasa">
+        <span class="lang-opt active">ID</span>
+        <span class="lang-sep">/</span>
+        <span class="lang-opt">EN</span>
+      </button>
     </header>
 
     <!-- Main Scrollable Viewport -->
@@ -38,7 +47,13 @@
               autocomplete="off"
               placeholder="Tanya loker, review CV, atau latihan interview..."
             />
-            <button type="submit" class="btn-send" id="chat-send-btn">Kirim</button>
+            <button type="submit" class="btn-send" id="chat-send-btn" aria-label="Kirim pesan">
+              <span class="send-label">Kirim</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12h14" />
+                <path d="m12 5 7 7-7 7" />
+              </svg>
+            </button>
           </form>
         </div>
       </section>
@@ -53,19 +68,38 @@
     <!-- Sticky Bottom Navigation -->
     <nav class="bottom-nav" aria-label="Navigasi Utama">
       <button type="button" class="nav-item active" data-tab="loker">
-        <span class="nav-icon">🎯</span>
+        <span class="nav-icon-wrap">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="20" height="14" x="2" y="7" rx="2" />
+            <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" />
+          </svg>
+        </span>
         <span class="nav-label" data-i18n="nav_loker">Loker</span>
       </button>
       <button type="button" class="nav-item" data-tab="chat">
-        <span class="nav-icon">💬</span>
+        <span class="nav-icon-wrap">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+        </span>
         <span class="nav-label" data-i18n="nav_chat">Chat AI</span>
       </button>
       <button type="button" class="nav-item" data-tab="saved">
-        <span class="nav-icon">🔖<span id="saved-badge" class="badge hidden">0</span></span>
+        <span class="nav-icon-wrap">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" />
+          </svg>
+          <span id="saved-badge" class="badge hidden">0</span>
+        </span>
         <span class="nav-label" data-i18n="nav_saved">Tersimpan</span>
       </button>
       <button type="button" class="nav-item" data-tab="profile">
-        <span class="nav-icon">👤</span>
+        <span class="nav-icon-wrap">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+            <circle cx="12" cy="7" r="4" />
+          </svg>
+        </span>
         <span class="nav-label" data-i18n="nav_profile">Profil</span>
       </button>
     </nav>
@@ -77,7 +111,12 @@
       <div class="sheet-handle"></div>
       <div class="sheet-head">
         <h3 id="sheet-title">Detail</h3>
-        <button type="button" id="sheet-close" class="sheet-close" aria-label="Tutup">✕</button>
+        <button type="button" id="sheet-close" class="sheet-close" aria-label="Tutup">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
       </div>
       <div id="sheet-body" class="sheet-body"></div>
     </div>
@@ -85,6 +124,6 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=2"></script>
 </body>
 </html>

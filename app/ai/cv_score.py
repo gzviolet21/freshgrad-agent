@@ -116,6 +116,32 @@ def compute_cv_ats_score(cv: UserCV, lang: Lang = "id") -> dict[str, object]:
         "score": score,
         "grade": grade,
         "label": label,
+        "pillars": [
+            {
+                "key": "education",
+                "label": "Pendidikan & IPK" if lang == "id" else "Education & GPA",
+                "points": edu_pts,
+                "max": 25,
+            },
+            {
+                "key": "skills",
+                "label": "Skill & Posisi" if lang == "id" else "Skills & Target Role",
+                "points": skills_pts,
+                "max": 25,
+            },
+            {
+                "key": "experience",
+                "label": "Pengalaman & Dampak" if lang == "id" else "Experience & Impact",
+                "points": exp_pts,
+                "max": 25,
+            },
+            {
+                "key": "structure",
+                "label": "Struktur & Kontak" if lang == "id" else "Structure & Contact",
+                "points": parse_pts,
+                "max": 25,
+            },
+        ],
         "strengths": strengths[:3],
         "tips": tips[:3],
         "share_text": share_text,

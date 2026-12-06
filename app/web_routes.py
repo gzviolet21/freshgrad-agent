@@ -45,6 +45,7 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 _STATIC_ALLOWLIST: dict[str, str] = {
     "app.css": "text/css; charset=utf-8",
     "app.js": "application/javascript; charset=utf-8",
+    "logo.jpg": "image/jpeg",
 }
 _SESSION_COOKIE = "sharelok_sid"
 _SESSION_MAX_AGE = 60 * 60 * 24 * 90  # 90 days
@@ -272,7 +273,8 @@ def register_web_routes(
         target = WEB_DIR / filename
         if not target.exists():
             raise HTTPException(status_code=404, detail="Asset not found")
-        return FileResponse(target, media_type=media_type, headers={"Cache-Control": "no-cache"})
+        cache_hdr = "public, max-age=86400" if filename == "logo.jpg" else "no-cache"
+        return FileResponse(target, media_type=media_type, headers={"Cache-Control": cache_hdr})
 
     @app.get("/api/web/me")
     async def web_me(request: Request) -> JSONResponse:
