@@ -116,8 +116,10 @@ def test_build_tailored_cv_pdf_generates_selectable_ats_pdf() -> None:
     doc.close()
     assert "Rina Wijaya" in extracted
     assert "HR Generalist" in extracted
-    assert "Talent Acquisition" in extracted
-    assert "400+ fresh-grad candidates" in extracted
+    # Job-ad keywords / rewrites the CV can't back up are not printed; the CV's own facts are.
+    assert "Talent Acquisition" not in extracted
+    assert "400+ fresh-grad candidates" not in extracted
+    assert "400+ applicants" in extracted
 
 
 def test_telegram_tailor_shows_pdf_button_and_sends_pdf_document(tmp_path) -> None:

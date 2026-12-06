@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+import threading
+import time
+import weakref
+from collections import OrderedDict
 
 from pydantic import BaseModel, Field
 
@@ -763,11 +769,65 @@ def _fallback_application_email(
     return subject[:100], body
 
 
+_TAILOR_CACHE_TTL_S = 1800.0
+_TAILOR_CACHE_MAX = 256
+_TAILOR_REGISTRY_LOCK = threading.Lock()
+_TAILOR_CACHES: weakref.WeakKeyDictionary[
+    object, tuple[threading.Lock, OrderedDict[str, tuple[float, TailoringResult]]]
+] = weakref.WeakKeyDictionary()
+
+
+def _get_tailor_cache(
+    ai: object,
+) -> tuple[threading.Lock, OrderedDict[str, tuple[float, TailoringResult]]]:
+    with _TAILOR_REGISTRY_LOCK:
+        entry = _TAILOR_CACHES.get(ai)
+        if entry is None:
+            entry = (threading.Lock(), OrderedDict())
+            _TAILOR_CACHES[ai] = entry
+        return entry
+
+
+def _tailor_cache_key(user: User, cv: UserCV, job: Job, lang: str, is_live: bool) -> str:
+    payload = {
+        "uid": user.id,
+        "uname": user.name,
+        "lang": lang,
+        "live": bool(is_live),
+        "cv_id": cv.id,
+        "raw": cv.raw_text or "",
+        "full_name": cv.structured.full_name,
+        "degree": cv.structured.degree,
+        "skills": cv.structured.skills,
+        "proj": cv.structured.projects_and_experience,
+        "jid": job.id,
+        "jtitle": job.title,
+        "jcomp": job.company,
+        "jloc": job.location,
+        "jcontact": job.recruiter_contact,
+        "jskills": job.skills_required,
+        "jdesc": (job.description_text or "")[:3000],
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
 def tailor_cv_and_dm(user: User, cv: UserCV, job: Job, ai: AIClient) -> TailoringResult:
     """Generate ATS keywords, CV bullet rewrites, cold DM, and ready-to-send email."""
     from app.ai.id_extract import extract_email_subject_hint, extract_hr_email
 
     lang = lang_of(user)
+    cache_key = _tailor_cache_key(user, cv, job, lang, ai.is_live)
+    cache_lock, cache = _get_tailor_cache(ai)
+    now = time.monotonic()
+    with cache_lock:
+        hit = cache.get(cache_key)
+        if hit is not None:
+            ts, cached_res = hit
+            if now - ts < _TAILOR_CACHE_TTL_S:
+                cache.move_to_end(cache_key)
+                return cached_res.model_copy(deep=True)
+            del cache[cache_key]
+
     hr_email = job.recruiter_contact if "@" in (job.recruiter_contact or "") else extract_hr_email(job.description_text)
     subj_hint = extract_email_subject_hint(job.description_text)
 
@@ -787,6 +847,7 @@ def tailor_cv_and_dm(user: User, cv: UserCV, job: Job, ai: AIClient) -> Tailorin
         subj_hint=subj_hint,
     )
 
+    result: TailoringResult | None = None
     if ai.is_live:
         email_rule = (
             f"4. email_subject: concise email subject"
@@ -796,9 +857,11 @@ def tailor_cv_and_dm(user: User, cv: UserCV, job: Job, ai: AIClient) -> Tailorin
         prompt = (
             "You are a sharp career coach for fresh graduates in Southeast Asia. "
             "Given the candidate's CV and the target full-time job, produce:\n"
-            "1. ats_keywords: 4-6 high-priority keywords from the JD to include in the CV\n"
-            "2. bullet_rewrites: 3 concise CV bullet suggestions tailored to this role using the exact formula "
-            "'Action verb + task + scope + measurable result' (ban filler like leverage, drive, key stakeholder, "
+            "1. ats_keywords: 4-6 high-priority keywords from the JD that are backed by the candidate's CV\n"
+            "2. bullet_rewrites: 3 concise CV bullet rewrites grounded strictly in CANDIDATE CV. "
+            "Rewrite ONLY existing bullets from the CV one-for-one using the formula "
+            "'Action verb + task + scope + measurable result'; NEVER invent new tasks, tools, standards, or numbers, "
+            "and NEVER merge metrics from different roles (ban filler like leverage, drive, key stakeholder, "
             "end-to-end, results-driven, passionate, dynamic)\n"
             f"3. recruiter_dm: {_DM_SPEC[lang]}\n"
             f"{email_rule}\n\n"
@@ -814,32 +877,39 @@ def tailor_cv_and_dm(user: User, cv: UserCV, job: Job, ai: AIClient) -> Tailorin
                 res.email_subject = fb_subj
             if not res.email_body:
                 res.email_body = fb_email_body
-            return res
+            result = res
 
-    # Deterministic fallback when offline / no API key
-    cv_skills_lower = {s.lower() for s in cv.structured.skills}
-    missing = [s for s in job.skills_required if s.lower() not in cv_skills_lower][:5]
-    ats_keywords = missing or job.skills_required[:5] or ["Entry-Level", "Cross-Functional", "Problem Solving"]
+    if result is None:
+        # Deterministic fallback when offline / no API key
+        cv_skills_lower = {s.lower() for s in cv.structured.skills}
+        missing = [s for s in job.skills_required if s.lower() not in cv_skills_lower][:5]
+        ats_keywords = missing or job.skills_required[:5] or ["Entry-Level", "Cross-Functional", "Problem Solving"]
 
-    bullets = [
-        t(lang, "fb_bullet_1", skill_1=first_skill, skill_2=second_skill, title=job.title),
-        t(lang, "fb_bullet_2", keywords=", ".join(ats_keywords[:3])),
-        t(lang, "fb_bullet_3", degree=degree or t(lang, "fb_degree"), location=job.location),
-    ]
-    dm = t(
-        lang,
-        "fb_dm",
-        company=job.company,
-        name=name,
-        degree_phrase=degree_phrase,
-        skills=skills_str,
-        title=job.title,
-        location=job.location,
-    )
-    return TailoringResult(
-        ats_keywords=ats_keywords,
-        bullet_rewrites=bullets,
-        recruiter_dm=dm,
-        email_subject=fb_subj,
-        email_body=fb_email_body,
-    )
+        bullets = [
+            t(lang, "fb_bullet_1", skill_1=first_skill, skill_2=second_skill, title=job.title),
+            t(lang, "fb_bullet_2", keywords=", ".join(ats_keywords[:3])),
+            t(lang, "fb_bullet_3", degree=degree or t(lang, "fb_degree"), location=job.location),
+        ]
+        dm = t(
+            lang,
+            "fb_dm",
+            company=job.company,
+            name=name,
+            degree_phrase=degree_phrase,
+            skills=skills_str,
+            title=job.title,
+            location=job.location,
+        )
+        result = TailoringResult(
+            ats_keywords=ats_keywords,
+            bullet_rewrites=bullets,
+            recruiter_dm=dm,
+            email_subject=fb_subj,
+            email_body=fb_email_body,
+        )
+
+    with cache_lock:
+        cache[cache_key] = (now, result.model_copy(deep=True))
+        while len(cache) > _TAILOR_CACHE_MAX:
+            cache.popitem(last=False)
+    return result
