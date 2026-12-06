@@ -4,8 +4,10 @@ set -euo pipefail
 # ShareLok auto-deploy poller for GCP e2-micro (run by cron every 2 minutes).
 #
 # Safe-deploy flow for a new commit on origin/main:
+#   0. Wait until GitHub CI ("Tests" workflow check runs) is green for that exact
+#      commit. Pending, failed or unknown (API unreachable) -> don't deploy yet.
 #   1. Export the new commit to a temp dir and build it as image sharelok-app:<sha>.
-#   2. Run the test suite inside that image (no network, no .env).
+#   2. Optionally (SHARELOK_RUN_TESTS=1) run the tests inside that image too.
 #   3. Only then move the checkout forward and start the new image, waiting for
 #      the app healthcheck (`docker compose up --wait`).
 #   4. If the new container never gets healthy, start the previous image again
@@ -23,11 +25,21 @@ CONTAINER="${SHARELOK_CONTAINER:-sharelok-app}"
 RETRY_AFTER_MINUTES="${SHARELOK_RETRY_AFTER_MINUTES:-30}"
 WAIT_TIMEOUT="${SHARELOK_WAIT_TIMEOUT:-240}"
 KEEP_IMAGES="${SHARELOK_KEEP_IMAGES:-3}"
-# GitHub Actions `Tests` gates deploys; running 1,000+ pytest tests on 1 GB e2-micro alongside live containers thrashes swap, so opt-in with SHARELOK_RUN_TESTS=1.
+# GitHub CI is the test gate (REQUIRE_CI below). Running 1,000+ pytest tests on the
+# 1 GB e2-micro next to live containers takes 4+ min and thrashes swap, so in-VM
+# tests are opt-in with SHARELOK_RUN_TESTS=1.
 RUN_TESTS="${SHARELOK_RUN_TESTS:-0}"
+# Only deploy commits whose required GitHub check runs all concluded "success".
+# Fails closed: if the API can't be reached, nothing deploys until it can.
+REQUIRE_CI="${SHARELOK_REQUIRE_CI:-1}"
+# Check-run names (job names in .github/workflows/tests.yml), separated by "|".
+REQUIRED_CHECKS="${SHARELOK_REQUIRED_CHECKS:-pytest (Python 3.12)|Frontend & Baileys JS syntax check}"
+# Optional token (only needed if the repo goes private or the 60 req/h anonymous limit bites).
+GITHUB_TOKEN="${SHARELOK_GITHUB_TOKEN:-}"
 FORCE_RETRY="${SHARELOK_FORCE_RETRY:-0}"
 ECHO_LOG="${SHARELOK_ECHO_LOG:-0}"
 WAIT_LOCK="${SHARELOK_WAIT_LOCK:-0}"
+LOCK_WAIT_SECONDS="${SHARELOK_LOCK_WAIT_SECONDS:-240}"
 
 log() {
   local line="[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] $*"
@@ -40,7 +52,7 @@ log() {
 
 exec 9>"$LOCK_FILE"
 if [ "$WAIT_LOCK" = "1" ]; then
-  if ! flock -w 240 9; then
+  if ! flock -w "$LOCK_WAIT_SECONDS" 9; then
     log "Timed out waiting for deploy lock."
     exit 1
   fi
@@ -72,6 +84,55 @@ if [ "$FORCE_RETRY" != "1" ] && [ -f "$FAIL_FILE" ]; then
   if [ "${FAILED_SHA:-}" = "$REMOTE_SHA" ] && [ $((NOW - ${FAILED_AT:-0})) -lt $((RETRY_AFTER_MINUTES * 60)) ]; then
     [ "$ECHO_LOG" = "1" ] && log "Skipping ${REMOTE_SHA:0:12} (backoff active; set SHARELOK_FORCE_RETRY=1 to override)."
     exit 0
+  fi
+fi
+
+# Only deploy what GitHub CI has passed (cron would otherwise ship a commit
+# seconds after the push, before or despite a red Tests run).
+github_repo_slug() {
+  git config --get remote.origin.url | sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##'
+}
+
+# Prints "success", "pending" or "failure: <check> <conclusion>".
+ci_status() {
+  local sha="$1" slug name body conclusion status
+  slug="$(github_repo_slug)"
+  local -a auth=()
+  [ -n "$GITHUB_TOKEN" ] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
+  IFS='|' read -r -a names <<<"$REQUIRED_CHECKS"
+  for name in "${names[@]}"; do
+    if ! body="$(curl -fsS -m 15 -G "${auth[@]}" \
+        -H 'Accept: application/vnd.github+json' \
+        --data-urlencode "check_name=$name" --data-urlencode 'filter=latest' \
+        "https://api.github.com/repos/$slug/commits/$sha/check-runs" 2>/dev/null)"; then
+      echo "pending (GitHub API unreachable)"
+      return
+    fi
+    status="$(printf '%s' "$body" | grep -o '"status": *"[a-z_]*"' | head -n 1 | sed -E 's/.*"([a-z_]*)"$/\1/' || true)"
+    conclusion="$(printf '%s' "$body" | grep -o '"conclusion": *"[a-z_]*"' | head -n 1 | sed -E 's/.*"([a-z_]*)"$/\1/' || true)"
+    if [ "$status" != "completed" ]; then
+      echo "pending ($name: ${status:-not started})"
+      return
+    fi
+    if [ "$conclusion" != "success" ]; then
+      echo "failure: $name $conclusion"
+      return
+    fi
+  done
+  echo "success"
+}
+
+if [ "$REQUIRE_CI" = "1" ]; then
+  CI_STATE="$(ci_status "$REMOTE_SHA")"
+  if [ "$CI_STATE" != "success" ]; then
+    # Log a blocked commit once (not every 2 min), or always when run by hand / Actions.
+    CI_NOTE_FILE="$STATE_DIR/ci_blocked"
+    if [ "$ECHO_LOG" = "1" ] || [ "$(cat "$CI_NOTE_FILE" 2>/dev/null)" != "$REMOTE_SHA $CI_STATE" ]; then
+      log "Not deploying ${REMOTE_SHA:0:12}: CI is $CI_STATE. Still on ${LOCAL_SHA:0:12}."
+      echo "$REMOTE_SHA $CI_STATE" >"$CI_NOTE_FILE"
+    fi
+    # A red commit is a hard failure for the Actions/manual path; pending is just "later".
+    case "$CI_STATE" in failure*) exit 1 ;; *) exit 0 ;; esac
   fi
 fi
 
@@ -157,7 +218,7 @@ fi
 
 # Keep only the newest few tagged images (plus whatever is running), drop dangling layers.
 docker images "$IMAGE_REPO" --format '{{.Tag}}' \
-  | grep -v -x -e latest -e "$NEW_TAG" \
+  | { grep -v -x -e latest -e "$NEW_TAG" || true; } \
   | tail -n +"$KEEP_IMAGES" \
   | while read -r tag; do docker rmi "$IMAGE_REPO:$tag" >/dev/null 2>&1 || true; done
 docker image prune -f >/dev/null 2>&1 || true

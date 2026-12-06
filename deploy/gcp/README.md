@@ -80,12 +80,12 @@ curl https://<your-ip-with-dashes>.sslip.io/health
 ### Automatic (recommended)
 Run once: `bash ~/freshgrad-agent/deploy/gcp/install_auto_deploy.sh`. Every 2 minutes it checks `origin/main`, and for a new commit it:
 
-1. builds the commit as image `sharelok-app:<sha>` from a clean export (the checkout isn't touched yet),
-2. runs the test suite inside that image (offline, no `.env`),
+1. waits until GitHub CI (the `Tests` workflow: `pytest` + `node --check`) is green for that exact commit; pending, red or unknown (GitHub API unreachable) means it doesn't deploy yet,
+2. builds the commit as image `sharelok-app:<sha>` from a clean export (the checkout isn't touched yet); `SHARELOK_RUN_TESTS=1` also runs pytest inside the image, but that takes 4+ minutes on an e2-micro, so CI is the gate by default,
 3. moves the checkout forward and starts the new image, waiting for the `/health` healthcheck,
 4. if the new container never gets healthy, starts the previous image again and moves the checkout back.
 
-A failed build, test run or healthcheck leaves the old version running and is retried after 30 minutes (or as soon as a newer commit lands). The last 3 images are kept for rollback. It also installs a daily 03:00 UTC SQLite backup to `~/sharelok-backups` (7 days, owner-only files).
+A red CI run is logged once and never deployed. A failed build, test run or healthcheck leaves the old version running and is retried after 30 minutes (or as soon as a newer commit lands). The last 3 images are kept for rollback. It also installs a daily 03:00 UTC SQLite backup to `~/sharelok-backups` (7 days, owner-only files).
 
 ```bash
 tail -n 30 ~/sharelok-deploy.log      # deploy history, test output, rollbacks
@@ -146,9 +146,10 @@ Open **GitHub Repo → Settings → Secrets and variables → Actions → New re
 | `GCP_SSH_KEY` | Full contents of private key `sharelok_gcp_deploy` |
 | `GCP_PUBLIC_URL` *(optional)* | `https://<your-ip-with-dashes>.sslip.io` |
 
-From then on, every push to `main` passes CI (`pytest` + `node --check`) and automatically runs `auto_deploy.sh` on the VM (with `SHARELOK_RUN_TESTS=0` to save 1 GB VM RAM, since CI already tested it) and probes `/health` + `/static/logo.jpg`.
+From then on, every push to `main` passes CI (`pytest` + `node --check`) and automatically runs `auto_deploy.sh` on the VM and probes `/health` + `/static/logo.jpg`. The cron poller and Actions share one lock: Actions waits (up to 10 min) for a cron run to finish instead of killing it, and fetches only while holding the lock. Whichever path gets there first deploys; the other sees "nothing to deploy" and the health check verifies the commit that is live.
 
 ### Immediate 1-Line Sync Inside GCP Browser SSH
 ```bash
-cd ~/freshgrad-agent && git fetch origin main && SHARELOK_RUN_TESTS=0 SHARELOK_FORCE_RETRY=1 SHARELOK_ECHO_LOG=1 bash deploy/gcp/auto_deploy.sh
+cd ~/freshgrad-agent && SHARELOK_WAIT_LOCK=1 SHARELOK_FORCE_RETRY=1 SHARELOK_ECHO_LOG=1 bash deploy/gcp/auto_deploy.sh
+# Emergency deploy while GitHub CI is down (skips the CI gate): add SHARELOK_REQUIRE_CI=0
 ```
