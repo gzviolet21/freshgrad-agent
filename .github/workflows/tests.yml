@@ -25,10 +25,11 @@ jobs:
         with:
           python-version: "3.12" # matches the production Dockerfile
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements.lock
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        # Same pinned, hash-checked set the production image installs.
+        run: pip install --require-hashes -r requirements.lock
 
       - name: Run tests
         # Same conditions as deploy/gcp/auto_deploy.sh: no .env, no secrets,

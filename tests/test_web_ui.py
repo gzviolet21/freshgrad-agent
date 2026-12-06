@@ -270,8 +270,9 @@ def test_phase1_hardening_limits_uploads_docs_and_health(tmp_path) -> None:
     assert big_res.status_code == 413
 
     # 4. Global daily AI cap returns 429 once max_daily_ai_calls is reached
+    #    (fresh DB: the counter is persisted per database, see the restart test below)
     cfg = Settings(gemini_api_key="", telegram_bot_token="", max_daily_ai_calls=2, web_session_secret="sec")
-    app_capped = create_app(db=db, ai=AIClient(cfg), settings=cfg)
+    app_capped = create_app(db=Database(tmp_path / "capped.db"), ai=AIClient(cfg), settings=cfg)
     c_a = TestClient(app_capped)
     c_b = TestClient(app_capped)
     c_c = TestClient(app_capped)
@@ -279,3 +280,38 @@ def test_phase1_hardening_limits_uploads_docs_and_health(tmp_path) -> None:
     assert c_b.post("/api/web/chat", json={"message": "b"}, headers={"X-Forwarded-For": "2.2.2.2"}).status_code == 200
     assert c_c.post("/api/web/chat", json={"message": "c"}, headers={"X-Forwarded-For": "3.3.3.3"}).status_code == 429
 
+
+
+def test_daily_web_ai_cap_survives_restart(tmp_path) -> None:
+    """A redeploy (new app on the same DB) must not reset today's web AI count."""
+    cfg = Settings(gemini_api_key="", telegram_bot_token="", max_daily_ai_calls=2, web_session_secret="sec")
+    db_path = tmp_path / "restart.db"
+    first = TestClient(create_app(db=Database(db_path), ai=AIClient(cfg), settings=cfg))
+    assert first.post("/api/web/chat", json={"message": "a"}, headers={"X-Forwarded-For": "1.1.1.1"}).status_code == 200
+    assert first.post("/api/web/chat", json={"message": "b"}, headers={"X-Forwarded-For": "2.2.2.2"}).status_code == 200
+
+    restarted = TestClient(create_app(db=Database(db_path), ai=AIClient(cfg), settings=cfg))
+    res = restarted.post("/api/web/chat", json={"message": "c"}, headers={"X-Forwarded-For": "3.3.3.3"})
+    assert res.status_code == 429
+
+
+def test_health_reports_ok_without_telegram(tmp_path) -> None:
+    client, _ = _make_web_client(tmp_path)
+    health = client.get("/health").json()
+    assert health["status"] == "ok"
+    assert health["problems"] == []
+    assert health["telegram_last_poll_age_seconds"] is None
+
+
+def test_health_degraded_when_poller_stale(tmp_path) -> None:
+    client, _ = _make_web_client(tmp_path)
+    client.app.state.telegram_poller_status = lambda: {
+        "running": True,
+        "healthy": False,
+        "last_poll_age_seconds": 900.0,
+    }
+    health = client.get("/health").json()
+    assert health["status"] == "degraded"
+    assert "telegram_poller_stale" in health["problems"]
+    assert health["telegram_poller_running"] is True
+    assert health["telegram_last_poll_age_seconds"] == 900.0

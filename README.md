@@ -89,10 +89,10 @@ A small Node.js sidecar (`deploy/wa-baileys/`) links a regular WhatsApp number a
 2. With the main stack already running on the VM, start the bridge:
    ```bash
    cd ~/freshgrad-agent/deploy/gcp
-   sudo docker compose -f docker-compose.baileys.yml up -d --build
+   sudo docker compose --env-file ../../.env -f docker-compose.baileys.yml up -d --build
    docker logs -f sharelok-wa    # scan the QR code (or enter the pairing code) in WhatsApp → Linked Devices
    ```
-   The login is kept in the `wa_auth` Docker volume, so restarts don't need a new scan.
+   The login is kept in the `wa_auth` Docker volume, so restarts don't need a new scan. The bridge only receives `WA_BRIDGE_SECRET` and `WA_PAIRING_PHONE`, not the rest of `.env`; without `--env-file ../../.env` compose stops with a message asking for `WA_BRIDGE_SECRET`.
 
 ## Useful Endpoints
 - `GET /health`: server, Gemini, Telegram and WhatsApp config status

@@ -9,6 +9,7 @@ from typing import Optional, TypeVar
 
 from pydantic import BaseModel
 
+from app.ai.budget import DailyBudget
 from app.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
@@ -62,6 +63,15 @@ class AIClient:
             except Exception as exc:
                 logger.warning("Failed to initialize Gemini client, using local fallback: %s", exc)
                 self._client = None
+        # Persistent daily cap on generation calls, shared by every channel and process.
+        self.budget: Optional[DailyBudget] = None
+        if self._client is not None and self.settings.max_daily_gemini_calls > 0:
+            self.budget = DailyBudget(
+                self.settings.db_path, "gemini_generate", self.settings.max_daily_gemini_calls
+            )
+
+    def _generation_allowed(self) -> bool:
+        return self.budget is None or self.budget.consume()
 
     @property
     def is_live(self) -> bool:
@@ -142,7 +152,7 @@ class AIClient:
         return results
 
     def generate_json(self, prompt: str, schema_cls: type[T]) -> Optional[T]:
-        if self._client is None:
+        if self._client is None or not self._generation_allowed():
             return None
         try:
             from google.genai import types  # type: ignore
@@ -174,7 +184,7 @@ class AIClient:
         Used for scanned / Canva / image-only PDFs and phone photos of CVs, where
         local text extraction yields nothing usable. Returns None offline or on error.
         """
-        if self._client is None or not data:
+        if self._client is None or not data or not self._generation_allowed():
             return None
         try:
             from google.genai import types  # type: ignore

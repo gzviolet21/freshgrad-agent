@@ -83,14 +83,39 @@ def create_app(
         if last_ingest is not None:
             ref = last_ingest if last_ingest.tzinfo else last_ingest.replace(tzinfo=timezone.utc)
             age_hours = round(max(0.0, (datetime.now(timezone.utc) - ref).total_seconds() / 3600.0), 2)
+
+        problems: list[str] = []
+        poller_running = bool(getattr(app.state, "telegram_poller_running", False))
+        poll_age: Optional[float] = None
+        status_fn = getattr(app.state, "telegram_poller_status", None)
+        if callable(status_fn):
+            try:
+                poller = status_fn()
+                poller_running = bool(poller.get("running"))
+                poll_age = poller.get("last_poll_age_seconds")  # type: ignore[assignment]
+                if not poller.get("healthy"):
+                    problems.append("telegram_poller_stale")
+            except Exception:
+                problems.append("telegram_poller_unknown")
+        # Ingestion runs every ingest_interval_hours; three missed runs means the scheduler is stuck.
+        if age_hours is not None and age_hours > 3 * max(1, cfg.ingest_interval_hours) + 0.5:
+            problems.append("ingestion_stale")
+
+        budget = getattr(ai_client, "budget", None)
+        # Always HTTP 200 (the Docker healthcheck only means "process is serving");
+        # uptime monitors should alert when status != "ok".
         return {
-            "status": "ok",
+            "status": "degraded" if problems else "ok",
+            "problems": problems,
             "version": os.getenv("SHARELOK_VERSION", "dev"),
             "gemini_live": ai_client.is_live,
             "gemini_fast_model": cfg.gemini_fast_model,
             "gemini_embed_model": cfg.gemini_embed_model,
+            "gemini_calls_today": budget.used_today() if budget else None,
+            "gemini_daily_cap": cfg.max_daily_gemini_calls if budget else None,
             "telegram_configured": cfg.has_telegram,
-            "telegram_poller_running": bool(getattr(app.state, "telegram_poller_running", False)),
+            "telegram_poller_running": poller_running,
+            "telegram_last_poll_age_seconds": poll_age,
             "whatsapp_configured": cfg.has_whatsapp,
             "whatsapp_bridge_configured": cfg.has_wa_bridge,
             "last_ingest_at": last_ingest.isoformat() if last_ingest else None,
