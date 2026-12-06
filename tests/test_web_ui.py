@@ -152,6 +152,22 @@ def test_web_end_to_end_cv_score_match_tailor_pdf_chat_and_saved(tmp_path) -> No
     assert pdf.headers["content-type"] == "application/pdf"
     assert pdf.content.startswith(b"%PDF")
 
+    docx = client.get(f"/api/web/matches/{jid}/cv.docx")
+    assert docx.status_code == 200
+    assert docx.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    assert docx.content[:4] == b"PK\x03\x04"
+    assert ".docx" in docx.headers.get("content-disposition", "")
+
+    tpl = client.get("/api/web/cv/template.docx?lang=id")
+    assert tpl.status_code == 200
+    assert tpl.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    assert tpl.content[:4] == b"PK\x03\x04"
+    assert "CV_ATS_Template_ID.docx" in tpl.headers.get("content-disposition", "")
+
     # 5. Save -> Interviewing -> verify in /api/web/saved
     assert client.post(f"/api/web/matches/{jid}/action", json={"action": "save"}).json()["saved_count"] == 1
     assert client.post(f"/api/web/matches/{jid}/action", json={"action": "interviewing"}).json()["status"] == "interviewing"

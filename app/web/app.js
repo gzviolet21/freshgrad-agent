@@ -56,7 +56,9 @@ const I18N = {
     btn_skip: "Lewati",
     btn_next: "Lanjut",
     btn_next_full: "Cek Lagi",
-    btn_pdf: "Download CV ATS (PDF)",
+    btn_docx: "Download CV (.docx)",
+    btn_pdf: "Download CV (.pdf)",
+    btn_template_docx: "Download Template CV ATS (.docx)",
     caught_up_title: "Semua Loker Sudah Dicek",
     caught_up_desc: "Belum ada loker baru yang cocok untuk preferensimu saat ini. Coba ubah filter di Profil, tanya Chat AI, atau reset feed.",
     chat_welcome: "Halo! Aku ShareLok, asisten karier AI kamu. Tanya soal loker terakhir, minta review CV, atau cari loker spesifik (mis. \"cariin loker HR di Bandung atau Jogja\").",
@@ -139,7 +141,9 @@ const I18N = {
     btn_skip: "Skip",
     btn_next: "Next",
     btn_next_full: "Check Again",
-    btn_pdf: "Download Tailored CV (PDF)",
+    btn_docx: "Download CV (.docx)",
+    btn_pdf: "Download CV (.pdf)",
+    btn_template_docx: "Download ATS CV Template (.docx)",
     caught_up_title: "You're All Caught Up",
     caught_up_desc: "No unseen matching roles right now. Try adjusting filters in Profile, asking AI Chat, or resetting your feed.",
     chat_welcome: "Hey! I'm ShareLok, your AI career agent. Ask about the latest job card, request a CV review, or search naturally (e.g. \"HR roles in Bandung or Jogja\").",
@@ -687,6 +691,7 @@ function renderProfile() {
         <div style="font-weight:700;font-size:13.5px">${esc(state.uploadingCv ? tr("uploading") : cv ? `${cv.filename} (Klik untuk ganti)` : tr("go_profile"))}</div>
         <input id="cv-file-input" type="file" accept=".pdf,.docx,.jpg,.jpeg,.png" ${state.uploadingCv ? "disabled" : ""} />
       </label>
+      <a class="btn btn-soft" style="width:100%;margin-top:10px" href="/api/web/cv/template.docx?lang=${esc(lang())}" target="_blank">${ICONS.download} ${esc(tr("btn_template_docx"))}</a>
     </div>
     ${atsHtml}
     ${rolesHtml}
@@ -1104,7 +1109,10 @@ async function openTailoringSheet(jobId) {
     openSheet(
       `${data.job_title} @ ${data.company}`,
       `
-      <a class="btn btn-primary" style="margin-bottom:8px" href="/api/web/matches/${jobId}/cv.pdf" target="_blank">${ICONS.download} ${esc(tr("btn_pdf"))}</a>
+      <div class="action-grid" style="margin-top:0;margin-bottom:8px">
+        <a class="btn btn-primary" href="/api/web/matches/${jobId}/cv.docx" target="_blank">${ICONS.download} ${esc(tr("btn_docx"))}</a>
+        <a class="btn btn-dark" href="/api/web/matches/${jobId}/cv.pdf" target="_blank">${ICONS.download} ${esc(tr("btn_pdf"))}</a>
+      </div>
       ${applyUrl ? `<a class="btn btn-outline" style="width:100%;margin-bottom:10px" href="${esc(applyUrl)}" target="_blank" rel="noopener">${ICONS.external} ${esc(tr("btn_apply"))}</a>` : ""}
       <span class="sheet-section-title">1. ATS Keywords</span>
       <div class="chip-group" style="margin-top:0;margin-bottom:8px">${(data.ats_keywords || []).map((k) => `<span class="meta-pill">${esc(k)}</span>`).join("")}</div>

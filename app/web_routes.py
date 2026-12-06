@@ -28,6 +28,11 @@ from app.ai.matcher import (
     rank_jobs_for_user,
     tailor_cv_and_dm,
 )
+from app.ai.cv_docx import (
+    DOCX_MIME,
+    build_blank_ats_template_docx,
+    build_tailored_cv_docx,
+)
 from app.ai.cv_pdf import build_tailored_cv_pdf
 from app.channels.base import (
     _compact_company_summary,
@@ -597,6 +602,42 @@ def register_web_routes(
             media_type="application/pdf",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
+
+    @app.get("/api/web/matches/{job_id}/cv.docx")
+    async def web_download_tailored_docx(request: Request, job_id: int) -> Response:
+        user, _, _ = _get_or_init_session(request)
+        limiter.check(f"ai:{user.id}")
+        lang = lang_of(user)
+        cv_obj = db.get_user_cv(user.id)
+        if cv_obj is None:
+            raise HTTPException(status_code=400, detail=t(lang, "upload_cv_first"))
+        job = db.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+
+        res = await asyncio.to_thread(tailor_cv_and_dm, user, cv_obj, job, ai)
+        filename, docx_bytes = await asyncio.to_thread(build_tailored_cv_docx, user, cv_obj, job, res)
+        return Response(
+            content=docx_bytes,
+            media_type=DOCX_MIME,
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    @app.get("/api/web/cv/template.docx")
+    async def web_download_blank_cv_template(
+        request: Request,
+        lang: Optional[Literal["en", "id"]] = None,
+    ) -> Response:
+        user, is_new, cookie_val = _get_or_init_session(request)
+        chosen_lang = lang if lang in ("en", "id") else lang_of(user)
+        filename, docx_bytes = await asyncio.to_thread(build_blank_ats_template_docx, chosen_lang)
+        resp = Response(
+            content=docx_bytes,
+            media_type=DOCX_MIME,
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+        _attach_cookie(resp, cookie_val, is_new)
+        return resp
 
     @app.get("/api/web/saved")
     async def web_saved(request: Request) -> JSONResponse:
