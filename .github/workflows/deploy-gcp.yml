@@ -16,7 +16,8 @@ jobs:
     name: Deploy to GCP VM
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Lock wait (up to 10 min while a cron run finishes) + build (5 min) + health wait (4 min).
+    timeout-minutes: 25
     steps:
       - name: Deploy over SSH
         id: ssh_deploy
@@ -37,41 +38,46 @@ jobs:
           printf '%s\n' "${GCP_SSH_KEY}" > ~/.ssh/gcp_deploy_key
           chmod 600 ~/.ssh/gcp_deploy_key
 
-          TARGET_USER="${GCP_VM_USER:-ghoziazmi}"
-          ssh -i ~/.ssh/gcp_deploy_key \
+          if [ -z "${GCP_VM_USER}" ]; then
+            echo "::error::GitHub secret GCP_VM_USER is empty. Set it to the VM's SSH username."
+            exit 1
+          fi
+          set -o pipefail
+          (ssh -i ~/.ssh/gcp_deploy_key \
             -o StrictHostKeyChecking=accept-new \
             -o ConnectTimeout=15 \
-            "${TARGET_USER}@${GCP_VM_HOST}" \
+            -o ServerAliveInterval=30 \
+            "${GCP_VM_USER}@${GCP_VM_HOST}" \
             bash -s <<'EOF'
           set -euo pipefail
           cd ~/freshgrad-agent
-          # Actions deploy is authoritative: stop any cron run and every child holding lock fd 9.
-          pkill -TERM -f 'deploy/gcp/auto_deploy.sh' >/dev/null 2>&1 || true
-          if command -v fuser >/dev/null 2>&1; then
-            fuser -k -TERM /tmp/sharelok-auto-deploy.lock >/dev/null 2>&1 || true
-          fi
-          # Remove in-VM pytest containers (never matches the live app: `python -m app.main`).
-          stuck_cids="$(docker ps --no-trunc --format '{{.ID}} {{.Command}}' | awk '/pytest/ {print $1}')"
-          if [ -n "$stuck_cids" ]; then
-            docker rm -f $stuck_cids >/dev/null 2>&1 || true
-          fi
-          sleep 3
+          LOCK=/tmp/sharelok-auto-deploy.lock
+          # The cron poller is CI-gated and serialised by the same lock, so wait for
+          # it instead of killing it (a kill mid-`compose up` can leave a half deploy).
+          # Fetch only while holding the lock: two concurrent `git fetch` runs make one
+          # fail with "fetching ref refs/remotes/origin/main failed: incorrect old value".
+          flock -w 600 "$LOCK" git fetch -q origin main
           # Run the deploy script from origin/main, not the (possibly stale) checkout.
-          git fetch -q origin main
           git show origin/main:deploy/gcp/auto_deploy.sh > /tmp/sharelok_auto_deploy_new.sh
-          if ! SHARELOK_WAIT_LOCK=1 SHARELOK_RUN_TESTS=0 SHARELOK_FORCE_RETRY=1 SHARELOK_ECHO_LOG=1 bash /tmp/sharelok_auto_deploy_new.sh; then
+          if ! SHARELOK_WAIT_LOCK=1 SHARELOK_LOCK_WAIT_SECONDS=600 SHARELOK_FORCE_RETRY=1 SHARELOK_ECHO_LOG=1 \
+              bash /tmp/sharelok_auto_deploy_new.sh; then
             echo "--- Tail of ~/sharelok-deploy.log ---"
             tail -n 30 ~/sharelok-deploy.log || true
             exit 1
           fi
+          echo "DEPLOYED_SHA=$(git rev-parse HEAD)"
           EOF
+          ) | tee /tmp/ssh_deploy.log
+          # A newer green commit may already have been deployed by the cron poller; verify what's live.
+          DEPLOYED_SHA="$(grep -o '^DEPLOYED_SHA=[0-9a-f]*' /tmp/ssh_deploy.log | tail -n 1 | cut -d= -f2)"
+          echo "deployed_sha=${DEPLOYED_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Verify live HTTPS health & assets
         if: steps.ssh_deploy.outputs.configured == 'true'
         env:
           GCP_VM_HOST: ${{ secrets.GCP_VM_HOST }}
           GCP_PUBLIC_URL: ${{ secrets.GCP_PUBLIC_URL }}
-          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          EXPECTED_SHA: ${{ steps.ssh_deploy.outputs.deployed_sha || github.event.workflow_run.head_sha || github.sha }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           BASE_URL="${GCP_PUBLIC_URL:-https://${GCP_VM_HOST//./-}.sslip.io}"
