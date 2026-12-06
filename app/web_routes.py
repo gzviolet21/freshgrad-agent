@@ -47,6 +47,7 @@ from app.channels.base import (
     resolve_apply_link,
     vet_tailoring,
 )
+from app.ai.budget import DailyBudget
 from app.channels.core import AgentCore
 from app.config import Settings
 from app.db import Database
@@ -104,10 +105,15 @@ class _RateLimiter:
 
 
 class _DailyBudgetLimiter:
-    """Thread-safe global UTC-day call cap across all AI-backed web routes."""
+    """Global UTC-day cap across all AI-backed web routes.
 
-    def __init__(self, max_daily: int = 2500) -> None:
+    Persisted in SQLite (``ai_usage`` table, bucket ``web_ai``) so auto-deploys and
+    restarts no longer reset today's count.
+    """
+
+    def __init__(self, max_daily: int = 2500, db_path: Optional[Path] = None) -> None:
         self.max_daily = max_daily
+        self._budget = DailyBudget(db_path, "web_ai", max_daily) if db_path is not None else None
         self._lock = threading.Lock()
         self._day = ""
         self._count = 0
@@ -115,17 +121,22 @@ class _DailyBudgetLimiter:
     def check(self) -> None:
         if self.max_daily <= 0:
             return
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        with self._lock:
-            if self._day != today:
-                self._day = today
-                self._count = 0
-            if self._count >= self.max_daily:
-                raise HTTPException(
-                    status_code=429,
-                    detail="Batas harian AI ShareLok sedang penuh. Coba lagi besok atau gunakan Telegram.",
-                )
-            self._count += 1
+        if self._budget is not None:
+            allowed = self._budget.consume()
+        else:
+            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            with self._lock:
+                if self._day != today:
+                    self._day = today
+                    self._count = 0
+                allowed = self._count < self.max_daily
+                if allowed:
+                    self._count += 1
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail="Batas harian AI ShareLok sedang penuh. Coba lagi besok ya.",
+            )
 
 
 def _client_ip(request: Request) -> str:
@@ -314,7 +325,7 @@ def register_web_routes(
     secret = _resolve_signing_secret(cfg, db)
     core = AgentCore(db=db, ai=ai, settings=cfg)
     limiter = _RateLimiter(max_requests=rate_limit, window_seconds=rate_window_seconds)
-    daily_limiter = _DailyBudgetLimiter(max_daily=cfg.max_daily_ai_calls)
+    daily_limiter = _DailyBudgetLimiter(max_daily=cfg.max_daily_ai_calls, db_path=db.db_path)
     app.state.web_rate_limiter = limiter
     app.state.web_daily_limiter = daily_limiter
 

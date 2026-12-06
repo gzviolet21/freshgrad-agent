@@ -128,23 +128,23 @@ If your minimal VM uses `systemd --user` without lingering enabled, background t
 
 ### 1. Create a dedicated deploy SSH key (on your PC or VM)
 ```bash
-ssh-keygen -t ed25519 -C "ghoziazmi" -f sharelok_gcp_deploy -N ""
+ssh-keygen -t ed25519 -C "sharelok-deploy" -f sharelok_gcp_deploy -N ""
 ```
 
 ### 2. Add the public key to the `sharelok-bot` VM (no `sudo` required)
 1. Open **GCP Console → Compute Engine → VM instances → `sharelok-bot` → Edit**.
 2. Scroll to **SSH Keys → Add item**.
-3. Paste the single-line contents of `sharelok_gcp_deploy.pub` (must end with your VM username, e.g. `ghoziazmi`) and click **Save**.
+3. Paste the single-line contents of `sharelok_gcp_deploy.pub` (it must end with your VM username) and click **Save**.
 
 ### 3. Add GitHub Repository Secrets
 Open **GitHub Repo → Settings → Secrets and variables → Actions → New repository secret**:
 
 | Secret Name | Value |
 |---|---|
-| `GCP_VM_HOST` | `34.133.85.51` *(your VM external IP)* |
-| `GCP_VM_USER` | `ghoziazmi` |
+| `GCP_VM_HOST` | Your VM's external IP |
+| `GCP_VM_USER` | Your VM username (the one in `whoami` over SSH) |
 | `GCP_SSH_KEY` | Full contents of private key `sharelok_gcp_deploy` |
-| `GCP_PUBLIC_URL` *(optional)* | `https://34-133-85-51.sslip.io` |
+| `GCP_PUBLIC_URL` *(optional)* | `https://<your-ip-with-dashes>.sslip.io` |
 
 From then on, every push to `main` passes CI (`pytest` + `node --check`) and automatically runs `auto_deploy.sh` on the VM and probes `/health` + `/static/logo.jpg`. The cron poller and Actions share one lock: Actions waits (up to 10 min) for a cron run to finish instead of killing it, and fetches only while holding the lock. Whichever path gets there first deploys; the other sees "nothing to deploy" and the health check verifies the commit that is live.
 

@@ -5,11 +5,15 @@ services:
       dockerfile: Dockerfile
     container_name: sharelok-wa
     restart: unless-stopped
-    env_file:
-      - ../../.env
+    # Only the two values the bridge needs, not the whole .env (Telegram token,
+    # Gemini key, admin token stay in the app container). Start it with
+    # `--env-file ../../.env` so these are read from the repo's .env.
     environment:
       - BACKEND_URL=http://sharelok-app:8000
       - WA_AUTH_DIR=/auth
+      - WA_BRIDGE_SECRET=${WA_BRIDGE_SECRET:?set WA_BRIDGE_SECRET in .env and pass --env-file ../../.env}
+      - WA_PAIRING_PHONE=${WA_PAIRING_PHONE:-}
+      - LOG_LEVEL=${WA_LOG_LEVEL:-warn}
     volumes:
       - wa_auth:/auth
     mem_limit: 200m

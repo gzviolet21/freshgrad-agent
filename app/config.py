@@ -18,7 +18,11 @@ class Settings(BaseSettings):
     gemini_fast_model: str = "gemini-3.5-flash-lite"
     gemini_embed_model: str = "gemini-embedding-001"
     gemini_embed_dim: int = 768
+    # Web UI AI-backed requests per UTC day (all web users together); persists across deploys.
     max_daily_ai_calls: int = 2500
+    # Hard cap on Gemini generation calls per UTC day across web, Telegram, WhatsApp and chat.
+    # Past it, features fall back to the offline heuristics. 0 disables the cap.
+    max_daily_gemini_calls: int = 1000
     enable_api_docs: bool = False
 
     # Optional Official Meta WhatsApp Cloud API (side-by-side with Telegram)

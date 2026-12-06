@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import time
 from html import escape
 from pathlib import Path
 
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction, ParseMode
+from telegram.request import HTTPXRequest
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -193,6 +195,27 @@ def _tailor_keyboard(job_id: int, lang: Lang = DEFAULT_LANG) -> InlineKeyboardMa
     )
 
 
+POLLER_STALE_AFTER_SECONDS = 180.0
+
+
+class _PollTrackingRequest(HTTPXRequest):
+    """getUpdates transport that remembers when a long-poll last came back OK.
+
+    PTB uses this request object only for getUpdates, so a recent 200 means the
+    poller is really talking to Telegram (not just that the updater task exists).
+    """
+
+    def __init__(self) -> None:
+        super().__init__(connection_pool_size=1)
+        self.last_ok_monotonic: float | None = None
+
+    async def do_request(self, *args, **kwargs):  # type: ignore[override]
+        code, payload = await super().do_request(*args, **kwargs)
+        if code == 200:
+            self.last_ok_monotonic = time.monotonic()
+        return code, payload
+
+
 class TelegramBotService:
     """Telegram-first channel adapter for the CV-aligned fresh-grad job agent."""
 
@@ -200,11 +223,32 @@ class TelegramBotService:
         self.db = db
         self.ai = ai
         self.settings = settings
-        self.app: Application = Application.builder().token(settings.telegram_bot_token).build()
+        self._poll_request = _PollTrackingRequest()
+        self._started_monotonic = time.monotonic()
+        self.app: Application = (
+            Application.builder()
+            .token(settings.telegram_bot_token)
+            .get_updates_request(self._poll_request)
+            .build()
+        )
         self.core = AgentCore(db=db, ai=ai, settings=settings)
         self._matching_users: set[int] = set()
         self._tailoring_users: set[int] = set()
         self._register_handlers()
+
+    def poller_status(self, stale_after: float = POLLER_STALE_AFTER_SECONDS) -> dict[str, object]:
+        """Liveness of the Telegram long-poll loop, for /health."""
+        now = time.monotonic()
+        updater = getattr(self.app, "updater", None)
+        running = bool(updater is not None and updater.running)
+        last_ok = getattr(self._poll_request, "last_ok_monotonic", None)
+        age = None if last_ok is None else round(now - last_ok, 1)
+        if last_ok is None:
+            # Just started: give the first long-poll time to come back.
+            healthy = running and (now - self._started_monotonic) < stale_after
+        else:
+            healthy = running and age is not None and age <= stale_after
+        return {"running": running, "healthy": healthy, "last_poll_age_seconds": age}
 
     def _get_core(self) -> AgentCore:
         core = getattr(self, "core", None)
