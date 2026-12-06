@@ -106,6 +106,7 @@ async def run_all() -> None:
         bot_service = TelegramBotService(db=db, ai=ai, settings=settings)
         await bot_service.app.initialize()
         await bot_service.app.start()
+        await bot_service.set_bot_commands()
         await bot_service.app.updater.start_polling(drop_pending_updates=True)
         fastapi_app.state.telegram_poller_running = True
         logger.info("Telegram bot polling started.")

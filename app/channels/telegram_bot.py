@@ -6,7 +6,7 @@ import logging
 from html import escape
 from pathlib import Path
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction, ParseMode
 from telegram.ext import (
     Application,
@@ -18,6 +18,7 @@ from telegram.ext import (
 )
 
 from app.ai.client import AIClient
+from app.ai.cv_docx import build_blank_ats_template_docx, build_tailored_cv_docx
 from app.ai.cv_pdf import build_tailored_cv_pdf
 from app.ai.cv_parser import MAX_CV_BYTES, SUPPORTED_EXTS, CVValidationError, embed_cv, parse_cv_upload
 from app.ai.matcher import (
@@ -34,8 +35,9 @@ from app.channels.base import (
     format_reminder_html,
     format_tailoring_html,
     resolve_apply_link,
+    vet_tailoring,
 )
-from app.channels.core import ActionButton, AgentCore, BotReply
+from app.channels.core import _NO_VISA_LOCATIONS, ActionButton, AgentCore, BotReply
 from app.config import Settings
 from app.db import Database
 from app.i18n import DEFAULT_LANG, SUPPORTED_LANGS, Lang, lang_of, normalize_lang, t
@@ -78,22 +80,27 @@ def _match_keyboard(job_id: int, apply_url: str = "", lang: Lang = DEFAULT_LANG)
     return markup
 
 
+# (i18n button key, stored location) — same region keys as the Web UI's location picker,
+# so the shared matcher's _LOCATION_ALIASES understands every choice.
+LOCATION_CHOICES: list[tuple[str, str]] = [
+    ("btn_loc_jabodetabek", "Jabodetabek"),
+    ("btn_loc_bandung", "Bandung/Jabar"),
+    ("btn_loc_solo_jogja", "Solo/Jogja"),
+    ("btn_loc_semarang", "Semarang/Jateng"),
+    ("btn_loc_surabaya", "Surabaya/Jatim"),
+    ("btn_loc_bali", "Bali/Nusra"),
+    ("btn_loc_sumatera", "Sumatera"),
+    ("btn_loc_kalsul", "Kalimantan/Sulawesi"),
+    ("btn_loc_indonesia", "Indonesia"),
+    ("btn_loc_remote", "Jabodetabek,Remote"),
+    ("btn_loc_sea", "SEA,Remote"),
+]
+
+
 def _location_keyboard(lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        [
-            [
-                InlineKeyboardButton(t(lang, "btn_loc_jabodetabek"), callback_data="loc:Jabodetabek"),
-                InlineKeyboardButton(t(lang, "btn_loc_solo_jogja"), callback_data="loc:Solo/Jogja"),
-            ],
-            [
-                InlineKeyboardButton(t(lang, "btn_loc_indonesia"), callback_data="loc:Indonesia"),
-                InlineKeyboardButton(t(lang, "btn_loc_remote"), callback_data="loc:Jabodetabek,Remote"),
-            ],
-            [
-                InlineKeyboardButton(t(lang, "btn_loc_sea"), callback_data="loc:SEA,Remote"),
-            ],
-        ]
-    )
+    buttons = [InlineKeyboardButton(t(lang, key), callback_data=f"loc:{value}") for key, value in LOCATION_CHOICES]
+    # Two per row; the last (SEA) sits alone on its own row.
+    return InlineKeyboardMarkup([buttons[i : i + 2] for i in range(0, len(buttons), 2)])
 
 
 def _visa_keyboard(lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
@@ -107,8 +114,9 @@ def _visa_keyboard(lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
 
 MAX_ROLE_PILLS = 5
 
-# Locations where a visa question is pointless for our (Indonesian) users: skip it.
-_NO_VISA_LOCATIONS = {"jabodetabek", "solo/jogja", "solo_jogja", "indonesia", "remote"}
+# Shown in Telegram's "/" menu, in this order; descriptions live in i18n as cmd_<name>.
+BOT_COMMANDS: tuple[str, ...] = ("match", "saved", "cv", "template", "settings", "lang", "reset", "invite", "help")
+
 
 
 def _role_options(cv: StructuredCV) -> list[str]:
@@ -178,7 +186,10 @@ def _language_keyboard(current: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
 
 def _tailor_keyboard(job_id: int, lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
-        [[InlineKeyboardButton(t(lang, "btn_cv_pdf"), callback_data=f"cv_pdf:{job_id}")]]
+        [
+            [InlineKeyboardButton(t(lang, "btn_cv_pdf"), callback_data=f"cv_pdf:{job_id}")],
+            [InlineKeyboardButton(t(lang, "btn_cv_docx"), callback_data=f"cv_docx:{job_id}")],
+        ]
     )
 
 
@@ -211,6 +222,8 @@ class TelegramBotService:
         self.app.add_handler(CommandHandler("settings", self.cmd_settings))
         self.app.add_handler(CommandHandler("reset", self.cmd_reset))
         self.app.add_handler(CommandHandler(["lang", "language", "bahasa"], self.cmd_lang))
+        self.app.add_handler(CommandHandler(["help", "bantuan"], self.cmd_help))
+        self.app.add_handler(CommandHandler("template", self.cmd_template))
         self.app.add_handler(MessageHandler(filters.Document.ALL, self.handle_document))
         self.app.add_handler(MessageHandler(filters.PHOTO, self.handle_photo))
         self.app.add_handler(CallbackQueryHandler(self.handle_callback))
@@ -312,6 +325,38 @@ class TelegramBotService:
 
         await update.message.reply_html(
             t(lang_of(user), "start_intro", name=escape(user.name or t(lang_of(user), "name_fallback")))
+        )
+
+    async def set_bot_commands(self) -> None:
+        """Publish the "/" command menu (EN default + Indonesian for Indonesian Telegram apps)."""
+        for lang, language_code in (("en", None), ("id", "id")):
+            commands = [BotCommand(name, t(lang, f"cmd_{name}")) for name in BOT_COMMANDS]
+            try:
+                if language_code:
+                    await self.app.bot.set_my_commands(commands, language_code=language_code)
+                else:
+                    await self.app.bot.set_my_commands(commands)
+            except Exception as exc:  # cosmetic: never block startup on this
+                logger.warning("Could not set Telegram command menu (%s): %s", lang, exc)
+
+    async def cmd_help(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not update.effective_user or not update.message:
+            return
+        user = self._user_from_update(update)
+        await update.message.reply_html(t(lang_of(user), "help_full"))
+
+    async def cmd_template(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Send the blank, fillable ATS CV template (.docx) in the user's language."""
+        if not update.effective_user or not update.message:
+            return
+        user = self._user_from_update(update)
+        lang = lang_of(user)
+        filename, docx_bytes = await asyncio.to_thread(build_blank_ats_template_docx, lang)
+        await update.message.reply_document(
+            document=io.BytesIO(docx_bytes),
+            filename=filename,
+            caption=t(lang, "template_caption"),
+            parse_mode=ParseMode.HTML,
         )
 
     async def cmd_reset(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -677,6 +722,7 @@ class TelegramBotService:
                 try:
                     wait_msg = await query.message.reply_text(t(lang, "tailoring_wait"))
                     result = await asyncio.to_thread(tailor_cv_and_dm, user, cv, job, self.ai)
+                    result = await asyncio.to_thread(vet_tailoring, user, cv, job, result)
                     await wait_msg.edit_text(
                         format_tailoring_html(job, result, lang),
                         parse_mode=ParseMode.HTML,
@@ -684,34 +730,8 @@ class TelegramBotService:
                     )
                 finally:
                     tailoring_users.discard(user.id)
-            elif action == "cv_pdf":
-                cv = self.db.get_user_cv(user.id)
-                if not cv:
-                    await query.message.reply_text(t(lang, "upload_cv_first"))
-                    return
-                tailoring_users: set[int] = getattr(self, "_tailoring_users", None)
-                if tailoring_users is None:
-                    tailoring_users = set()
-                    self._tailoring_users = tailoring_users
-                if user.id in tailoring_users:
-                    return
-                tailoring_users.add(user.id)
-                try:
-                    wait_msg = await query.message.reply_text(t(lang, "cv_pdf_wait"))
-                    result = await asyncio.to_thread(tailor_cv_and_dm, user, cv, job, self.ai)
-                    filename, pdf_bytes = await asyncio.to_thread(build_tailored_cv_pdf, user, cv, job, result)
-                    await query.message.reply_document(
-                        document=io.BytesIO(pdf_bytes),
-                        filename=filename,
-                        caption=t(lang, "cv_pdf_caption", title=title, company=company),
-                        parse_mode=ParseMode.HTML,
-                    )
-                    try:
-                        await wait_msg.delete()
-                    except Exception:
-                        pass
-                finally:
-                    tailoring_users.discard(user.id)
+            elif action in ("cv_pdf", "cv_docx"):
+                await self._send_tailored_cv_file(query, user, job, action == "cv_docx")
             elif action == "more":
                 await self._send_top_matches(query.message.chat_id, user, count=1, show_loading=True)
             elif action == "skip":
@@ -719,6 +739,40 @@ class TelegramBotService:
                 await query.message.reply_text(
                     t(lang, "skip_reason_prompt"), reply_markup=_skip_reason_keyboard(job_id, lang)
                 )
+
+    async def _send_tailored_cv_file(self, query, user: User, job, as_docx: bool) -> None:
+        """Send the tailored CV as a 1-page PDF or an editable .docx (same content, same fact checks)."""
+        lang = lang_of(user)
+        cv = self.db.get_user_cv(user.id)
+        if not cv:
+            await query.message.reply_text(t(lang, "upload_cv_first"))
+            return
+        tailoring_users: set[int] = getattr(self, "_tailoring_users", None)
+        if tailoring_users is None:
+            tailoring_users = set()
+            self._tailoring_users = tailoring_users
+        if user.id in tailoring_users:
+            return
+        tailoring_users.add(user.id)
+        kind = "cv_docx" if as_docx else "cv_pdf"
+        builder = build_tailored_cv_docx if as_docx else build_tailored_cv_pdf
+        try:
+            wait_msg = await query.message.reply_text(t(lang, f"{kind}_wait"))
+            # Cached per user/CV/job, so this reuses the ⚡ Tailor call instead of a new Gemini call.
+            result = await asyncio.to_thread(tailor_cv_and_dm, user, cv, job, self.ai)
+            filename, file_bytes = await asyncio.to_thread(builder, user, cv, job, result)
+            await query.message.reply_document(
+                document=io.BytesIO(file_bytes),
+                filename=filename,
+                caption=t(lang, f"{kind}_caption", title=escape(job.title), company=escape(job.company)),
+                parse_mode=ParseMode.HTML,
+            )
+            try:
+                await wait_msg.delete()
+            except Exception:
+                pass
+        finally:
+            tailoring_users.discard(user.id)
 
     # ── Proactive Background Digests & Reminders ─────────────────────────
 

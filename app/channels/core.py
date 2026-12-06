@@ -14,6 +14,7 @@ from app.channels.base import (
     format_deadline,
     format_match_card_html,
     format_tailoring_html,
+    vet_tailoring,
     is_local_url,
     resolve_apply_link,
 )
@@ -22,7 +23,20 @@ from app.db import Database
 from app.i18n import Lang, lang_of, t
 from app.models import Job, StructuredCV, User
 
-_NO_VISA_LOCATIONS = {"jabodetabek", "solo/jogja", "solo_jogja", "indonesia", "remote"}
+# Indonesian regions (same keys as the Web UI's location picker) + remote: no visa question.
+_NO_VISA_LOCATIONS = {
+    "jabodetabek",
+    "bandung/jabar",
+    "solo/jogja",
+    "solo_jogja",
+    "semarang/jateng",
+    "surabaya/jatim",
+    "bali/nusra",
+    "sumatera",
+    "kalimantan/sulawesi",
+    "indonesia",
+    "remote",
+}
 
 
 @dataclass(frozen=True)
@@ -200,7 +214,7 @@ class AgentCore:
                     parse_html=False,
                 ))
             else:
-                result = tailor_cv_and_dm(user, cv, last_job, self.ai)
+                result = vet_tailoring(user, cv, last_job, tailor_cv_and_dm(user, cv, last_job, self.ai))
                 replies.append(BotReply(text_html=format_tailoring_html(last_job, result, lang), parse_html=True))
                 summary_for_history = f"Tailored CV & DM for {last_job.title} @ {last_job.company}"
 

@@ -28,8 +28,8 @@ from app.ai.matcher import (
     negative_keyword_from_title,
     tailor_cv_and_dm,
 )
-from app.channels.base import format_cv_summary_html, format_tailoring_html
-from app.channels.core import ActionButton, AgentCore, BotReply
+from app.channels.base import format_cv_summary_html, format_tailoring_html, vet_tailoring
+from app.channels.core import _NO_VISA_LOCATIONS, ActionButton, AgentCore, BotReply
 from app.config import Settings
 from app.db import Database
 from app.i18n import SUPPORTED_LANGS, Lang, lang_of, t
@@ -42,7 +42,6 @@ _SEEN_CACHE_MAX = 1000
 _BRIDGE_OUTBOX: contextvars.ContextVar[Optional[list[BotReply]]] = contextvars.ContextVar(
     "_wa_bridge_outbox", default=None
 )
-_NO_VISA_LOCATIONS = {"jabodetabek", "solo/jogja", "solo_jogja", "indonesia", "remote"}
 _START_GREETINGS = {"start", "/start", "halo", "hai", "hi", "hello", "mulai", "p"}
 _MIME_TO_EXT: dict[str, str] = {
     "application/pdf": ".pdf",
@@ -562,6 +561,7 @@ class WhatsAppBotService:
                 if _BRIDGE_OUTBOX.get() is None:
                     await self.send_text(to, t(lang, "tailoring_wait"), parse_html=False, lang=lang)
                 res = await asyncio.to_thread(tailor_cv_and_dm, user, cv, job, self.ai)
+                res = vet_tailoring(user, cv, job, res)
                 await self.send_text(to, format_tailoring_html(job, res, lang), lang=lang)
             elif action == "more":
                 _, reply = await asyncio.to_thread(self.core.find_next_match_reply, user)

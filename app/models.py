@@ -118,3 +118,7 @@ class TailoringResult(BaseModel):
     recruiter_dm: str = ""
     email_subject: str = ""
     email_body: str = ""
+    # Set by channels.base.vet_tailoring(): job-ad keywords the CV doesn't show, and
+    # whether rewrites were fact-checked against the CV (the card then never shows unchecked ones).
+    unbacked_keywords: list[str] = Field(default_factory=list)
+    vetted: bool = False
