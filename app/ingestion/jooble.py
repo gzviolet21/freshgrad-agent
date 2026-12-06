@@ -5,10 +5,13 @@
 snippet, salary, source, type, link, company, updated}]}``. A missing/invalid key is
 HTTP 403, a used-up daily allowance HTTP 429.
 
-The free key allows 100 requests per day, so one run is
-``len(locations) × len(keyword batches)`` = 6 × 4 = 24 requests, and the pipeline
-only runs it every ``jooble_interval_hours`` (12h, cooldown prefix ``jooble:``),
-i.e. ~48 requests/day. Snippets come back with ``<b>`` highlight tags and entities,
+The free key allows 100 requests per day and the pipeline only runs this every
+``jooble_interval_hours`` (12h, cooldown prefix ``jooble:``). By default one run sends
+``DEFAULT_JOOBLE_REQUESTS_PER_RUN`` (32) requests, ~64/day: a fixed Jabodetabek core
+(fresh graduate / management trainee) plus a slice of the industry × region grid that
+rotates every 12h, so HR, finance, legal, engineering, healthcare... across Medan,
+Makassar, Balikpapan... are all covered every few days without spending more quota.
+Passing explicit ``locations``/``keywords`` queries their full cross product instead. Snippets come back with ``<b>`` highlight tags and entities,
 so they are HTML-stripped before classification.
 """
 
@@ -16,6 +19,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
+from datetime import datetime, timezone
 from typing import Any, Iterable, Optional
 
 import httpx
@@ -51,6 +56,56 @@ DEFAULT_JOOBLE_KEYWORDS: tuple[str, ...] = (
     "engineer supply chain fresh graduate",
     "hr finance analyst fresh graduate",
 )
+# Always queried (most users are in Jabodetabek).
+JOOBLE_CORE_PAIRS: tuple[tuple[str, str], ...] = (
+    ("fresh graduate", "Jakarta"),
+    ("fresh graduate", "Bekasi"),
+    ("fresh graduate", "Tangerang"),
+    ("management trainee", "Jakarta"),
+)
+# Rotating grid: industries / functions × regions.
+JOOBLE_INDUSTRY_KEYWORDS: tuple[str, ...] = (
+    "fresh graduate",
+    "management trainee",
+    "staff accounting fresh graduate",
+    "finance staff fresh graduate",
+    "hr staff fresh graduate",
+    "legal staff fresh graduate",
+    "supply chain fresh graduate",
+    "procurement staff fresh graduate",
+    "civil engineer fresh graduate",
+    "mechanical engineer fresh graduate",
+    "electrical engineer fresh graduate",
+    "industrial engineering fresh graduate",
+    "process engineer fresh graduate",
+    "quality control fresh graduate",
+    "apoteker",
+    "perawat fresh graduate",
+    "analyst fresh graduate",
+    "fmcg fresh graduate",
+)
+JOOBLE_REGIONS: tuple[str, ...] = (
+    "Jakarta",
+    "Bekasi",
+    "Tangerang",
+    "Bogor",
+    "Karawang",
+    "Bandung",
+    "Semarang",
+    "Yogyakarta",
+    "Surakarta",
+    "Surabaya",
+    "Malang",
+    "Medan",
+    "Palembang",
+    "Pekanbaru",
+    "Batam",
+    "Balikpapan",
+    "Makassar",
+    "Denpasar",
+)
+DEFAULT_JOOBLE_REQUESTS_PER_RUN = 32
+_ROTATION_HOURS = 12
 _NON_FULLTIME_TYPES = ("part", "intern", "magang", "temporary", "freelance", "volunteer")
 
 
@@ -91,23 +146,53 @@ def jooble_item_to_job(item: dict[str, Any], query_location: str = "") -> Option
     )
 
 
+def jooble_query_plan(
+    now: Optional[datetime] = None,
+    max_requests: int = DEFAULT_JOOBLE_REQUESTS_PER_RUN,
+) -> list[tuple[str, str]]:
+    """``(keyword, location)`` pairs for one run: the core pairs, then a 12h-rotating slice
+    of the industry × region grid (deterministic for a given time slot)."""
+    now = now or datetime.now(timezone.utc)
+    core = list(JOOBLE_CORE_PAIRS)[:max_requests]
+    # Fixed-seed shuffle so each slice mixes industries and regions.
+    grid = [(kw, loc) for kw in JOOBLE_INDUSTRY_KEYWORDS for loc in JOOBLE_REGIONS if (kw, loc) not in core]
+    random.Random(20261206).shuffle(grid)
+    room = max(0, max_requests - len(core))
+    if not grid or room == 0:
+        return core
+    slot = int(now.timestamp() // (_ROTATION_HOURS * 3600))
+    start = (slot * room) % len(grid)
+    rotated = [grid[(start + k) % len(grid)] for k in range(min(room, len(grid)))]
+    return core + rotated
+
+
 async def fetch_jooble_id_jobs(
     settings: Optional[Settings] = None,
     *,
-    locations: Iterable[str] = DEFAULT_JOOBLE_LOCATIONS,
-    keywords: Iterable[str] = DEFAULT_JOOBLE_KEYWORDS,
+    locations: Optional[Iterable[str]] = None,
+    keywords: Optional[Iterable[str]] = None,
     results_per_page: int = 50,
+    now: Optional[datetime] = None,
     timeout: float = 10.0,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> list[Job]:
-    """Query Jooble for each (keyword batch, Indonesian city); ``[]`` when the key is unset or rejected."""
+    """Query Jooble for Indonesian fresh-grad roles; ``[]`` when the key is unset or rejected.
+
+    With no ``locations``/``keywords``, uses ``jooble_query_plan()`` (rotating industries ×
+    regions). If only one is given, the other falls back to the legacy defaults.
+    """
     cfg = settings or get_settings()
     if not api_key_is_set(cfg.jooble_api_key):
         logger.info("Jooble skipped: JOOBLE_API_KEY is not set.")
         return []
 
     url = f"{cfg.jooble_base_url.rstrip('/')}/{cfg.jooble_api_key.strip()}"
-    pairs = [(kw, loc) for loc in locations for kw in keywords]
+    if locations is None and keywords is None:
+        pairs = jooble_query_plan(now)
+    else:
+        locs = tuple(locations) if locations is not None else DEFAULT_JOOBLE_LOCATIONS
+        kws = tuple(keywords) if keywords is not None else DEFAULT_JOOBLE_KEYWORDS
+        pairs = [(kw, loc) for loc in locs for kw in kws]
     sem = asyncio.Semaphore(4)
     stop = asyncio.Event()  # set on 403/429 so we don't burn the rest of the daily allowance
 

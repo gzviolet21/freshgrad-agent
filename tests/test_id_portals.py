@@ -5,6 +5,7 @@ import asyncio
 from datetime import datetime, timezone
 
 import httpx
+import pytest
 
 from app.ingestion.id_portals import (
     DEFAULT_LOKER_ID_CITIES,
@@ -201,3 +202,226 @@ def test_async_fetchers_with_mock_transport() -> None:
     assert len(loker_jobs) == 1 and loker_jobs[0].source == "lokerid:surakarta"
     assert len(lj_jobs) == 1 and lj_jobs[0].source == "lokerjogja:id"
     assert {j.source for j in wp_jobs} == {"disnakerja:id", "bursakerja:id"}
+
+
+# ── Multi-region & multi-industry expansion ──────────────────────────────
+
+from app.ingestion.id_portals import (  # noqa: E402
+    DEFAULT_LOKER_ID_CATEGORIES,
+    DEFAULT_WP_PORTALS,
+    DISNAKERJA,
+    is_manual_title,
+)
+
+
+def test_default_coverage_spans_regions_and_industries() -> None:
+    for city in ("medan", "makassar", "balikpapan", "surabaya", "bandung-kota", "denpasar", "pekanbaru"):
+        assert city in DEFAULT_LOKER_ID_CITIES
+    assert "bandung" not in DEFAULT_LOKER_ID_CITIES  # Loker.id 404s; the slug is bandung-kota
+    for cat in ("human-resources", "akuntansi-keuangan", "hukum-keamanan", "transportation-logistics",
+                "teknik", "konstruksi-dan-bangunan", "pabrik-dan-manufaktur", "kesehatan-dan-kedokteran"):
+        assert cat in DEFAULT_LOKER_ID_CATEGORIES
+    assert {p.source for p in DEFAULT_WP_PORTALS} == {"disnakerja:id", "lokerbumn:id", "bursakerja:id"}
+
+
+@pytest.mark.parametrize(
+    "title,manual",
+    [
+        ("Operator Produksi", True),
+        ("Staff Gudang", True),
+        ("Security Officer", True),
+        ("Spa Therapist", True),
+        ("Admin Gudang", False),
+        ("Inventory Analyst Gudang", False),
+        ("Physiotherapist", False),
+        ("Fisioterapis", False),
+        ("Apoteker", False),
+        ("Civil Engineer", False),
+    ],
+)
+def test_manual_title_exemptions(title: str, manual: bool) -> None:
+    assert is_manual_title(title) is manual
+
+
+def _jp(**over) -> dict:
+    base = {
+        "@type": "JobPosting",
+        "title": "HR Generalist",
+        "datePosted": "2026-12-04",
+        "employmentType": "FULL_TIME",
+        "description": "Membuka posisi HR Generalist S1 Psikologi.",
+        "hiringOrganization": {"name": "PT Nindya"},
+        "jobLocation": {"address": {"addressLocality": "Medan", "addressRegion": "Sumatera Utara", "addressCountry": "ID"}},
+        "educationRequirements": {"@type": "EducationalOccupationalCredential", "credentialCategory": "bachelor degree"},
+        "experienceRequirements": {"@type": "OccupationalExperienceRequirements", "monthsOfExperience": 12},
+    }
+    base.update(over)
+    return base
+
+
+def test_jsonld_structured_experience_months_and_regional_location() -> None:
+    job = jobposting_jsonld_to_job(_jp(), source="lokerid:medan", apply_url="https://www.loker.id/x.html",
+                                   fallback_location="Medan, Indonesia", now=NOW)
+    assert job is not None
+    assert job.location == "Medan, Sumatera Utara, Indonesia"
+    assert "Pengalaman minimal 1 tahun" in job.description_text
+
+    too_senior = _jp(experienceRequirements={"@type": "OccupationalExperienceRequirements", "monthsOfExperience": 36})
+    assert jobposting_jsonld_to_job(too_senior, source="lokerid:medan", apply_url="https://www.loker.id/x.html",
+                                    fallback_location="Medan, Indonesia", now=NOW) is None
+
+    sma_only = _jp(educationRequirements={"@type": "EducationalOccupationalCredential", "credentialCategory": "high school"},
+                   description="Membuka posisi HR Admin.")
+    assert jobposting_jsonld_to_job(sma_only, source="lokerid:medan", apply_url="https://www.loker.id/x.html",
+                                    fallback_location="Medan, Indonesia", now=NOW) is None
+
+
+def _wp_post(pid: int, cats: list[int], title: str = "PT Kalbe Farma Tbk") -> dict:
+    return {
+        "id": pid,
+        "date_gmt": "2026-12-05T10:00:00",
+        "link": f"https://www.disnakerja.com/p{pid}/",
+        "title": {"rendered": title},
+        "content": {"rendered": "<p>Dibutuhkan Apoteker dan QC Staff, fresh graduate S1 Farmasi, penempatan Makassar.</p>"},
+        "categories": cats,
+    }
+
+
+def test_wp_categories_drive_fresh_grad_hint_and_internship_drop() -> None:
+    kw = dict(
+        source="disnakerja:id",
+        now=NOW,
+        fresh_grad_category_ids=DISNAKERJA.fresh_grad_category_ids,
+        excluded_category_ids=DISNAKERJA.excluded_category_ids,
+        full_time_category_ids=DISNAKERJA.full_time_category_ids,
+    )
+    job = wp_post_to_job(_wp_post(1, [12, 16, 5]), **kw)
+    assert job is not None and job.fresh_grad_hint is True and "Makassar" in job.location
+    assert wp_post_to_job(_wp_post(2, [13, 5]), **kw) is None  # internship-only post
+    mixed = wp_post_to_job(_wp_post(3, [13, 2, 5]), **kw)  # internship + full-time positions
+    assert mixed is not None and mixed.fresh_grad_hint is False
+
+
+def test_wp_fetch_reads_latest_pages_and_industry_categories_once_per_post() -> None:
+    seen_params: list[dict] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        params = dict(req.url.params)
+        if "disnakerja.com" not in str(req.url):
+            return httpx.Response(200, json=[])
+        seen_params.append(params)
+        if params.get("categories") == "16":
+            return httpx.Response(200, json=[_wp_post(1, [12, 16]), _wp_post(9, [16, 2], "RS Siloam Hospitals")])
+        return httpx.Response(200, json=[_wp_post(1, [12, 16])])
+
+    jobs = asyncio.run(fetch_wp_id_portal_jobs(transport=httpx.MockTransport(handler)))
+    assert sorted(j.external_id for j in jobs) == ["1", "9"]  # post 1 appears in many feeds, kept once
+    pages = {p.get("page") for p in seen_params if "categories" not in p}
+    assert pages == {"1", "2"}
+    assert {p["categories"] for p in seen_params if "categories" in p} == {str(c) for c in DISNAKERJA.feed_category_ids}
+
+
+def test_loker_id_categories_dedupe_details_and_budget_regional_cities() -> None:
+    requested: list[str] = []
+    listing = "".join(f'<a href="/human-resources/staf-hrd/hr-{i}.html">x</a>' for i in range(12))
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        url = str(req.url)
+        requested.append(url)
+        if "/lokasi-pekerjaan/medan" in url or "/lowongan-kerja/human-resources" in url:
+            return httpx.Response(200, text=listing)
+        if url.endswith(".html"):
+            return httpx.Response(200, text=LOKER_ID_DETAIL_HTML.replace("Staff HRD &amp; GA", "HR"))
+        return httpx.Response(404)
+
+    jobs = asyncio.run(
+        fetch_loker_id_jobs(
+            cities=("medan",),
+            categories=("human-resources",),
+            max_details_per_regional_city=3,
+            max_details_per_category=4,
+            request_delay=0,
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    details = [u for u in requested if u.endswith(".html")]
+    assert len(details) == len(set(details)) == 7  # 3 for Medan + 4 new ones from the category page
+    assert not any("/lokasi-pekerjaan/medan/page/2" in u for u in requested)  # regional city: 1 page
+    sources = {j.source for j in jobs}
+    assert sources == {"lokerid:medan", "lokerid:human-resources"}
+
+
+def test_loker_id_stops_after_repeated_429() -> None:
+    calls: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(str(req.url))
+        return httpx.Response(429, text="Too Many Requests")
+
+    jobs = asyncio.run(
+        fetch_loker_id_jobs(
+            cities=DEFAULT_LOKER_ID_CITIES,
+            categories=DEFAULT_LOKER_ID_CATEGORIES,
+            request_delay=0.001,
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    assert jobs == []
+    assert len(calls) < 15  # circuit breaker, not ~55 listing pages
+
+
+def test_jooble_rotating_plan_keeps_core_and_covers_grid_within_a_week() -> None:
+    from datetime import timedelta
+
+    from app.ingestion.jooble import (
+        DEFAULT_JOOBLE_REQUESTS_PER_RUN,
+        JOOBLE_CORE_PAIRS,
+        JOOBLE_INDUSTRY_KEYWORDS,
+        JOOBLE_REGIONS,
+        jooble_query_plan,
+    )
+
+    plan = jooble_query_plan(NOW)
+    assert len(plan) == len(set(plan)) == DEFAULT_JOOBLE_REQUESTS_PER_RUN
+    assert plan[: len(JOOBLE_CORE_PAIRS)] == list(JOOBLE_CORE_PAIRS)
+    assert jooble_query_plan(NOW) == plan  # deterministic within a slot
+    assert jooble_query_plan(NOW + timedelta(hours=12)) != plan
+
+    covered: set = set()
+    for half_day in range(14):  # 7 days at the 12h cooldown
+        covered |= set(jooble_query_plan(NOW + timedelta(hours=12 * half_day)))
+    assert len(covered) == len(JOOBLE_INDUSTRY_KEYWORDS) * len(JOOBLE_REGIONS)
+
+
+def test_jooble_default_run_uses_plan_budget() -> None:
+    import json
+
+    from app.config import Settings
+    from app.ingestion.jooble import DEFAULT_JOOBLE_REQUESTS_PER_RUN, fetch_jooble_id_jobs
+
+    bodies: list[dict] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(req.content))
+        return httpx.Response(200, json={"jobs": []})
+
+    cfg = Settings(jooble_api_key="jk", gemini_api_key="")
+    asyncio.run(fetch_jooble_id_jobs(cfg, now=NOW, transport=httpx.MockTransport(handler)))
+    assert len(bodies) == DEFAULT_JOOBLE_REQUESTS_PER_RUN
+    assert {b["location"] for b in bodies} - {"Jakarta", "Bekasi", "Tangerang"}  # reaches other regions
+
+
+def test_karirhub_regional_tier_and_industry_sweep() -> None:
+    from app.ingestion import karirhub
+
+    assert karirhub.city_tier("KOTA PEKANBARU") == 1
+    assert karirhub.city_tier("KAB. MOROWALI") == 1
+    assert karirhub.city_tier("KAB. GROBOGAN") == 2
+    base = {
+        "id": "x1", "job_type_name": "Full Time", "expires_at": int(NOW.timestamp()) + 86400 * 10,
+        "city_name": "KOTA MAKASSAR", "education_id": None,
+    }
+    assert karirhub.karirhub_list_prefilter({**base, "title": "Admin Gudang"}, NOW)
+    assert not karirhub.karirhub_list_prefilter({**base, "title": "Staff Gudang"}, NOW)
+    assert "apoteker" in karirhub.DEFAULT_KARIRHUB_INDUSTRY_KEYWORDS
+    assert "teknik sipil" in karirhub.DEFAULT_KARIRHUB_INDUSTRY_KEYWORDS
