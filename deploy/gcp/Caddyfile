@@ -1,4 +1,4 @@
 {$APP_DOMAIN::80} {
-    encode zstd gzip
+    encode gzip
     reverse_proxy app:8000
 }
