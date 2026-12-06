@@ -23,6 +23,7 @@ const ICONS = {
   ban: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg>',
   briefcase: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>',
   download: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>',
+  chevronDown: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
 };
 
 const I18N = {
@@ -31,6 +32,12 @@ const I18N = {
     nav_chat: "Chat AI",
     nav_saved: "Tersimpan",
     nav_profile: "Profil",
+    screen_titles: {
+      loker: "Loker — ShareLok",
+      chat: "Chat AI — ShareLok",
+      saved: "Tersimpan — ShareLok",
+      profile: "Profil & CV — ShareLok",
+    },
     tagline: "Teman cari kerja fresh grad",
     need_cv_title: "Upload CV Kamu Dulu",
     need_cv_desc: "Kirim CV (PDF, DOCX, atau foto). ShareLok akan menghitung skor ATS, membaca posisi yang cocok, dan mencarikan loker terverifikasi 0–2 tahun pengalaman.",
@@ -62,7 +69,8 @@ const I18N = {
     caught_up_title: "Semua Loker Sudah Dicek",
     caught_up_desc: "Belum ada loker baru yang cocok untuk preferensimu saat ini. Coba ubah filter di Profil, tanya Chat AI, atau reset feed.",
     chat_welcome: "Halo! Aku ShareLok, asisten karier AI kamu. Tanya soal loker terakhir, minta review CV, atau cari loker spesifik (mis. \"cariin loker HR di Bandung atau Jogja\").",
-    chat_placeholder: "Tanya loker, review CV, atau latihan interview...",
+    chat_input_label: "Tanya loker atau review CV",
+    chat_placeholder: "Tanya loker atau review CV...",
     chat_send: "Kirim",
     chat_chips: [
       "Cariin loker HR di Solo/Jogja",
@@ -75,14 +83,17 @@ const I18N = {
     status_saved: "Disimpan",
     status_applied: "Sudah Lamar",
     status_interviewing: "Interview",
-    upload_title: "Upload / Perbarui CV (PDF, DOCX, Foto)",
-    upload_hint: "Maksimal 5 MB · Bisa baca CV Canva atau foto HP",
+    upload_title: "Upload / Perbarui CV (PDF, DOCX,\u00A0Foto)",
+    upload_hint: "Maksimal 5 MB · Bisa baca CV Canva atau foto\u00A0HP",
     uploading: "Membaca CV & menghitung skor ATS...",
     ats_title: "Skor Kesiapan CV ATS",
     copy_score: "Bagikan / Salin Skor CV",
     roles_title: "Posisi Incaran",
-    add_role_ph: "Tambah posisi lain (mis. HR Generalist)",
+    add_role_label: "Tambah posisi manual",
+    add_role_ph: "Mis. HR Generalist",
     add_btn: "Tambah",
+    prefs_toggle_title: "Atur preferensi (opsional)",
+    prefs_toggle_sub: "Lokasi, industri, gaji & filter blokir",
     loc_title: "Lokasi Kerja Incaran",
     industry_title: "Filter Industri (Opsional)",
     industry_hint: "Kosongkan untuk melihat semua industri.",
@@ -90,9 +101,14 @@ const I18N = {
     salary_only_lbl: "Hanya loker yang cantumkan gaji",
     deal_title: "Filter Blokir (Dealbreaker)",
     nosales_btn: "Tanpa Sales / Canvassing",
-    add_neg_ph: "Blokir kata kunci (mis. shift malam, outbound)",
+    add_neg_label: "Tambah kata kunci blokir",
+    add_neg_ph: "Mis. shift malam, outbound",
     start_hunting: "Cari Loker Sekarang",
     reset_btn: "Reset Feed Loker",
+    reset_confirm_title: "Reset Feed Loker?",
+    reset_confirm_desc: "Semua riwayat loker yang sudah kamu lihat atau lewati akan dihapus dari feed. Loker tersimpan tetap aman.",
+    cancel_btn: "Batal",
+    reset_confirm_action: "Ya, Reset Feed",
     tailor_title: "Paket Lamaran Siap Kirim",
     copy_dm: "Salin Pesan HR",
     copy_email: "Salin Teks Email",
@@ -116,6 +132,12 @@ const I18N = {
     nav_chat: "AI Chat",
     nav_saved: "Saved",
     nav_profile: "Profile",
+    screen_titles: {
+      loker: "Matches — ShareLok",
+      chat: "AI Chat — ShareLok",
+      saved: "Saved — ShareLok",
+      profile: "Profile & CV — ShareLok",
+    },
     tagline: "Your fresh-grad career buddy",
     need_cv_title: "Upload Your CV First",
     need_cv_desc: "Drop a PDF, DOCX, or photo CV. ShareLok scores your ATS readiness, infers target roles, and finds verified 0–2 YOE full-time matches.",
@@ -147,7 +169,8 @@ const I18N = {
     caught_up_title: "You're All Caught Up",
     caught_up_desc: "No unseen matching roles right now. Try adjusting filters in Profile, asking AI Chat, or resetting your feed.",
     chat_welcome: "Hey! I'm ShareLok, your AI career agent. Ask about the latest job card, request a CV review, or search naturally (e.g. \"HR roles in Bandung or Jogja\").",
-    chat_placeholder: "Search jobs, review CV, or practice interview...",
+    chat_input_label: "Ask about jobs or CV",
+    chat_placeholder: "Ask about jobs or CV...",
     chat_send: "Send",
     chat_chips: [
       "Find HR roles in Solo/Jogja",
@@ -160,14 +183,17 @@ const I18N = {
     status_saved: "Saved",
     status_applied: "Applied",
     status_interviewing: "Interviewing",
-    upload_title: "Upload / Update CV (PDF, DOCX, Photo)",
-    upload_hint: "Max 5 MB · Supports Canva PDFs & phone photos",
+    upload_title: "Upload / Update CV (PDF, DOCX,\u00A0Photo)",
+    upload_hint: "Max 5 MB · Supports Canva PDFs & phone\u00A0photos",
     uploading: "Reading CV & calculating ATS score...",
     ats_title: "ATS CV Readiness Score",
     copy_score: "Share / Copy CV Score",
     roles_title: "Target Roles",
-    add_role_ph: "Add custom role (e.g. Process Engineer)",
+    add_role_label: "Add custom role",
+    add_role_ph: "e.g. Process Engineer",
     add_btn: "Add",
+    prefs_toggle_title: "Set preferences (optional)",
+    prefs_toggle_sub: "Location, industry, salary & blocked terms",
     loc_title: "Target Locations",
     industry_title: "Industry Filter (Optional)",
     industry_hint: "Leave all unselected to see every industry.",
@@ -175,9 +201,14 @@ const I18N = {
     salary_only_lbl: "Only show jobs with listed salary",
     deal_title: "Blocked Roles / Dealbreakers",
     nosales_btn: "No Sales / Canvassing",
-    add_neg_ph: "Block keyword (e.g. night shift, outbound)",
+    add_neg_label: "Add blocked keyword",
+    add_neg_ph: "e.g. night shift, outbound",
     start_hunting: "Start Finding Matches",
     reset_btn: "Reset Job Feed",
+    reset_confirm_title: "Reset Job Feed?",
+    reset_confirm_desc: "All seen and skipped jobs in your feed will be cleared. Saved applications stay intact.",
+    cancel_btn: "Cancel",
+    reset_confirm_action: "Yes, Reset Feed",
     tailor_title: "Ready-to-Send Application Kit",
     copy_dm: "Copy HR DM",
     copy_email: "Copy Email Text",
@@ -250,6 +281,7 @@ const state = {
   prefetching: false,
   uploadingCv: false,
   chatBusy: false,
+  prefsExpanded: null,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -334,19 +366,70 @@ async function copyText(text) {
   }
 }
 
+let lastFocusedEl = null;
+let sheetKeydownHandler = null;
+
 function openSheet(title, htmlContent) {
+  const backdrop = $("#sheet-backdrop");
+  if (backdrop.classList.contains("hidden")) {
+    lastFocusedEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
   $("#sheet-title").textContent = title;
   $("#sheet-body").innerHTML = htmlContent;
-  $("#sheet-backdrop").classList.remove("hidden");
+  backdrop.classList.remove("hidden");
+  if (!sheetKeydownHandler) {
+    sheetKeydownHandler = (e) => {
+      if (e.key === "Escape" && !backdrop.classList.contains("hidden")) {
+        e.preventDefault();
+        closeSheet();
+      }
+    };
+    document.addEventListener("keydown", sheetKeydownHandler);
+  }
+  requestAnimationFrame(() => {
+    const closeBtn = $("#sheet-close");
+    if (closeBtn) closeBtn.focus({ preventScroll: true });
+  });
 }
 
 function closeSheet() {
   $("#sheet-backdrop").classList.add("hidden");
+  if (sheetKeydownHandler) {
+    document.removeEventListener("keydown", sheetKeydownHandler);
+    sheetKeydownHandler = null;
+  }
+  if (lastFocusedEl && typeof lastFocusedEl.focus === "function") {
+    lastFocusedEl.focus({ preventScroll: true });
+    lastFocusedEl = null;
+  }
+}
+
+function openConfirmSheet({ title, desc, confirmLabel, cancelLabel, onConfirm }) {
+  openSheet(
+    title,
+    `<p class="empty-desc">${esc(desc)}</p>
+     <div class="action-grid" style="margin-top:0">
+       <button type="button" class="btn btn-outline" id="confirm-cancel">${esc(cancelLabel)}</button>
+       <button type="button" class="btn btn-danger-soft" id="confirm-ok">${esc(confirmLabel)}</button>
+     </div>`
+  );
+  $("#confirm-cancel").onclick = () => closeSheet();
+  $("#confirm-ok").onclick = async () => {
+    const btn = $("#confirm-ok");
+    if (btn) btn.disabled = true;
+    closeSheet();
+    await onConfirm();
+  };
 }
 
 function updateChrome() {
   const cur = lang();
   document.documentElement.lang = cur;
+  const shell = $(".app-shell");
+  if (shell) shell.classList.toggle("is-chat", state.tab === "chat");
+  const h1 = $("#active-screen-heading");
+  const titles = I18N[cur].screen_titles || {};
+  if (h1 && titles[state.tab]) h1.textContent = titles[state.tab];
   $("#lang-toggle").innerHTML = `
     <span class="lang-opt ${cur === "id" ? "active" : ""}">ID</span>
     <span class="lang-sep">/</span>
@@ -362,13 +445,21 @@ function updateChrome() {
   } else {
     badge.classList.add("hidden");
   }
-  $("#chat-input").placeholder = tr("chat_placeholder");
+  const chatInput = $("#chat-input");
+  const chatLabel = $("#chat-input-label");
+  if (chatLabel) chatLabel.textContent = tr("chat_input_label");
+  if (chatInput) {
+    chatInput.placeholder = tr("chat_placeholder");
+    chatInput.setAttribute("aria-label", tr("chat_input_label"));
+  }
   const sendLabel = $("#chat-send-btn .send-label");
   if (sendLabel) sendLabel.textContent = tr("chat_send");
 }
 
 function setTab(tabName) {
   state.tab = tabName;
+  const shell = $(".app-shell");
+  if (shell) shell.classList.toggle("is-chat", tabName === "chat");
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
   $(`#tab-${tabName}`).classList.add("active");
   document.querySelectorAll(".nav-item").forEach((n) => {
@@ -500,7 +591,7 @@ function renderLoker() {
       ${contextBar}
       <div class="card empty-card">
         <div class="empty-badge">${ICONS.briefcase}</div>
-        <h3 class="empty-title">${esc(tr("caught_up_title"))}</h3>
+        <h2 class="empty-title">${esc(tr("caught_up_title"))}</h2>
         <p class="empty-desc">${esc(tr("caught_up_desc"))}</p>
         <div class="action-grid">
           <button class="btn btn-soft" id="btn-to-profile">${esc(tr("nav_profile"))}</button>
@@ -516,7 +607,7 @@ function renderLoker() {
 
   const reasonsHtml = job.fit_reasons?.length
     ? `<div class="reasons-box">
-        <div class="reasons-title">${esc(tr("why_match"))}</div>
+        <h3 class="reasons-title">${esc(tr("why_match"))}</h3>
         <ul class="reasons-list">
           ${job.fit_reasons.slice(0, 3).map((r) => `<li><span class="check-ic">${ICONS.check}</span><span>${esc(r)}</span></li>`).join("")}
         </ul>
@@ -649,7 +740,7 @@ function renderProfile() {
           </div>
           <div style="min-width:0;flex:1">
             <div class="small-muted">${esc(tr("ats_title"))}</div>
-            <h3 style="margin:2px 0 4px;font-size:16.5px;font-weight:800">${esc(ats.label)}</h3>
+            <h2 class="ats-heading">${esc(ats.label)}</h2>
             <div class="small-muted">${esc(cv.degree || "")}${cv.major ? ` · ${esc(cv.major)}` : ""}${cv.gpa ? ` · IPK ${esc(cv.gpa)}` : ""}</div>
           </div>
         </div>
@@ -662,7 +753,7 @@ function renderProfile() {
 
   const rolesHtml = cv
     ? `<div class="card">
-        <div class="section-head">${ICONS.briefcase} <span>${esc(tr("roles_title"))}</span></div>
+        <h2 class="section-head">${ICONS.briefcase} <span>${esc(tr("roles_title"))}</span></h2>
         <div class="chip-group">
           ${(cv.role_options || [])
             .map((r) => {
@@ -671,66 +762,86 @@ function renderProfile() {
             })
             .join("")}
         </div>
+        <label class="field-label" for="custom-role-input">${esc(tr("add_role_label"))}</label>
         <div class="input-row">
           <input id="custom-role-input" type="text" placeholder="${esc(tr("add_role_ph"))}" />
-          <button class="btn btn-soft" id="btn-add-role">${esc(tr("add_btn"))}</button>
+          <button type="button" class="btn btn-soft" id="btn-add-role">${esc(tr("add_btn"))}</button>
         </div>
       </div>`
     : "";
 
   const negChips = (u.negative_keywords || [])
-    .map((kw) => `<button class="chip chip-danger" data-rm-kw="${esc(kw)}">${esc(kw)} ${ICONS.x}</button>`)
+    .map((kw) => `<button type="button" class="chip chip-danger" data-rm-kw="${esc(kw)}">${esc(kw)} ${ICONS.x}</button>`)
     .join("");
+
+  const prefsOpen = state.prefsExpanded !== null ? state.prefsExpanded : Boolean(cv);
+  const resetBtnHtml = `<button type="button" class="btn btn-outline" style="width:100%" id="btn-reset-feed">${ICONS.refresh} ${esc(tr("reset_btn"))}</button>`;
 
   root.innerHTML = `
     <div class="card">
-      <div class="section-head">${ICONS.fileText} <span>${esc(tr("upload_title"))}</span></div>
-      <p class="small-muted" style="margin:4px 0 12px">${esc(tr("upload_hint"))}</p>
+      <h2 class="section-head">${ICONS.fileText} <span>${esc(tr("upload_title"))}</span></h2>
+      <p class="small-muted upload-hint-text">${esc(tr("upload_hint"))}</p>
       <label class="dropzone" for="cv-file-input">
         <div class="dropzone-icon">${state.uploadingCv ? ICONS.clock : ICONS.upload}</div>
-        <div style="font-weight:700;font-size:13.5px">${esc(state.uploadingCv ? tr("uploading") : cv ? `${cv.filename} (Klik untuk ganti)` : tr("go_profile"))}</div>
+        <div class="dropzone-label">${esc(state.uploadingCv ? tr("uploading") : cv ? `${cv.filename} (Klik untuk ganti)` : tr("go_profile"))}</div>
         <input id="cv-file-input" type="file" accept=".pdf,.docx,.jpg,.jpeg,.png" ${state.uploadingCv ? "disabled" : ""} />
       </label>
       <a class="btn btn-soft" style="width:100%;margin-top:10px" href="/api/web/cv/template.docx?lang=${esc(lang())}" target="_blank">${ICONS.download} ${esc(tr("btn_template_docx"))}</a>
     </div>
     ${atsHtml}
     ${rolesHtml}
-    <div class="card">
-      <div class="section-head">${ICONS.pin} <span>${esc(tr("loc_title"))}</span></div>
-      <div class="chip-group">
-        ${LOCATIONS.map((l) => `<button class="chip ${selectedLocs.has(l.key) ? "selected" : ""}" data-pref-loc="${esc(l.key)}">${selectedLocs.has(l.key) ? ICONS.check : ""} ${esc(l[lang()])}</button>`).join("")}
+    <button type="button" class="prefs-toggle" id="btn-toggle-prefs" aria-expanded="${prefsOpen ? "true" : "false"}" aria-controls="prefs-panel">
+      <span class="prefs-toggle-copy">
+        <span class="prefs-toggle-title">${esc(tr("prefs_toggle_title"))}</span>
+        <span class="prefs-toggle-sub">${esc(tr("prefs_toggle_sub"))}</span>
+      </span>
+      <span class="prefs-chevron">${ICONS.chevronDown}</span>
+    </button>
+    <div id="prefs-panel" class="${prefsOpen ? "" : "hidden"}">
+      <div class="card">
+        <h2 class="section-head">${ICONS.pin} <span>${esc(tr("loc_title"))}</span></h2>
+        <div class="chip-group">
+          ${LOCATIONS.map((l) => `<button type="button" class="chip ${selectedLocs.has(l.key) ? "selected" : ""}" data-pref-loc="${esc(l.key)}">${selectedLocs.has(l.key) ? ICONS.check : ""} ${esc(l[lang()])}</button>`).join("")}
+        </div>
       </div>
+      <div class="card">
+        <h2 class="section-head">${ICONS.building} <span>${esc(tr("industry_title"))}</span></h2>
+        <p class="small-muted" style="margin:4px 0 6px">${esc(tr("industry_hint"))}</p>
+        <div class="chip-group">
+          ${INDUSTRIES.map((ind) => `<button type="button" class="chip ${selectedInds.has(ind) ? "selected" : ""}" data-pref-ind="${esc(ind)}">${selectedInds.has(ind) ? ICONS.check : ""} ${esc(ind)}</button>`).join("")}
+        </div>
+      </div>
+      <div class="card">
+        <h2 class="section-head">${ICONS.wallet} <span>${esc(tr("salary_title"))}</span></h2>
+        <div class="chip-group">
+          ${SALARY_THRESHOLDS.map((s) => `<button type="button" class="chip ${minSal === s.val ? "selected" : ""}" data-pref-sal="${s.val}">${esc(s[lang()])}</button>`).join("")}
+        </div>
+        <div class="chip-group" style="margin-top:8px">
+          <button type="button" class="chip ${salaryOnly ? "selected" : ""}" id="btn-toggle-sal-only">${salaryOnly ? ICONS.check : ""} ${esc(tr("salary_only_lbl"))}</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2 class="section-head">${ICONS.ban} <span>${esc(tr("deal_title"))}</span></h2>
+        <div class="chip-group">
+          <button type="button" class="chip ${hasSalesBlock ? "selected" : ""}" id="btn-toggle-nosales">${hasSalesBlock ? ICONS.check : ""} ${esc(tr("nosales_btn"))}</button>
+          ${negChips}
+        </div>
+        <label class="field-label" for="custom-neg-input">${esc(tr("add_neg_label"))}</label>
+        <div class="input-row">
+          <input id="custom-neg-input" type="text" placeholder="${esc(tr("add_neg_ph"))}" />
+          <button type="button" class="btn btn-soft" id="btn-add-neg">${esc(tr("add_btn"))}</button>
+        </div>
+      </div>
+      ${!cv ? resetBtnHtml : ""}
     </div>
-    <div class="card">
-      <div class="section-head">${ICONS.building} <span>${esc(tr("industry_title"))}</span></div>
-      <p class="small-muted" style="margin:4px 0 6px">${esc(tr("industry_hint"))}</p>
-      <div class="chip-group">
-        ${INDUSTRIES.map((ind) => `<button class="chip ${selectedInds.has(ind) ? "selected" : ""}" data-pref-ind="${esc(ind)}">${selectedInds.has(ind) ? ICONS.check : ""} ${esc(ind)}</button>`).join("")}
-      </div>
-    </div>
-    <div class="card">
-      <div class="section-head">${ICONS.wallet} <span>${esc(tr("salary_title"))}</span></div>
-      <div class="chip-group">
-        ${SALARY_THRESHOLDS.map((s) => `<button class="chip ${minSal === s.val ? "selected" : ""}" data-pref-sal="${s.val}">${esc(s[lang()])}</button>`).join("")}
-      </div>
-      <div class="chip-group" style="margin-top:8px">
-        <button class="chip ${salaryOnly ? "selected" : ""}" id="btn-toggle-sal-only">${salaryOnly ? ICONS.check : ""} ${esc(tr("salary_only_lbl"))}</button>
-      </div>
-    </div>
-    <div class="card">
-      <div class="section-head">${ICONS.ban} <span>${esc(tr("deal_title"))}</span></div>
-      <div class="chip-group">
-        <button class="chip ${hasSalesBlock ? "selected" : ""}" id="btn-toggle-nosales">${hasSalesBlock ? ICONS.check : ""} ${esc(tr("nosales_btn"))}</button>
-        ${negChips}
-      </div>
-      <div class="input-row">
-        <input id="custom-neg-input" type="text" placeholder="${esc(tr("add_neg_ph"))}" />
-        <button class="btn btn-soft" id="btn-add-neg">${esc(tr("add_btn"))}</button>
-      </div>
-    </div>
-    ${cv ? `<button class="btn btn-primary" style="margin-bottom:10px" id="btn-start-hunting">${ICONS.spark} ${esc(tr("start_hunting"))}</button>` : ""}
-    <button class="btn btn-outline" style="width:100%" id="btn-reset-feed">${ICONS.refresh} ${esc(tr("reset_btn"))}</button>
+    ${cv ? `<button type="button" class="btn btn-primary" style="margin-bottom:10px" id="btn-start-hunting">${ICONS.spark} ${esc(tr("start_hunting"))}</button>` : ""}
+    ${cv ? resetBtnHtml : ""}
   `;
+
+  $("#btn-toggle-prefs").onclick = () => {
+    state.prefsExpanded = !prefsOpen;
+    renderProfile();
+  };
 
   $("#cv-file-input").onchange = (e) => {
     const f = e.target.files?.[0];
@@ -841,12 +952,24 @@ function renderProfile() {
       if (!state.currentJob) await prefetchDeck(true);
     };
   }
-  $("#btn-reset-feed").onclick = async () => {
-    const res = await api("/api/web/reset", { method: "POST" });
-    state.user = res.user;
-    resetDeckCache();
-    showToast(tr("reset_done", { n: res.cleared }));
-    renderAll();
+  $("#btn-reset-feed").onclick = () => {
+    openConfirmSheet({
+      title: tr("reset_confirm_title"),
+      desc: tr("reset_confirm_desc"),
+      confirmLabel: tr("reset_confirm_action"),
+      cancelLabel: tr("cancel_btn"),
+      onConfirm: async () => {
+        try {
+          const res = await api("/api/web/reset", { method: "POST" });
+          state.user = res.user;
+          resetDeckCache();
+          showToast(tr("reset_done", { n: res.cleared }));
+          renderAll();
+        } catch (err) {
+          showToast(err.message);
+        }
+      },
+    });
   };
 }
 
@@ -856,7 +979,7 @@ function renderSaved() {
     root.innerHTML = `
       <div class="card empty-card">
         <div class="empty-badge">${ICONS.bookmark}</div>
-        <h3 class="empty-title">${esc(tr("saved_empty_title"))}</h3>
+        <h2 class="empty-title">${esc(tr("saved_empty_title"))}</h2>
         <p class="empty-desc">${esc(tr("saved_empty_desc"))}</p>
       </div>`;
     return;
@@ -872,7 +995,7 @@ function renderSaved() {
           <div class="company-monogram">${esc(companyInitials(job.company))}</div>
           <div style="flex:1;min-width:0">
             <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
-              <div style="font-weight:800;font-size:15.5px;line-height:1.3">${esc(job.title)}</div>
+              <h2 class="saved-title">${esc(job.title)}</h2>
               <span class="status-badge ${esc(st)}">${esc(tr(`status_${st}`))}</span>
             </div>
             <div class="small-muted" style="margin-top:3px">${esc(job.company)} · ${esc(job.location)} · ${esc(mode.label)}</div>

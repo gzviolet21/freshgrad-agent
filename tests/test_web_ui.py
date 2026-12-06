@@ -202,3 +202,21 @@ def test_web_rate_limiter_returns_429(tmp_path) -> None:
     assert client.post("/api/web/chat", json={"message": "halo"}).status_code == 200
     assert client.post("/api/web/chat", json={"message": "halo lagi"}).status_code == 200
     assert client.post("/api/web/chat", json={"message": "ketiga"}).status_code == 429
+
+
+def test_web_ui_audit_guardrails(tmp_path) -> None:
+    client, _ = _make_web_client(tmp_path)
+    html = client.get("/").text
+    css = client.get("/static/app.css").text
+    js = client.get("/static/app.js").text
+
+    assert '<h1 class="sr-only" id="active-screen-heading">' in html
+    assert '<label for="chat-input"' in html
+    assert "env(safe-area-inset-top" in css
+    assert "@media (prefers-reduced-motion: reduce)" in css
+    assert "--border-control:" in css
+    assert "--touch-min: 44px;" in css
+    assert "openConfirmSheet" in js and "/api/web/reset" in js
+    assert 'for="custom-neg-input"' in js
+    assert "btn-toggle-prefs" in js
+

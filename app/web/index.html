@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/app.css?v=4" />
+  <link rel="stylesheet" href="/static/app.css?v=5" />
 </head>
 <body>
   <div class="app-shell">
@@ -32,6 +32,7 @@
 
     <!-- Main Scrollable Viewport -->
     <main class="main-content">
+      <h1 class="sr-only" id="active-screen-heading">Profil &amp; CV — ShareLok</h1>
       <!-- TAB 1: LOKER (DISCOVERY) -->
       <section id="tab-loker" class="tab-panel active"></section>
 
@@ -41,11 +42,13 @@
           <div id="chat-messages" class="chat-messages"></div>
           <div id="chat-chips" class="chat-chips"></div>
           <form id="chat-form" class="chat-input-bar">
+            <label for="chat-input" class="sr-only" id="chat-input-label">Tanya ShareLok</label>
             <input
               id="chat-input"
               type="text"
               autocomplete="off"
-              placeholder="Tanya loker, review CV, atau latihan interview..."
+              aria-label="Tanya loker atau review CV"
+              placeholder="Tanya loker atau review CV..."
             />
             <button type="submit" class="btn-send" id="chat-send-btn" aria-label="Kirim pesan">
               <span class="send-label">Kirim</span>
@@ -106,11 +109,11 @@
   </div>
 
   <!-- Bottom Sheet Modal (Paket Lamaran & Alasan Skip) -->
-  <div id="sheet-backdrop" class="sheet-backdrop hidden" role="dialog" aria-modal="true">
+  <div id="sheet-backdrop" class="sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
     <div class="sheet-card">
       <div class="sheet-handle"></div>
       <div class="sheet-head">
-        <h3 id="sheet-title">Detail</h3>
+        <h2 id="sheet-title">Detail</h2>
         <button type="button" id="sheet-close" class="sheet-close" aria-label="Tutup">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18 6 6 18" />
@@ -124,6 +127,6 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>
