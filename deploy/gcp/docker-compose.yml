@@ -14,6 +14,7 @@ services:
       - HOST=0.0.0.0
       - PORT=8000
       - DATABASE_PATH=/data/freshgrad.db
+      - SHARELOK_VERSION=${SHARELOK_TAG:-latest}
     volumes:
       - /var/lib/freshgrad:/data
     expose:

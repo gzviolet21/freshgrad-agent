@@ -119,3 +119,36 @@ Check live logs anytime:
 ```bash
 docker logs -f sharelok-app --tail 100
 ```
+
+---
+
+## Push-Triggered GitHub Actions CD (Works With SSH Closed)
+
+If your minimal VM uses `systemd --user` without lingering enabled, background timers pause when you close Browser SSH. You can enable push-triggered deploys directly from **GitHub Actions** (`.github/workflows/deploy-gcp.yml`) after the CI test suite passes:
+
+### 1. Create a dedicated deploy SSH key (on your PC or VM)
+```bash
+ssh-keygen -t ed25519 -C "ghoziazmi" -f sharelok_gcp_deploy -N ""
+```
+
+### 2. Add the public key to the `sharelok-bot` VM (no `sudo` required)
+1. Open **GCP Console → Compute Engine → VM instances → `sharelok-bot` → Edit**.
+2. Scroll to **SSH Keys → Add item**.
+3. Paste the single-line contents of `sharelok_gcp_deploy.pub` (must end with your VM username, e.g. `ghoziazmi`) and click **Save**.
+
+### 3. Add GitHub Repository Secrets
+Open **GitHub Repo → Settings → Secrets and variables → Actions → New repository secret**:
+
+| Secret Name | Value |
+|---|---|
+| `GCP_VM_HOST` | `34.133.85.51` *(your VM external IP)* |
+| `GCP_VM_USER` | `ghoziazmi` |
+| `GCP_SSH_KEY` | Full contents of private key `sharelok_gcp_deploy` |
+| `GCP_PUBLIC_URL` *(optional)* | `https://34-133-85-51.sslip.io` |
+
+From then on, every push to `main` passes CI (`pytest` + `node --check`) and automatically runs `auto_deploy.sh` on the VM (with `SHARELOK_RUN_TESTS=0` to save 1 GB VM RAM, since CI already tested it) and probes `/health` + `/static/logo.jpg`.
+
+### Immediate 1-Line Sync Inside GCP Browser SSH
+```bash
+cd ~/freshgrad-agent && git fetch origin main && SHARELOK_RUN_TESTS=0 SHARELOK_FORCE_RETRY=1 SHARELOK_ECHO_LOG=1 bash deploy/gcp/auto_deploy.sh
+```

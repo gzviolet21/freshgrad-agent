@@ -25,6 +25,7 @@ def test_server_ingest_stats_and_tracked_redirect(tmp_path) -> None:
     health = client.get("/health")
     assert health.status_code == 200
     assert health.json()["status"] == "ok"
+    assert "version" in health.json()
 
     ingest = client.post("/api/ingest?include_seed=true&include_live_ats=false", headers=AUTH)
     assert ingest.status_code == 200

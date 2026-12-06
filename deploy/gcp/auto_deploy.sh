@@ -24,6 +24,17 @@ RETRY_AFTER_MINUTES="${SHARELOK_RETRY_AFTER_MINUTES:-30}"
 WAIT_TIMEOUT="${SHARELOK_WAIT_TIMEOUT:-240}"
 KEEP_IMAGES="${SHARELOK_KEEP_IMAGES:-3}"
 RUN_TESTS="${SHARELOK_RUN_TESTS:-1}"
+FORCE_RETRY="${SHARELOK_FORCE_RETRY:-0}"
+ECHO_LOG="${SHARELOK_ECHO_LOG:-0}"
+
+log() {
+  local line="[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] $*"
+  if [ "$ECHO_LOG" = "1" ]; then
+    echo "$line" | tee -a "$LOG_FILE"
+  else
+    echo "$line" >>"$LOG_FILE"
+  fi
+}
 
 exec 9>"$LOCK_FILE"
 if ! flock -n 9; then
@@ -40,17 +51,17 @@ git fetch -q origin main
 LOCAL_SHA="$(git rev-parse HEAD)"
 REMOTE_SHA="$(git rev-parse origin/main)"
 if [ "$LOCAL_SHA" = "$REMOTE_SHA" ]; then
+  [ "$ECHO_LOG" = "1" ] && log "Already on ${LOCAL_SHA:0:12}; nothing to deploy."
   exit 0
 fi
 
-log() { echo "[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] $*" >>"$LOG_FILE"; }
-
-# Back off after a failed attempt at the same commit.
+# Back off after a failed attempt at the same commit unless forced.
 FAIL_FILE="$STATE_DIR/last_failure"
-if [ -f "$FAIL_FILE" ]; then
+if [ "$FORCE_RETRY" != "1" ] && [ -f "$FAIL_FILE" ]; then
   read -r FAILED_SHA FAILED_AT <"$FAIL_FILE" || true
   NOW="$(date +%s)"
   if [ "${FAILED_SHA:-}" = "$REMOTE_SHA" ] && [ $((NOW - ${FAILED_AT:-0})) -lt $((RETRY_AFTER_MINUTES * 60)) ]; then
+    [ "$ECHO_LOG" = "1" ] && log "Skipping ${REMOTE_SHA:0:12} (backoff active; set SHARELOK_FORCE_RETRY=1 to override)."
     exit 0
   fi
 fi

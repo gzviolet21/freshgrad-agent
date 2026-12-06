@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import secrets
 from typing import Optional
 
@@ -70,6 +71,7 @@ def create_app(
     async def health() -> dict[str, object]:
         return {
             "status": "ok",
+            "version": os.getenv("SHARELOK_VERSION", "dev"),
             "gemini_live": ai_client.is_live,
             "gemini_fast_model": cfg.gemini_fast_model,
             "gemini_embed_model": cfg.gemini_embed_model,

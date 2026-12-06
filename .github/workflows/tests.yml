@@ -38,8 +38,8 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python -m pytest -q -p no:cacheprovider tests
 
-  baileys-syntax:
-    name: WhatsApp Baileys bridge syntax check
+  js-syntax:
+    name: Frontend & Baileys JS syntax check
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -50,4 +50,6 @@ jobs:
           node-version: "22" # matches deploy/wa-baileys/Dockerfile
 
       - name: node --check
-        run: node --check deploy/wa-baileys/index.js
+        run: |
+          node --check deploy/wa-baileys/index.js
+          node --check app/web/app.js

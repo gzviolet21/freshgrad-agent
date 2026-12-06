@@ -1,0 +1,59 @@
+name: Deploy to GCP
+
+on:
+  workflow_run:
+    workflows: ["Tests"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-gcp
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to GCP VM
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Deploy over SSH
+        id: ssh_deploy
+        env:
+          GCP_SSH_KEY: ${{ secrets.GCP_SSH_KEY }}
+          GCP_VM_HOST: ${{ secrets.GCP_VM_HOST }}
+          GCP_VM_USER: ${{ secrets.GCP_VM_USER }}
+        run: |
+          if [ -z "${GCP_SSH_KEY}" ] || [ -z "${GCP_VM_HOST}" ]; then
+            echo "::notice::GCP CD is ready! Add GitHub Secrets GCP_SSH_KEY, GCP_VM_HOST, and GCP_VM_USER to enable automatic SSH deploys on push."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${GCP_SSH_KEY}" > ~/.ssh/gcp_deploy_key
+          chmod 600 ~/.ssh/gcp_deploy_key
+
+          TARGET_USER="${GCP_VM_USER:-ghoziazmi}"
+          ssh -i ~/.ssh/gcp_deploy_key \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=15 \
+            "${TARGET_USER}@${GCP_VM_HOST}" \
+            "cd ~/freshgrad-agent && git fetch -q origin main && SHARELOK_RUN_TESTS=0 SHARELOK_FORCE_RETRY=1 SHARELOK_ECHO_LOG=1 bash deploy/gcp/auto_deploy.sh"
+
+      - name: Verify live HTTPS health & assets
+        if: steps.ssh_deploy.outputs.configured == 'true'
+        env:
+          GCP_VM_HOST: ${{ secrets.GCP_VM_HOST }}
+          GCP_PUBLIC_URL: ${{ secrets.GCP_PUBLIC_URL }}
+        run: |
+          BASE_URL="${GCP_PUBLIC_URL:-https://${GCP_VM_HOST//./-}.sslip.io}"
+          BASE_URL="${BASE_URL%/}"
+          echo "Probing $BASE_URL/health ..."
+          HEALTH_JSON="$(curl -fsS --max-time 15 "$BASE_URL/health")"
+          echo "Health response: $HEALTH_JSON"
+          echo "$HEALTH_JSON" | grep -q '"status":"ok"'
+          curl -fsSI --max-time 15 "$BASE_URL/static/logo.jpg" | head -n 5
