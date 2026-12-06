@@ -42,18 +42,35 @@ jobs:
             -o StrictHostKeyChecking=accept-new \
             -o ConnectTimeout=15 \
             "${TARGET_USER}@${GCP_VM_HOST}" \
-            "cd ~/freshgrad-agent && git fetch -q origin main && SHARELOK_RUN_TESTS=0 SHARELOK_FORCE_RETRY=1 SHARELOK_ECHO_LOG=1 bash deploy/gcp/auto_deploy.sh"
+            "cd ~/freshgrad-agent && git fetch -q origin main && SHARELOK_WAIT_LOCK=1 SHARELOK_RUN_TESTS=0 SHARELOK_FORCE_RETRY=1 SHARELOK_ECHO_LOG=1 bash deploy/gcp/auto_deploy.sh"
 
       - name: Verify live HTTPS health & assets
         if: steps.ssh_deploy.outputs.configured == 'true'
         env:
           GCP_VM_HOST: ${{ secrets.GCP_VM_HOST }}
           GCP_PUBLIC_URL: ${{ secrets.GCP_PUBLIC_URL }}
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           BASE_URL="${GCP_PUBLIC_URL:-https://${GCP_VM_HOST//./-}.sslip.io}"
           BASE_URL="${BASE_URL%/}"
-          echo "Probing $BASE_URL/health ..."
-          HEALTH_JSON="$(curl -fsS --max-time 15 "$BASE_URL/health")"
+          EXPECTED_TAG="${EXPECTED_SHA:0:12}"
+          echo "Probing $BASE_URL/health (expecting version=$EXPECTED_TAG for $EVENT_NAME) ..."
+          HEALTH_JSON=""
+          for i in 1 2 3 4 5 6; do
+            HEALTH_JSON="$(curl -fsS --max-time 15 "$BASE_URL/health" || true)"
+            if echo "$HEALTH_JSON" | grep -q '"status":"ok"'; then
+              if [ "$EVENT_NAME" != "workflow_run" ] || echo "$HEALTH_JSON" | grep -q "\"version\":\"${EXPECTED_TAG}\""; then
+                break
+              fi
+            fi
+            echo "Attempt $i not ready yet (${HEALTH_JSON}); retrying in 5s..."
+            sleep 5
+          done
           echo "Health response: $HEALTH_JSON"
           echo "$HEALTH_JSON" | grep -q '"status":"ok"'
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            echo "$HEALTH_JSON" | grep -q "\"version\":\"${EXPECTED_TAG}\""
+          fi
           curl -fsSI --max-time 15 "$BASE_URL/static/logo.jpg" | head -n 5
+          curl -fsSI --max-time 15 "$BASE_URL/api/web/cv/template.docx?lang=id" | head -n 5

@@ -26,6 +26,7 @@ KEEP_IMAGES="${SHARELOK_KEEP_IMAGES:-3}"
 RUN_TESTS="${SHARELOK_RUN_TESTS:-1}"
 FORCE_RETRY="${SHARELOK_FORCE_RETRY:-0}"
 ECHO_LOG="${SHARELOK_ECHO_LOG:-0}"
+WAIT_LOCK="${SHARELOK_WAIT_LOCK:-0}"
 
 log() {
   local line="[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] $*"
@@ -37,8 +38,15 @@ log() {
 }
 
 exec 9>"$LOCK_FILE"
-if ! flock -n 9; then
-  exit 0
+if [ "$WAIT_LOCK" = "1" ]; then
+  if ! flock -w 240 9; then
+    log "Timed out waiting for deploy lock."
+    exit 1
+  fi
+else
+  if ! flock -n 9; then
+    exit 0
+  fi
 fi
 
 mkdir -p "$STATE_DIR"
@@ -87,6 +95,10 @@ trap 'rm -rf "$BUILD_DIR"' EXIT
 fail() {
   log "Deploy of ${NEW_TAG} FAILED: $*. Still on ${PREV_TAG}; will retry in ${RETRY_AFTER_MINUTES} min."
   echo "$REMOTE_SHA $(date +%s)" >"$FAIL_FILE"
+  if [ "$ECHO_LOG" = "1" ] && [ -f "$LOG_FILE" ]; then
+    echo "--- Recent deploy log ---"
+    tail -n 25 "$LOG_FILE" || true
+  fi
   exit 1
 }
 
@@ -121,6 +133,7 @@ fi
 
 # 3. Move the checkout forward (compose file / Caddyfile changes come with it) and start.
 if ! git merge -q --ff-only "$REMOTE_SHA" >>"$LOG_FILE" 2>&1; then
+  git status -s >>"$LOG_FILE" 2>&1 || true
   fail "checkout can't fast-forward (local changes on the VM?)"
 fi
 if SHARELOK_TAG="$NEW_TAG" compose up -d --no-build --wait --wait-timeout "$WAIT_TIMEOUT" >>"$LOG_FILE" 2>&1; then

@@ -45,6 +45,16 @@ def test_work_mode_industry_salary_and_posted_date_helpers() -> None:
     assert classify_industry("Management Trainee", "Bank Central Asia") == "Banking & Fintech"
     assert classify_industry("Process Engineer", "PT Unilever Indonesia") == "FMCG & Retail"
     assert classify_industry("Junior Backend Engineer", "GoTo Startup Tech") == "Tech & Startup"
+    assert classify_industry("Ops Data Analyst", "Segari") == "FMCG & Retail"
+    assert (
+        classify_industry(
+            "Tax Staff",
+            "PT Aman Sejahtera",
+            "",
+            "Pendidikan minimal S1 Akuntansi dari Universitas terkemuka, aktif di social media.",
+        )
+        != "Media, Education & Hospitality"
+    )
 
     dt = datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc)
     assert "Diposting" in format_posted_date(dt, None, "id")

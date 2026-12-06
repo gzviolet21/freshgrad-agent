@@ -350,9 +350,9 @@ _INDUSTRY_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "FMCG & Retail",
         re.compile(
             r"\b(?:fmcg|consumer\s+goods|retail|ritel|e-?commerce\s+brand|food\s*(?:and|&)\s*beverage|"
-            r"f&b|apparel|fashion|cosmetics|skincare|beauty|supermarket|minimarket|"
+            r"f&b|apparel|fashion|cosmetics|skincare|beauty|supermarket|minimarket|grocery|e-?grocery|"
             r"unilever|indofood|wings|mayora|nestle|danone|p&g|loreal|garudafood|"
-            r"kalbe\s+nutritionals|alfamart|indomaret|map\b|erajaya|fore\s+coffee|kopi\s+kenangan)\b",
+            r"kalbe\s+nutritionals|alfamart|indomaret|map\b|erajaya|fore\s+coffee|kopi\s+kenangan|segari|sayurbox)\b",
             re.I,
         ),
     ),
@@ -378,9 +378,10 @@ _INDUSTRY_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "Media, Education & Hospitality",
         re.compile(
-            r"\b(?:media|publishing|broadcast|edtech|education|pendidikan|university|"
-            r"universitas|school|sekolah|hospitality|hotel|resort|tourism|pariwisata|"
-            r"travel|kompas|gramedia|ruangguru|zenius|traveloka|tiket\.com|accor|marriott)\b",
+            r"\b(?:publishing|broadcast(?:ing)?|journalism|newsroom|television|edtech|lembaga\s+pendidikan|"
+            r"bimbel|hospitality|hotel|resort|tourism|pariwisata|airline|travel\s+agency|"
+            r"kompas|gramedia|ruangguru|zenius|traveloka|tiket\.com|accor|marriott|hilton|"
+            r"mnc\s+media|emtek|detik|tempo)\b",
             re.I,
         ),
     ),
