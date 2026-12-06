@@ -1,7 +1,9 @@
 import makeWASocket, {
+  Browsers,
   DisconnectReason,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
@@ -10,6 +12,7 @@ import qrcode from "qrcode-terminal";
 const BACKEND_URL = (process.env.BACKEND_URL || "http://sharelok-app:8000").replace(/\/+$/, "");
 const BRIDGE_SECRET = (process.env.WA_BRIDGE_SECRET || "").trim();
 const AUTH_DIR = process.env.WA_AUTH_DIR || "/auth";
+const PAIRING_PHONE = (process.env.WA_PAIRING_PHONE || "").replace(/\D+/g, "");
 const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
 
 if (!BRIDGE_SECRET) {
@@ -31,18 +34,47 @@ function extractText(message) {
   ).trim();
 }
 
+async function resolveWaVersion() {
+  try {
+    const waWeb = await fetchLatestWaWebVersion();
+    if (waWeb?.version && waWeb.isLatest !== false) {
+      console.log(`Using live WA Web version: ${waWeb.version.join(".")}`);
+      return waWeb.version;
+    }
+    if (waWeb?.version) {
+      console.log(`Using WA Web fallback version: ${waWeb.version.join(".")}`);
+      return waWeb.version;
+    }
+  } catch (err) {
+    console.warn("fetchLatestWaWebVersion failed, trying Baileys version:", err?.message || err);
+  }
+  const baileys = await fetchLatestBaileysVersion();
+  console.log(`Using Baileys default WA version: ${baileys.version.join(".")}`);
+  return baileys.version;
+}
+
 async function startSocket() {
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-  const { version } = await fetchLatestBaileysVersion();
+  const version = await resolveWaVersion();
 
   const sock = makeWASocket({
     version,
     auth: state,
     logger,
-    printQRInTerminal: false,
-    browser: ["ShareLok", "Chrome", "1.0.0"],
+    browser: Browsers.ubuntu("Chrome"),
     markOnlineOnConnect: false,
   });
+
+  if (PAIRING_PHONE && !state.creds.registered) {
+    setTimeout(async () => {
+      try {
+        const code = await sock.requestPairingCode(PAIRING_PHONE);
+        console.log(`\n=== WhatsApp Pairing Code for ${PAIRING_PHONE}: ${code} ===\n`);
+      } catch (err) {
+        console.warn("Failed requesting pairing code:", err?.message || err);
+      }
+    }, 3000);
+  }
 
   sock.ev.on("creds.update", saveCreds);
 
