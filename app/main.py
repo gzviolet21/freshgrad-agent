@@ -107,32 +107,9 @@ async def run_all() -> None:
         await bot_service.app.initialize()
         await bot_service.app.start()
         await bot_service.app.updater.start_polling(drop_pending_updates=True)
+        fastapi_app.state.telegram_poller_running = True
         logger.info("Telegram bot polling started.")
 
-        async def _ingest_and_alert() -> None:
-            summary = await run_ingestion(
-                db,
-                ai,
-                include_seed=False,
-                include_live_ats=True,
-                clear_seed_on_live=True,
-                settings=settings,
-            )
-            if summary.inserted > 0 and bot_service is not None:
-                sent = await bot_service.send_instant_alerts(max_age_hours=24)
-                if sent:
-                    logger.info("Sent %d proactive instant alerts for fresh matches.", sent)
-
-        tasks.append(
-            asyncio.create_task(
-                _periodic_loop(
-                    db,
-                    settings.ingest_interval_hours,
-                    "live_ats_ingestion_and_alerts",
-                    _ingest_and_alert,
-                )
-            )
-        )
         tasks.append(
             asyncio.create_task(
                 _periodic_loop(
@@ -155,13 +132,38 @@ async def run_all() -> None:
         )
     else:
         logger.warning(
-            "TELEGRAM_BOT_TOKEN is not set in .env — starting FastAPI tracker only. "
-            "Set TELEGRAM_BOT_TOKEN to enable the Telegram bot."
+            "TELEGRAM_BOT_TOKEN is not set in .env — starting Web & WhatsApp backend without Telegram poller."
         )
+
+    async def _ingest_and_alert() -> None:
+        summary = await run_ingestion(
+            db,
+            ai,
+            include_seed=False,
+            include_live_ats=True,
+            clear_seed_on_live=True,
+            settings=settings,
+        )
+        if summary.inserted > 0 and bot_service is not None:
+            sent = await bot_service.send_instant_alerts(max_age_hours=24)
+            if sent:
+                logger.info("Sent %d proactive instant alerts for fresh matches.", sent)
+
+    tasks.append(
+        asyncio.create_task(
+            _periodic_loop(
+                db,
+                settings.ingest_interval_hours,
+                "live_ats_ingestion_and_alerts",
+                _ingest_and_alert,
+            )
+        )
+    )
 
     try:
         await server.serve()
     finally:
+        fastapi_app.state.telegram_poller_running = False
         for t in tasks:
             t.cancel()
         if bot_service is not None:

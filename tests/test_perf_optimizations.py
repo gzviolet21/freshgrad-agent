@@ -129,3 +129,42 @@ def test_fit_cv_content_cache_returns_isolated_copies() -> None:
     f1.experience[0].bullets.append("MUTATED")
     f2 = fit_cv_content(c)
     assert "MUTATED" not in f2.experience[0].bullets
+
+
+def test_binary_embedding_mrl_migration_and_zero_decode_count(tmp_path) -> None:
+    import json
+    import sqlite3
+
+    db_file = tmp_path / "mrl.db"
+    db1 = Database(db_file)
+    j = Job(
+        external_id="mrl-1",
+        source="kalibrr:id",
+        title="Process Engineer",
+        company="PT MRL",
+        location="Jakarta, Indonesia",
+        country="Indonesia",
+        apply_url="https://example.com/mrl",
+        description_text="Chemical Engineering",
+        embedding=[0.5] * 3072,
+    )
+    stored, _ = db1.upsert_job(j)
+    assert stored.id is not None
+    assert len(stored.embedding) == 768
+
+    # Simulate legacy DB row with 3072-float JSON and NULL embedding_blob
+    with sqlite3.connect(str(db_file)) as conn:
+        conn.execute(
+            "UPDATE jobs SET embedding_json = ?, embedding_blob = NULL WHERE id = ?",
+            (json.dumps([0.5] * 3072), stored.id),
+        )
+    db2 = Database(db_file)
+    with sqlite3.connect(str(db_file)) as conn:
+        row = conn.execute("SELECT embedding_json, LENGTH(embedding_blob) FROM jobs WHERE id = ?", (stored.id,)).fetchone()
+        assert row[0] == "[]"
+        assert row[1] == 768 * 4  # IEEE float32 binary BLOB
+
+    # count_active_fresh_grad_jobs uses fast SQL COUNT without decoding or filling cache
+    assert db2._active_jobs_cache is None
+    assert db2.count_active_fresh_grad_jobs() == 1
+    assert db2._active_jobs_cache is None

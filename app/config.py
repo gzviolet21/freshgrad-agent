@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_fast_model: str = "gemini-3.5-flash-lite"
     gemini_embed_model: str = "gemini-embedding-001"
+    gemini_embed_dim: int = 768
+    max_daily_ai_calls: int = 2500
+    enable_api_docs: bool = False
 
     # Optional Official Meta WhatsApp Cloud API (side-by-side with Telegram)
     whatsapp_access_token: str = ""

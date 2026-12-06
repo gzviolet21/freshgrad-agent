@@ -4,6 +4,7 @@ import hashlib
 import logging
 import math
 import re
+import time
 from typing import Optional, TypeVar
 
 from pydantic import BaseModel
@@ -17,7 +18,10 @@ _TOKEN_RE = re.compile(r"[a-zA-Z0-9+#.]{2,}")
 
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:
-    if not a or not b or len(a) != len(b):
+    if not a or not b:
+        return 0.0
+    if len(a) != len(b):
+        logger.warning("Embedding dimension mismatch: %d vs %d", len(a), len(b))
         return 0.0
     dot = sum(x * y for x, y in zip(a, b))
     na = math.sqrt(sum(x * x for x in a))
@@ -69,15 +73,25 @@ class AIClient:
             return local_hash_embedding("")
 
         if self._client is not None:
-            try:
-                res = self._client.models.embed_content(
-                    model=self.settings.gemini_embed_model,
-                    contents=cleaned,
-                )
-                if res.embeddings and res.embeddings[0].values:
-                    return list(res.embeddings[0].values)
-            except Exception as exc:
-                logger.warning("Gemini embed failed, falling back to local hash embedding: %s", exc)
+            from google.genai import types  # type: ignore
+
+            dim = self.settings.gemini_embed_dim
+            embed_cfg = types.EmbedContentConfig(output_dimensionality=dim) if dim > 0 else None
+            last_exc: Optional[Exception] = None
+            for attempt in range(2):
+                try:
+                    kwargs = {"model": self.settings.gemini_embed_model, "contents": cleaned}
+                    if embed_cfg is not None:
+                        kwargs["config"] = embed_cfg
+                    res = self._client.models.embed_content(**kwargs)
+                    if res.embeddings and res.embeddings[0].values:
+                        return list(res.embeddings[0].values)
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt == 0:
+                        time.sleep(0.3)
+            if last_exc is not None:
+                logger.warning("Gemini embed failed after retry, falling back to local hash embedding: %s", last_exc)
 
         return local_hash_embedding(cleaned)
 
@@ -89,6 +103,10 @@ class AIClient:
         if self._client is None:
             return [local_hash_embedding(t) for t in cleaned]
 
+        from google.genai import types  # type: ignore
+
+        dim = self.settings.gemini_embed_dim
+        embed_cfg = types.EmbedContentConfig(output_dimensionality=dim) if dim > 0 else None
         results: list[list[float]] = []
         size = max(1, batch_size)
         for i in range(0, len(cleaned), size):
@@ -96,20 +114,29 @@ class AIClient:
             non_empty_indices = [idx for idx, txt in enumerate(chunk) if txt]
             chunk_vecs: list[list[float]] = [local_hash_embedding(txt) for txt in chunk]
             if non_empty_indices:
-                try:
-                    res = self._client.models.embed_content(
-                        model=self.settings.gemini_embed_model,
-                        contents=[chunk[idx] for idx in non_empty_indices],
-                    )
-                    if res.embeddings and len(res.embeddings) == len(non_empty_indices):
-                        for pos, emb in zip(non_empty_indices, res.embeddings):
-                            if emb.values:
-                                chunk_vecs[pos] = list(emb.values)
-                except Exception as exc:
+                contents = [chunk[idx] for idx in non_empty_indices]
+                last_exc: Optional[Exception] = None
+                for attempt in range(2):
+                    try:
+                        kwargs = {"model": self.settings.gemini_embed_model, "contents": contents}
+                        if embed_cfg is not None:
+                            kwargs["config"] = embed_cfg
+                        res = self._client.models.embed_content(**kwargs)
+                        if res.embeddings and len(res.embeddings) == len(non_empty_indices):
+                            for pos, emb in zip(non_empty_indices, res.embeddings):
+                                if emb.values:
+                                    chunk_vecs[pos] = list(emb.values)
+                            last_exc = None
+                            break
+                    except Exception as exc:
+                        last_exc = exc
+                        if attempt == 0:
+                            time.sleep(0.3)
+                if last_exc is not None:
                     logger.warning(
-                        "Gemini batch embed failed (%d items), falling back to local hash: %s",
+                        "Gemini batch embed failed (%d items) after retry, falling back to local hash: %s",
                         len(non_empty_indices),
-                        exc,
+                        last_exc,
                     )
             results.extend(chunk_vecs)
         return results

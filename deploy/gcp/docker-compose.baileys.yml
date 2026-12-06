@@ -12,6 +12,12 @@ services:
       - WA_AUTH_DIR=/auth
     volumes:
       - wa_auth:/auth
+    mem_limit: 200m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - gcp_default
 

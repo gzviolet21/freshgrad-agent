@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import math
 import secrets
 import sqlite3
 import string
 import threading
 import time
+from array import array
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -48,6 +50,29 @@ def _from_iso(val: Optional[str]) -> Optional[datetime]:
     return dt
 
 
+_MAX_EMBED_DIM = 768
+
+
+def _pack_embedding(vec: list[float], max_dim: int = _MAX_EMBED_DIM) -> bytes:
+    """Pack float vector into compact IEEE float32 bytes, MRL-truncating >768d vectors to 768d."""
+    if not vec:
+        return b""
+    if max_dim > 0 and len(vec) > max_dim:
+        vec = list(vec[:max_dim])
+        norm = math.sqrt(sum(x * x for x in vec))
+        if norm > 0.0:
+            vec = [x / norm for x in vec]
+    return array("f", vec).tobytes()
+
+
+def _unpack_embedding(blob: Optional[bytes], json_text: Optional[str]) -> list[float]:
+    if blob:
+        arr = array("f")
+        arr.frombytes(bytes(blob))
+        return arr.tolist()
+    return json.loads(json_text or "[]")
+
+
 _USER_COLS = (
     "id", "channel", "channel_user_id", "name", "target_locations",
     "needs_visa", "min_salary_usd", "onboarding_step", "referral_code",
@@ -59,7 +84,7 @@ _JOB_COLS = (
     "location", "country", "is_remote", "work_mode", "industry",
     "min_yoe", "max_yoe", "is_fresh_grad", "visa_sponsored", "salary_text",
     "posted_at", "deadline_at", "recruiter_contact", "apply_url",
-    "short_code", "description_text", "skills_json", "embedding_json",
+    "short_code", "description_text", "skills_json", "embedding_json", "embedding_blob",
     "created_at", "fingerprint",
 )
 _MATCH_COLS = (
@@ -133,6 +158,7 @@ class Database:
                     raw_text TEXT NOT NULL,
                     structured_json TEXT NOT NULL,
                     embedding_json TEXT NOT NULL DEFAULT '[]',
+                    embedding_blob BLOB,
                     updated_at TEXT NOT NULL
                 );
 
@@ -160,6 +186,7 @@ class Database:
                     description_text TEXT NOT NULL DEFAULT '',
                     skills_json TEXT NOT NULL DEFAULT '[]',
                     embedding_json TEXT NOT NULL DEFAULT '[]',
+                    embedding_blob BLOB,
                     created_at TEXT NOT NULL,
                     fingerprint TEXT NOT NULL DEFAULT '',
                     UNIQUE(source, external_id)
@@ -257,6 +284,31 @@ class Database:
                 conn.execute("ALTER TABLE jobs ADD COLUMN work_mode TEXT NOT NULL DEFAULT ''")
             if "industry" not in columns:
                 conn.execute("ALTER TABLE jobs ADD COLUMN industry TEXT NOT NULL DEFAULT ''")
+            if "embedding_blob" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN embedding_blob BLOB")
+
+            cv_columns = {r["name"] for r in conn.execute("PRAGMA table_info(user_cvs)").fetchall()}
+            if "embedding_blob" not in cv_columns:
+                conn.execute("ALTER TABLE user_cvs ADD COLUMN embedding_blob BLOB")
+
+            # Migrate legacy JSON embeddings (including 3,072d -> 768d MRL truncation) to float32 BLOB.
+            legacy_jobs = conn.execute(
+                "SELECT id, embedding_json FROM jobs WHERE embedding_blob IS NULL AND embedding_json != '[]'"
+            ).fetchall()
+            if legacy_jobs:
+                conn.executemany(
+                    "UPDATE jobs SET embedding_blob = ?, embedding_json = '[]' WHERE id = ?",
+                    [(_pack_embedding(json.loads(r["embedding_json"] or "[]")), r["id"]) for r in legacy_jobs],
+                )
+            legacy_cvs = conn.execute(
+                "SELECT id, embedding_json FROM user_cvs WHERE embedding_blob IS NULL AND embedding_json != '[]'"
+            ).fetchall()
+            if legacy_cvs:
+                conn.executemany(
+                    "UPDATE user_cvs SET embedding_blob = ?, embedding_json = '[]' WHERE id = ?",
+                    [(_pack_embedding(json.loads(r["embedding_json"] or "[]")), r["id"]) for r in legacy_cvs],
+                )
+
             # Must run after the column exists (old DBs skip it in CREATE TABLE).
             conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_fingerprint ON jobs(fingerprint)")
             conn.execute(
@@ -402,6 +454,14 @@ class Database:
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
             return self._row_to_user(row) if row else None
 
+    def get_user_by_channel_id(self, channel: ChannelType, channel_user_id: str) -> Optional[User]:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM users WHERE channel = ? AND channel_user_id = ?",
+                (channel, str(channel_user_id)),
+            ).fetchone()
+            return self._row_to_user(row) if row else None
+
     def list_ready_users(self, channel: Optional[ChannelType] = None) -> list[User]:
         with self._conn() as conn:
             if channel is not None:
@@ -495,13 +555,15 @@ class Database:
     # ── User CVs ─────────────────────────────────────────────────────────
 
     def _row_to_cv(self, row: sqlite3.Row) -> UserCV:
+        keys = set(row.keys())
+        blob = row["embedding_blob"] if "embedding_blob" in keys else None
         return UserCV(
             id=row["id"],
             user_id=row["user_id"],
             filename=row["filename"],
             raw_text=row["raw_text"],
             structured=StructuredCV.model_validate_json(row["structured_json"]),
-            embedding=json.loads(row["embedding_json"] or "[]"),
+            embedding=_unpack_embedding(blob, row["embedding_json"]),
             updated_at=_from_iso(row["updated_at"]) or _utcnow(),
         )
 
@@ -514,16 +576,18 @@ class Database:
         embedding: list[float],
     ) -> UserCV:
         now = _to_iso(_utcnow())
+        emb_blob = _pack_embedding(embedding)
         with self._conn() as conn:
             conn.execute(
                 """
-                INSERT INTO user_cvs (user_id, filename, raw_text, structured_json, embedding_json, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO user_cvs (user_id, filename, raw_text, structured_json, embedding_json, embedding_blob, updated_at)
+                VALUES (?, ?, ?, ?, '[]', ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
                     filename = excluded.filename,
                     raw_text = excluded.raw_text,
                     structured_json = excluded.structured_json,
                     embedding_json = excluded.embedding_json,
+                    embedding_blob = excluded.embedding_blob,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -531,7 +595,7 @@ class Database:
                     filename,
                     raw_text,
                     structured.model_dump_json(),
-                    json.dumps(embedding),
+                    emb_blob,
                     now,
                 ),
             )
@@ -595,7 +659,10 @@ class Database:
             short_code=row[f"{prefix}short_code"],
             description_text=row[f"{prefix}description_text"],
             skills_required=json.loads(row[f"{prefix}skills_json"] or "[]"),
-            embedding=json.loads(row[f"{prefix}embedding_json"] or "[]"),
+            embedding=_unpack_embedding(
+                row[f"{prefix}embedding_blob"] if f"{prefix}embedding_blob" in keys else None,
+                row[f"{prefix}embedding_json"],
+            ),
             created_at=_from_iso(row[f"{prefix}created_at"]),
             fingerprint=row[f"{prefix}fingerprint"] or "",
         )
@@ -612,8 +679,8 @@ class Database:
                 is_fresh_grad = ?, visa_sponsored = ?, salary_text = ?,
                 posted_at = COALESCE(?, posted_at), deadline_at = ?,
                 recruiter_contact = ?, apply_url = ?,
-                description_text = ?, skills_json = ?, embedding_json = ?,
-                fingerprint = ?
+                description_text = ?, skills_json = ?, embedding_json = '[]',
+                embedding_blob = ?, fingerprint = ?
             WHERE id = ?
             """,
             (
@@ -636,7 +703,7 @@ class Database:
                 job.apply_url,
                 job.description_text,
                 json.dumps(job.skills_required),
-                json.dumps(job.embedding),
+                _pack_embedding(job.embedding),
                 job.fingerprint,
                 job_id,
             ),
@@ -696,8 +763,8 @@ class Database:
                 min_yoe, max_yoe,
                 is_fresh_grad, visa_sponsored, salary_text, posted_at, deadline_at,
                 recruiter_contact, apply_url, short_code, description_text,
-                skills_json, embedding_json, created_at, fingerprint, last_seen_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                skills_json, embedding_json, embedding_blob, created_at, fingerprint, last_seen_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?)
             """,
             (
                 job.external_id,
@@ -722,7 +789,7 @@ class Database:
                 short_code,
                 job.description_text,
                 json.dumps(job.skills_required),
-                json.dumps(job.embedding),
+                _pack_embedding(job.embedding),
                 now,
                 fp,
                 now,
@@ -842,11 +909,12 @@ class Database:
         by_fp: dict[str, tuple[int, list[float]]] = {}
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT source, external_id, fingerprint, LENGTH(description_text) AS desc_len, embedding_json "
-                "FROM jobs WHERE embedding_json != '[]'"
+                "SELECT source, external_id, fingerprint, LENGTH(description_text) AS desc_len, "
+                "embedding_json, embedding_blob "
+                "FROM jobs WHERE embedding_blob IS NOT NULL OR embedding_json != '[]'"
             ).fetchall()
         for r in rows:
-            emb = json.loads(r["embedding_json"] or "[]")
+            emb = _unpack_embedding(r["embedding_blob"], r["embedding_json"])
             if not emb:
                 continue
             entry = (int(r["desc_len"] or 0), emb)
@@ -866,10 +934,11 @@ class Database:
     def _get_active_fresh_grad_jobs(
         self,
         max_stale_days: int = 7,
+        limit: int = 600,
         conn: Optional[sqlite3.Connection] = None,
     ) -> list[Job]:
         now_dt = _utcnow()
-        use_cache = max_stale_days == 7
+        use_cache = max_stale_days == 7 and limit == 600
 
         def _load(c: sqlite3.Connection) -> list[Job]:
             ver_row = c.execute("SELECT version FROM _cache_versions WHERE name = 'jobs'").fetchone() if use_cache else None
@@ -889,8 +958,9 @@ class Database:
                   AND j.max_yoe <= 2
                   AND (j.source = ? OR j.last_seen_at IS NULL OR j.last_seen_at >= ?)
                 ORDER BY j.created_at DESC
+                LIMIT ?
                 """,
-                (SEED_SOURCE, stale_cutoff),
+                (SEED_SOURCE, stale_cutoff, limit),
             ).fetchall()
             jobs = [self._row_to_job(r) for r in rows]
             if use_cache:
@@ -904,7 +974,22 @@ class Database:
             return _load(owned_conn)
 
     def count_active_fresh_grad_jobs(self, max_stale_days: int = 7) -> int:
-        return len(self._get_active_fresh_grad_jobs(max_stale_days=max_stale_days))
+        """Fast SQL count of active fresh-grad jobs without decoding any embeddings."""
+        now_dt = _utcnow()
+        now_iso = _to_iso(now_dt)
+        stale_cutoff = _to_iso(now_dt - timedelta(days=max_stale_days))
+        with self._conn() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) FROM jobs
+                WHERE is_fresh_grad = 1
+                  AND max_yoe <= 2
+                  AND (deadline_at IS NULL OR deadline_at > ?)
+                  AND (source = ? OR last_seen_at IS NULL OR last_seen_at >= ?)
+                """,
+                (now_iso, SEED_SOURCE, stale_cutoff),
+            ).fetchone()
+        return int(row[0]) if row else 0
 
     def list_unmatched_fresh_grad_jobs(self, user_id: int, max_stale_days: int = 7) -> list[Job]:
         with self._conn() as conn:

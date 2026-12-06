@@ -77,20 +77,29 @@ def test_web_static_assets_and_traversal_block(tmp_path) -> None:
 
 def test_session_cookie_defaults_to_indo_and_rejects_tampering(tmp_path) -> None:
     client, db = _make_web_client(tmp_path)
+    # Cookieless GET /api/web/me is lazy: creates 0 DB rows for bots/crawlers
     res = client.get("/api/web/me")
     assert res.status_code == 200
     body = res.json()
     assert body["user"]["channel"] == "web"
     assert body["user"]["language"] == "id"
+    assert body["user"]["id"] is None
     assert body["active_jobs_count"] == 2
-    first_uid = body["user"]["id"]
+    assert db.get_stats()["users_total"] == 0
 
-    # Tampered cookie gets a brand new isolated session instead of reading victim's user id
+    # First write creates user row and sets signed cookie
+    w = client.post("/api/web/chat", json={"message": "halo"})
+    assert w.status_code == 200
+    assert db.get_stats()["users_total"] == 1
+    first_uid = client.get("/api/web/me").json()["user"]["id"]
+    assert isinstance(first_uid, int)
+
+    # Tampered cookie gets anonymous session instead of reading victim's user id
     c2 = TestClient(client.app)
     c2.cookies.set("sharelok_sid", "forgedsid.00000000000000000000000000000000")
     res2 = c2.get("/api/web/me")
     assert res2.status_code == 200
-    assert res2.json()["user"]["id"] != first_uid
+    assert res2.json()["user"]["id"] is None and res2.json()["user"]["id"] != first_uid
 
 
 def test_web_end_to_end_cv_score_match_tailor_pdf_chat_and_saved(tmp_path) -> None:
@@ -227,4 +236,44 @@ def test_web_ui_audit_guardrails(tmp_path) -> None:
     assert chat.status_code == 200
     body = chat.json()
     assert "last_job" in body and "saved_count" in body
+
+
+def test_phase1_hardening_limits_uploads_docs_and_health(tmp_path) -> None:
+    # 1. Docs hidden & health reports scheduler/poller telemetry when admin token is set
+    app_client, db = _make_web_client(tmp_path)
+    assert app_client.get("/docs").status_code == 404
+    assert app_client.get("/openapi.json").status_code == 404
+    health = app_client.get("/health").json()
+    assert "last_ingest_at" in health
+    assert "last_ingest_age_hours" in health
+    assert health["telegram_poller_running"] is False
+
+    # 2. Per-IP limit blocks cookieless requests (fresh clients clearing cookies)
+    client, _ = _make_web_client(tmp_path, rate_limit=2)
+    c_no_cookie_1 = TestClient(client.app)
+    c_no_cookie_2 = TestClient(client.app)
+    c_no_cookie_3 = TestClient(client.app)
+    assert c_no_cookie_1.post("/api/web/chat", json={"message": "1"}).status_code == 200
+    assert c_no_cookie_2.post("/api/web/chat", json={"message": "2"}).status_code == 200
+    assert c_no_cookie_3.post("/api/web/chat", json={"message": "3"}).status_code == 429
+
+    # 3. Streaming upload size cap returns 413 for > MAX_CV_BYTES
+    c_big = TestClient(client.app)
+    # Give c_big a separate forwarded IP so per-IP rate limit doesn't mask 413 check
+    big_res = c_big.post(
+        "/api/web/cv",
+        content=b"x" * (5 * 1024 * 1024 + 64),
+        headers={"X-Filename": "big.pdf", "X-Forwarded-For": "10.0.0.99"},
+    )
+    assert big_res.status_code == 413
+
+    # 4. Global daily AI cap returns 429 once max_daily_ai_calls is reached
+    cfg = Settings(gemini_api_key="", telegram_bot_token="", max_daily_ai_calls=2, web_session_secret="sec")
+    app_capped = create_app(db=db, ai=AIClient(cfg), settings=cfg)
+    c_a = TestClient(app_capped)
+    c_b = TestClient(app_capped)
+    c_c = TestClient(app_capped)
+    assert c_a.post("/api/web/chat", json={"message": "a"}, headers={"X-Forwarded-For": "1.1.1.1"}).status_code == 200
+    assert c_b.post("/api/web/chat", json={"message": "b"}, headers={"X-Forwarded-For": "2.2.2.2"}).status_code == 200
+    assert c_c.post("/api/web/chat", json={"message": "c"}, headers={"X-Forwarded-For": "3.3.3.3"}).status_code == 429
 

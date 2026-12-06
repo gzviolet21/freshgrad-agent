@@ -5,16 +5,21 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import logging
 import re
 import secrets
+import threading
 import time
 import uuid
 from collections import defaultdict, deque
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Optional
 from urllib.parse import unquote
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
+
+logger = logging.getLogger(__name__)
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
@@ -72,11 +77,12 @@ _TAG_STRIP_RE = re.compile(r"<[^>]+>")
 
 
 class _RateLimiter:
-    """Sliding-window per-session rate limiter for AI-backed web endpoints."""
+    """Thread-safe sliding-window rate limiter for AI-backed web endpoints."""
 
     def __init__(self, max_requests: int = 20, window_seconds: int = 60) -> None:
         self.max_requests = max_requests
         self.window_seconds = window_seconds
+        self._lock = threading.Lock()
         self._hits: dict[str, deque[float]] = defaultdict(deque)
 
     def check(self, key: str) -> None:
@@ -84,15 +90,48 @@ class _RateLimiter:
             return
         now = time.monotonic()
         cutoff = now - self.window_seconds
-        bucket = self._hits[key]
-        while bucket and bucket[0] < cutoff:
-            bucket.popleft()
-        if len(bucket) >= self.max_requests:
-            raise HTTPException(
-                status_code=429,
-                detail="Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi ya.",
-            )
-        bucket.append(now)
+        with self._lock:
+            bucket = self._hits[key]
+            while bucket and bucket[0] < cutoff:
+                bucket.popleft()
+            if len(bucket) >= self.max_requests:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi ya.",
+                )
+            bucket.append(now)
+
+
+class _DailyBudgetLimiter:
+    """Thread-safe global UTC-day call cap across all AI-backed web routes."""
+
+    def __init__(self, max_daily: int = 2500) -> None:
+        self.max_daily = max_daily
+        self._lock = threading.Lock()
+        self._day = ""
+        self._count = 0
+
+    def check(self) -> None:
+        if self.max_daily <= 0:
+            return
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        with self._lock:
+            if self._day != today:
+                self._day = today
+                self._count = 0
+            if self._count >= self.max_daily:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Batas harian AI ShareLok sedang penuh. Coba lagi besok atau gunakan Telegram.",
+                )
+            self._count += 1
+
+
+def _client_ip(request: Request) -> str:
+    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if fwd:
+        return fwd
+    return request.client.host if request.client else "unknown"
 
 
 class WebPreferencesPatch(BaseModel):
@@ -135,10 +174,13 @@ class WebChatRequest(BaseModel):
 
 
 def _resolve_signing_secret(cfg: Settings, db: Database) -> str:
-    for candidate in (cfg.web_session_secret, cfg.admin_api_token):
-        clean = (candidate or "").strip()
-        if clean and not clean.lower().startswith("your_"):
-            return clean
+    web_secret = (cfg.web_session_secret or "").strip()
+    if web_secret and not web_secret.lower().startswith("your_"):
+        return web_secret
+    admin_secret = (cfg.admin_api_token or "").strip()
+    if admin_secret and not admin_secret.lower().startswith("your_"):
+        logger.warning("WEB_SESSION_SECRET is unset; falling back to ADMIN_API_TOKEN for web cookie signing.")
+        return admin_secret
     secret_file = db.db_path.parent / ".web_session_secret"
     try:
         if secret_file.exists():
@@ -271,7 +313,37 @@ def register_web_routes(
     secret = _resolve_signing_secret(cfg, db)
     core = AgentCore(db=db, ai=ai, settings=cfg)
     limiter = _RateLimiter(max_requests=rate_limit, window_seconds=rate_window_seconds)
+    daily_limiter = _DailyBudgetLimiter(max_daily=cfg.max_daily_ai_calls)
     app.state.web_rate_limiter = limiter
+    app.state.web_daily_limiter = daily_limiter
+
+    def _check_ai_limits(request: Request, user_id: Optional[int] = None) -> None:
+        limiter.check(f"ip:{_client_ip(request)}")
+        if user_id is not None and user_id != 0:
+            limiter.check(f"ai:{user_id}")
+        daily_limiter.check()
+
+    def _get_existing_session(request: Request) -> Optional[User]:
+        raw_cookie = request.cookies.get(_SESSION_COOKIE)
+        sid = _verify_sid(raw_cookie, secret)
+        if not sid:
+            return None
+        return db.get_user_by_channel_id("web", sid)
+
+    def _anonymous_user_payload() -> dict[str, object]:
+        return {
+            "id": None,
+            "name": "",
+            "channel": "web",
+            "target_locations": [],
+            "needs_visa": None,
+            "negative_keywords": [],
+            "preferred_industries": [],
+            "min_salary_idr": None,
+            "salary_only": False,
+            "language": "id",
+            "onboarding_step": "awaiting_cv",
+        }
 
     def _get_or_init_session(request: Request) -> tuple[User, bool, str]:
         raw_cookie = request.cookies.get(_SESSION_COOKIE)
@@ -339,13 +411,24 @@ def register_web_routes(
 
     @app.get("/api/web/me")
     def web_me(request: Request) -> JSONResponse:
-        user, is_new, cookie_val = _get_or_init_session(request)
+        user = _get_existing_session(request)
+        active_count = db.count_active_fresh_grad_jobs()
+        if user is None:
+            return JSONResponse(
+                {
+                    "user": _anonymous_user_payload(),
+                    "cv": None,
+                    "ats_score": None,
+                    "saved_count": 0,
+                    "active_jobs_count": active_count,
+                    "last_job": None,
+                }
+            )
         lang = lang_of(user)
         cv_obj = db.get_user_cv(user.id)
         cv_data, ats_score = _serialize_cv(cv_obj, lang)
         saved_count, last_job_data = _recent_match_summary(user)
-        active_count = db.count_active_fresh_grad_jobs()
-        resp = JSONResponse(
+        return JSONResponse(
             {
                 "user": _serialize_user(user),
                 "cv": cv_data,
@@ -355,27 +438,37 @@ def register_web_routes(
                 "last_job": last_job_data,
             }
         )
-        _attach_cookie(resp, cookie_val, is_new)
-        return resp
 
     @app.post("/api/web/cv")
     async def web_upload_cv(
         request: Request,
         x_filename: Optional[str] = Header(default="cv.pdf"),
+        content_length: Optional[int] = Header(default=None),
     ) -> JSONResponse:
-        user, is_new, cookie_val = await asyncio.to_thread(_get_or_init_session, request)
-        limiter.check(f"ai:{user.id}")
-        lang = lang_of(user)
+        existing = await asyncio.to_thread(_get_existing_session, request)
+        _check_ai_limits(request, existing.id if existing is not None else None)
+        lang = lang_of(existing) if existing is not None else "id"
 
         filename = Path(unquote(x_filename or "cv.pdf")).name or "cv.pdf"
         if Path(filename).suffix.lower() not in SUPPORTED_EXTS:
             raise HTTPException(status_code=400, detail=_plain(t(lang, "cv_err_unsupported_type")))
 
-        file_bytes = await request.body()
+        if content_length is not None and content_length > MAX_CV_BYTES:
+            raise HTTPException(status_code=413, detail=_plain(t(lang, "cv_err_too_large")))
+
+        chunks: list[bytes] = []
+        total_bytes = 0
+        async for chunk in request.stream():
+            total_bytes += len(chunk)
+            if total_bytes > MAX_CV_BYTES:
+                raise HTTPException(status_code=413, detail=_plain(t(lang, "cv_err_too_large")))
+            chunks.append(chunk)
+        file_bytes = b"".join(chunks)
         if not file_bytes:
             raise HTTPException(status_code=400, detail=_plain(t(lang, "cv_err_empty_cv")))
-        if len(file_bytes) > MAX_CV_BYTES:
-            raise HTTPException(status_code=413, detail=_plain(t(lang, "cv_err_too_large")))
+
+        user, is_new, cookie_val = await asyncio.to_thread(_get_or_init_session, request)
+        lang = lang_of(user)
 
         try:
             structured, _ = await asyncio.to_thread(core.handle_cv_bytes, user, filename, file_bytes)
@@ -453,7 +546,7 @@ def register_web_routes(
     @app.post("/api/web/match/next")
     def web_next_match(request: Request) -> JSONResponse:
         user, is_new, cookie_val = _get_or_init_session(request)
-        limiter.check(f"ai:{user.id}")
+        _check_ai_limits(request, user.id)
         lang = lang_of(user)
         cv_obj = db.get_user_cv(user.id)
         if cv_obj is None:
@@ -486,7 +579,7 @@ def register_web_routes(
         body: Optional[WebMatchBatchRequest] = None,
     ) -> JSONResponse:
         user, is_new, cookie_val = _get_or_init_session(request)
-        limiter.check(f"ai:{user.id}")
+        _check_ai_limits(request, user.id)
         lang = lang_of(user)
         cv_obj = db.get_user_cv(user.id)
         if cv_obj is None:
@@ -560,9 +653,11 @@ def register_web_routes(
 
     @app.get("/api/web/matches/{job_id}/tailor")
     def web_tailor_job(request: Request, job_id: int) -> JSONResponse:
-        user, is_new, cookie_val = _get_or_init_session(request)
-        limiter.check(f"ai:{user.id}")
-        lang = lang_of(user)
+        user = _get_existing_session(request)
+        _check_ai_limits(request, user.id if user is not None else None)
+        lang = lang_of(user) if user is not None else "id"
+        if user is None:
+            raise HTTPException(status_code=400, detail=t(lang, "upload_cv_first"))
         cv_obj = db.get_user_cv(user.id)
         if cv_obj is None:
             raise HTTPException(status_code=400, detail=t(lang, "upload_cv_first"))
@@ -576,7 +671,7 @@ def register_web_routes(
             if "@" in (job.recruiter_contact or "")
             else extract_hr_email(job.description_text)
         )
-        resp = JSONResponse(
+        return JSONResponse(
             {
                 "job_id": job.id,
                 "job_title": job.title,
@@ -589,14 +684,14 @@ def register_web_routes(
                 "hr_email": hr_email,
             }
         )
-        _attach_cookie(resp, cookie_val, is_new)
-        return resp
 
     @app.get("/api/web/matches/{job_id}/cv.pdf")
     def web_download_tailored_pdf(request: Request, job_id: int) -> Response:
-        user, _, _ = _get_or_init_session(request)
-        limiter.check(f"ai:{user.id}")
-        lang = lang_of(user)
+        user = _get_existing_session(request)
+        _check_ai_limits(request, user.id if user is not None else None)
+        lang = lang_of(user) if user is not None else "id"
+        if user is None:
+            raise HTTPException(status_code=400, detail=t(lang, "upload_cv_first"))
         cv_obj = db.get_user_cv(user.id)
         if cv_obj is None:
             raise HTTPException(status_code=400, detail=t(lang, "upload_cv_first"))
@@ -614,9 +709,11 @@ def register_web_routes(
 
     @app.get("/api/web/matches/{job_id}/cv.docx")
     def web_download_tailored_docx(request: Request, job_id: int) -> Response:
-        user, _, _ = _get_or_init_session(request)
-        limiter.check(f"ai:{user.id}")
-        lang = lang_of(user)
+        user = _get_existing_session(request)
+        _check_ai_limits(request, user.id if user is not None else None)
+        lang = lang_of(user) if user is not None else "id"
+        if user is None:
+            raise HTTPException(status_code=400, detail=t(lang, "upload_cv_first"))
         cv_obj = db.get_user_cv(user.id)
         if cv_obj is None:
             raise HTTPException(status_code=400, detail=t(lang, "upload_cv_first"))
@@ -637,41 +734,39 @@ def register_web_routes(
         request: Request,
         lang: Optional[Literal["en", "id"]] = None,
     ) -> Response:
-        user, is_new, cookie_val = _get_or_init_session(request)
-        chosen_lang = lang if lang in ("en", "id") else lang_of(user)
+        user = _get_existing_session(request)
+        chosen_lang = lang if lang in ("en", "id") else (lang_of(user) if user is not None else "id")
         filename, docx_bytes = build_blank_ats_template_docx(chosen_lang)
-        resp = Response(
+        return Response(
             content=docx_bytes,
             media_type=DOCX_MIME,
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
-        _attach_cookie(resp, cookie_val, is_new)
-        return resp
 
     @app.get("/api/web/saved")
     def web_saved(request: Request) -> JSONResponse:
-        user, is_new, cookie_val = _get_or_init_session(request)
+        user = _get_existing_session(request)
+        if user is None:
+            return JSONResponse({"items": [], "saved_count": 0})
         items = db.list_user_matches(user.id, statuses=["saved", "applied", "interviewing"], limit=25)
         serialized = [
             _serialize_job(user, job, cfg, score=match.score, reasons=match.fit_reasons, status=match.status)
             for match, job in items
         ]
-        resp = JSONResponse({"items": serialized, "saved_count": len(serialized)})
-        _attach_cookie(resp, cookie_val, is_new)
-        return resp
+        return JSONResponse({"items": serialized, "saved_count": len(serialized)})
 
     @app.get("/api/web/chat")
     def web_chat_history(request: Request) -> JSONResponse:
-        user, is_new, cookie_val = _get_or_init_session(request)
+        user = _get_existing_session(request)
+        if user is None:
+            return JSONResponse({"history": []})
         history = db.list_recent_chat_messages(user.id, limit=12)
-        resp = JSONResponse({"history": history})
-        _attach_cookie(resp, cookie_val, is_new)
-        return resp
+        return JSONResponse({"history": history})
 
     @app.post("/api/web/chat")
     def web_chat_send(request: Request, body: WebChatRequest) -> JSONResponse:
         user, is_new, cookie_val = _get_or_init_session(request)
-        limiter.check(f"ai:{user.id}")
+        _check_ai_limits(request, user.id)
         clean_msg = (body.message or "").strip()
         if not clean_msg:
             raise HTTPException(status_code=400, detail="Message cannot be empty")

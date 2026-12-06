@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import os
 import secrets
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
@@ -36,12 +37,20 @@ def create_app(
     database = db or Database(cfg.db_path)
     ai_client = ai or AIClient(cfg)
 
-    app = FastAPI(title="Fresh-Grad Job Agent API", version="0.1.0")
+    hide_docs = cfg.has_admin_token and not cfg.enable_api_docs
+    app = FastAPI(
+        title="Fresh-Grad Job Agent API",
+        version="0.1.0",
+        docs_url=None if hide_docs else "/docs",
+        redoc_url=None if hide_docs else "/redoc",
+        openapi_url=None if hide_docs else "/openapi.json",
+    )
     wa_service = WhatsAppBotService(db=database, ai=ai_client, settings=cfg)
     app.state.db = database
     app.state.ai = ai_client
     app.state.settings = cfg
     app.state.wa_service = wa_service
+    app.state.telegram_poller_running = False
 
     async def require_admin(
         authorization: Optional[str] = Header(default=None),
@@ -68,7 +77,12 @@ def create_app(
             )
 
     @app.get("/health")
-    async def health() -> dict[str, object]:
+    def health() -> dict[str, object]:
+        last_ingest = database.get_task_last_run("live_ats_ingestion_and_alerts")
+        age_hours: Optional[float] = None
+        if last_ingest is not None:
+            ref = last_ingest if last_ingest.tzinfo else last_ingest.replace(tzinfo=timezone.utc)
+            age_hours = round(max(0.0, (datetime.now(timezone.utc) - ref).total_seconds() / 3600.0), 2)
         return {
             "status": "ok",
             "version": os.getenv("SHARELOK_VERSION", "dev"),
@@ -76,8 +90,11 @@ def create_app(
             "gemini_fast_model": cfg.gemini_fast_model,
             "gemini_embed_model": cfg.gemini_embed_model,
             "telegram_configured": cfg.has_telegram,
+            "telegram_poller_running": bool(getattr(app.state, "telegram_poller_running", False)),
             "whatsapp_configured": cfg.has_whatsapp,
             "whatsapp_bridge_configured": cfg.has_wa_bridge,
+            "last_ingest_at": last_ingest.isoformat() if last_ingest else None,
+            "last_ingest_age_hours": age_hours,
         }
 
     @app.get("/health/ai", dependencies=[Depends(require_admin)])

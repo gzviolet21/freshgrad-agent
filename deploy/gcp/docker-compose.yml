@@ -19,6 +19,12 @@ services:
       - /var/lib/freshgrad:/data
     expose:
       - "8000"
+    mem_limit: 700m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
       interval: 30s
@@ -41,6 +47,12 @@ services:
       - caddy_config:/config
     depends_on:
       - app
+    mem_limit: 128m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   caddy_data:
