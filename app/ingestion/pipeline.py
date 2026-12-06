@@ -85,16 +85,12 @@ def ingest_jobs(
         for job, vec in zip(to_embed, vectors):
             job.embedding = vec
 
-    # 3. Upsert into SQLite.
+    # 3. Upsert into SQLite in a single transaction.
     for enriched in eligible_jobs:
         accepted += 1
         countries[enriched.country or "SEA"] += 1
         sources[enriched.source.split(":")[0]] += 1
-        _, is_new = db.upsert_job(enriched)
-        if is_new:
-            inserted += 1
-        else:
-            updated += 1
+    inserted, updated = db.upsert_jobs_batch(eligible_jobs)
 
     summary = IngestSummary(
         fetched=len(raw_jobs),

@@ -81,7 +81,7 @@ def create_app(
         }
 
     @app.get("/health/ai", dependencies=[Depends(require_admin)])
-    async def health_ai() -> dict[str, object]:
+    def health_ai() -> dict[str, object]:
         """Run a tiny live probe against Gemini generation + embedding models."""
         if not ai_client.is_live or ai_client._client is None:
             return {"ok": False, "reason": "GEMINI_API_KEY is not configured"}
@@ -124,7 +124,7 @@ def create_app(
         }
 
     @app.get("/j/{short_code}")
-    async def redirect_job_link(
+    def redirect_job_link(
         short_code: str,
         u: Optional[int] = Query(default=None, description="Optional user ID for CTR attribution"),
     ) -> RedirectResponse:
@@ -134,11 +134,11 @@ def create_app(
         return RedirectResponse(url=job.apply_url, status_code=302)
 
     @app.get("/api/stats", dependencies=[Depends(require_admin)])
-    async def stats() -> dict[str, object]:
+    def stats() -> dict[str, object]:
         return database.get_stats()
 
     @app.get("/api/metrics", dependencies=[Depends(require_admin)])
-    async def metrics(
+    def metrics(
         days: int = Query(default=30, ge=1, le=365, description="Lookback window in days"),
     ) -> dict[str, object]:
         return database.get_match_metrics(days=days)

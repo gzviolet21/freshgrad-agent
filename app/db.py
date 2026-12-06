@@ -4,6 +4,8 @@ import json
 import secrets
 import sqlite3
 import string
+import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -46,13 +48,39 @@ def _from_iso(val: Optional[str]) -> Optional[datetime]:
     return dt
 
 
+_USER_COLS = (
+    "id", "channel", "channel_user_id", "name", "target_locations",
+    "needs_visa", "min_salary_usd", "onboarding_step", "referral_code",
+    "referred_by", "plan", "negative_keywords", "preferred_industries",
+    "min_salary_idr", "salary_only", "language", "created_at",
+)
+_JOB_COLS = (
+    "id", "external_id", "source", "title", "company", "company_summary",
+    "location", "country", "is_remote", "work_mode", "industry",
+    "min_yoe", "max_yoe", "is_fresh_grad", "visa_sponsored", "salary_text",
+    "posted_at", "deadline_at", "recruiter_contact", "apply_url",
+    "short_code", "description_text", "skills_json", "embedding_json",
+    "created_at", "fingerprint",
+)
+_MATCH_COLS = (
+    "id", "user_id", "job_id", "score", "fit_reasons_json",
+    "status", "clicked_at", "reminder_sent_at", "created_at",
+)
+
+
 class Database:
     """SQLite-backed repository designed for easy migration to PostgreSQL + pgvector."""
 
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._cache_lock = threading.Lock()
+        self._active_jobs_cache: Optional[tuple[int, float, list[Job]]] = None
         self._init_schema()
+
+    def _invalidate_jobs_cache(self) -> None:
+        with self._cache_lock:
+            self._active_jobs_cache = None
 
     @contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:
@@ -60,6 +88,9 @@ class Database:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON;")
         conn.execute("PRAGMA busy_timeout=10000;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA temp_store=MEMORY;")
+        conn.execute("PRAGMA cache_size=-8000;")
         try:
             yield conn
             conn.commit()
@@ -176,9 +207,25 @@ class Database:
                     created_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS _cache_versions (
+                    name TEXT PRIMARY KEY,
+                    version INTEGER NOT NULL DEFAULT 0
+                );
+                INSERT OR IGNORE INTO _cache_versions (name, version) VALUES ('jobs', 0);
+                CREATE TRIGGER IF NOT EXISTS trg_jobs_ins AFTER INSERT ON jobs BEGIN
+                    UPDATE _cache_versions SET version = version + 1 WHERE name = 'jobs';
+                END;
+                CREATE TRIGGER IF NOT EXISTS trg_jobs_upd AFTER UPDATE ON jobs BEGIN
+                    UPDATE _cache_versions SET version = version + 1 WHERE name = 'jobs';
+                END;
+                CREATE TRIGGER IF NOT EXISTS trg_jobs_del AFTER DELETE ON jobs BEGIN
+                    UPDATE _cache_versions SET version = version + 1 WHERE name = 'jobs';
+                END;
+
                 CREATE INDEX IF NOT EXISTS idx_jobs_fresh_grad ON jobs(is_fresh_grad, max_yoe);
                 CREATE INDEX IF NOT EXISTS idx_jobs_short_code ON jobs(short_code);
                 CREATE INDEX IF NOT EXISTS idx_matches_user_status ON matches(user_id, status);
+                CREATE INDEX IF NOT EXISTS idx_matches_user_id_desc ON matches(user_id, id DESC);
                 CREATE INDEX IF NOT EXISTS idx_chat_messages_user_id ON chat_messages(user_id, id DESC);
                 """
             )
@@ -212,6 +259,10 @@ class Database:
                 conn.execute("ALTER TABLE jobs ADD COLUMN industry TEXT NOT NULL DEFAULT ''")
             # Must run after the column exists (old DBs skip it in CREATE TABLE).
             conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_fingerprint ON jobs(fingerprint)")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_jobs_active ON jobs(is_fresh_grad, max_yoe, last_seen_at, created_at DESC)"
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_matches_user_id_desc ON matches(user_id, id DESC)")
         self.backfill_fingerprints()
         if added_fingerprint:
             self.merge_duplicate_jobs()
@@ -226,6 +277,8 @@ class Database:
                 if fp:
                     conn.execute("UPDATE jobs SET fingerprint = ? WHERE id = ?", (fp, row["id"]))
                     updated += 1
+        if updated:
+            self._invalidate_jobs_cache()
         return updated
 
     def merge_duplicate_jobs(self) -> int:
@@ -259,6 +312,8 @@ class Database:
                     conn.execute("DELETE FROM jobs WHERE id = ?", (dup_row["id"],))
                     removed += 1
                 self._write_job_content(conn, keeper.id, keeper)
+        if removed:
+            self._invalidate_jobs_cache()
         return removed
 
     @staticmethod
@@ -288,26 +343,26 @@ class Database:
 
     # ── Users ────────────────────────────────────────────────────────────
 
-    def _row_to_user(self, row: sqlite3.Row) -> User:
+    def _row_to_user(self, row: sqlite3.Row, prefix: str = "") -> User:
         keys = set(row.keys())
         return User(
-            id=row["id"],
-            channel=row["channel"],
-            channel_user_id=row["channel_user_id"],
-            name=row["name"],
-            target_locations=json.loads(row["target_locations"] or "[]"),
-            needs_visa=None if row["needs_visa"] is None else bool(row["needs_visa"]),
-            min_salary_usd=row["min_salary_usd"],
-            onboarding_step=row["onboarding_step"],
-            referral_code=row["referral_code"],
-            referred_by=row["referred_by"],
-            plan=row["plan"],
-            negative_keywords=json.loads(row["negative_keywords"] or "[]"),
-            preferred_industries=json.loads(row["preferred_industries"] or "[]") if "preferred_industries" in keys else [],
-            min_salary_idr=row["min_salary_idr"] if "min_salary_idr" in keys else None,
-            salary_only=bool(row["salary_only"]) if "salary_only" in keys else False,
-            language=normalize_lang(row["language"]),
-            created_at=_from_iso(row["created_at"]) or _utcnow(),
+            id=row[f"{prefix}id"],
+            channel=row[f"{prefix}channel"],
+            channel_user_id=row[f"{prefix}channel_user_id"],
+            name=row[f"{prefix}name"],
+            target_locations=json.loads(row[f"{prefix}target_locations"] or "[]"),
+            needs_visa=None if row[f"{prefix}needs_visa"] is None else bool(row[f"{prefix}needs_visa"]),
+            min_salary_usd=row[f"{prefix}min_salary_usd"],
+            onboarding_step=row[f"{prefix}onboarding_step"],
+            referral_code=row[f"{prefix}referral_code"],
+            referred_by=row[f"{prefix}referred_by"],
+            plan=row[f"{prefix}plan"],
+            negative_keywords=json.loads(row[f"{prefix}negative_keywords"] or "[]"),
+            preferred_industries=json.loads(row[f"{prefix}preferred_industries"] or "[]") if f"{prefix}preferred_industries" in keys else [],
+            min_salary_idr=row[f"{prefix}min_salary_idr"] if f"{prefix}min_salary_idr" in keys else None,
+            salary_only=bool(row[f"{prefix}salary_only"]) if f"{prefix}salary_only" in keys else False,
+            language=normalize_lang(row[f"{prefix}language"]),
+            created_at=_from_iso(row[f"{prefix}created_at"]) or _utcnow(),
         )
 
     def get_or_create_user(
@@ -316,7 +371,9 @@ class Database:
         name: str = "",
         channel: ChannelType = "telegram",
         referred_by: Optional[str] = None,
+        default_language: str = "en",
     ) -> tuple[User, bool]:
+        init_lang = normalize_lang(default_language)
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT * FROM users WHERE channel = ? AND channel_user_id = ?",
@@ -332,10 +389,10 @@ class Database:
             ref_code = _gen_code(6).upper()
             cur = conn.execute(
                 """
-                INSERT INTO users (channel, channel_user_id, name, referral_code, referred_by, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO users (channel, channel_user_id, name, referral_code, referred_by, language, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (channel, str(channel_user_id), name, ref_code, referred_by, now),
+                (channel, str(channel_user_id), name, ref_code, referred_by, init_lang, now),
             )
             row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
             return self._row_to_user(row), True
@@ -512,35 +569,35 @@ class Database:
 
     # ── Jobs ─────────────────────────────────────────────────────────────
 
-    def _row_to_job(self, row: sqlite3.Row) -> Job:
+    def _row_to_job(self, row: sqlite3.Row, prefix: str = "") -> Job:
         keys = set(row.keys())
         return Job(
-            id=row["id"],
-            external_id=row["external_id"],
-            source=row["source"],
-            title=row["title"],
-            company=row["company"],
-            company_summary=row["company_summary"],
-            location=row["location"],
-            country=row["country"],
-            is_remote=bool(row["is_remote"]),
-            work_mode=row["work_mode"] if "work_mode" in keys else "",
-            industry=row["industry"] if "industry" in keys else "",
-            min_yoe=row["min_yoe"],
-            max_yoe=row["max_yoe"],
-            is_fresh_grad=bool(row["is_fresh_grad"]),
-            visa_sponsored=bool(row["visa_sponsored"]),
-            salary_text=row["salary_text"],
-            posted_at=_from_iso(row["posted_at"]) if "posted_at" in row.keys() else None,
-            deadline_at=_from_iso(row["deadline_at"]),
-            recruiter_contact=row["recruiter_contact"],
-            apply_url=row["apply_url"],
-            short_code=row["short_code"],
-            description_text=row["description_text"],
-            skills_required=json.loads(row["skills_json"] or "[]"),
-            embedding=json.loads(row["embedding_json"] or "[]"),
-            created_at=_from_iso(row["created_at"]),
-            fingerprint=row["fingerprint"] or "",
+            id=row[f"{prefix}id"],
+            external_id=row[f"{prefix}external_id"],
+            source=row[f"{prefix}source"],
+            title=row[f"{prefix}title"],
+            company=row[f"{prefix}company"],
+            company_summary=row[f"{prefix}company_summary"],
+            location=row[f"{prefix}location"],
+            country=row[f"{prefix}country"],
+            is_remote=bool(row[f"{prefix}is_remote"]),
+            work_mode=row[f"{prefix}work_mode"] if f"{prefix}work_mode" in keys else "",
+            industry=row[f"{prefix}industry"] if f"{prefix}industry" in keys else "",
+            min_yoe=row[f"{prefix}min_yoe"],
+            max_yoe=row[f"{prefix}max_yoe"],
+            is_fresh_grad=bool(row[f"{prefix}is_fresh_grad"]),
+            visa_sponsored=bool(row[f"{prefix}visa_sponsored"]),
+            salary_text=row[f"{prefix}salary_text"],
+            posted_at=_from_iso(row[f"{prefix}posted_at"]) if f"{prefix}posted_at" in keys else None,
+            deadline_at=_from_iso(row[f"{prefix}deadline_at"]),
+            recruiter_contact=row[f"{prefix}recruiter_contact"],
+            apply_url=row[f"{prefix}apply_url"],
+            short_code=row[f"{prefix}short_code"],
+            description_text=row[f"{prefix}description_text"],
+            skills_required=json.loads(row[f"{prefix}skills_json"] or "[]"),
+            embedding=json.loads(row[f"{prefix}embedding_json"] or "[]"),
+            created_at=_from_iso(row[f"{prefix}created_at"]),
+            fingerprint=row[f"{prefix}fingerprint"] or "",
         )
 
     @staticmethod
@@ -595,6 +652,87 @@ class Database:
             ).fetchone()
             return self._row_to_job(row) if row else None
 
+    def _upsert_job_on_conn(
+        self,
+        conn: sqlite3.Connection,
+        job: Job,
+        now: str,
+        *,
+        return_job: bool = True,
+    ) -> tuple[Optional[Job], bool]:
+        fp = job.fingerprint or job_fingerprint(job)
+        job = job.model_copy(update={"fingerprint": fp})
+        existing = conn.execute(
+            "SELECT * FROM jobs WHERE source = ? AND external_id = ?",
+            (job.source, job.external_id),
+        ).fetchone()
+        if existing:
+            # Same posting re-fetched: fresh data wins, but keep extras that an
+            # earlier cross-source merge contributed (salary, skills, ...).
+            merged = merge_jobs(job, self._row_to_job(existing))
+            merged = merged.model_copy(update={"fingerprint": fp})
+        elif fp and job.source != SEED_SOURCE:
+            existing = conn.execute(
+                "SELECT * FROM jobs WHERE fingerprint = ? AND source != ? ORDER BY id LIMIT 1",
+                (fp, SEED_SOURCE),
+            ).fetchone()
+            # Cross-source duplicate: the stored row stays primary (stable identity).
+            merged = merge_jobs(self._row_to_job(existing), job) if existing else None
+
+        if existing:
+            self._write_job_content(conn, existing["id"], merged)
+            conn.execute("UPDATE jobs SET last_seen_at = ? WHERE id = ?", (now, existing["id"]))
+            if not return_job:
+                return None, False
+            row = conn.execute("SELECT * FROM jobs WHERE id = ?", (existing["id"],)).fetchone()
+            return self._row_to_job(row), False
+
+        short_code = job.short_code or _gen_code(7)
+        cur = conn.execute(
+            """
+            INSERT INTO jobs (
+                external_id, source, title, company, company_summary,
+                location, country, is_remote, work_mode, industry,
+                min_yoe, max_yoe,
+                is_fresh_grad, visa_sponsored, salary_text, posted_at, deadline_at,
+                recruiter_contact, apply_url, short_code, description_text,
+                skills_json, embedding_json, created_at, fingerprint, last_seen_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                job.external_id,
+                job.source,
+                job.title,
+                job.company,
+                job.company_summary,
+                job.location,
+                job.country,
+                1 if job.is_remote else 0,
+                job.work_mode,
+                job.industry,
+                job.min_yoe,
+                job.max_yoe,
+                1 if job.is_fresh_grad else 0,
+                1 if job.visa_sponsored else 0,
+                job.salary_text,
+                _to_iso(job.posted_at),
+                _to_iso(job.deadline_at),
+                job.recruiter_contact,
+                job.apply_url,
+                short_code,
+                job.description_text,
+                json.dumps(job.skills_required),
+                json.dumps(job.embedding),
+                now,
+                fp,
+                now,
+            ),
+        )
+        if not return_job:
+            return None, True
+        row = conn.execute("SELECT * FROM jobs WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return self._row_to_job(row), True
+
     def upsert_job(self, job: Job) -> tuple[Job, bool]:
         """Insert or merge a job. Returns ``(stored_job, is_new)``.
 
@@ -604,75 +742,28 @@ class Database:
         matches stay valid) and absorbs the richer fields of both copies.
         """
         now = _to_iso(_utcnow())
-        fp = job.fingerprint or job_fingerprint(job)
-        job = job.model_copy(update={"fingerprint": fp})
         with self._conn() as conn:
-            existing = conn.execute(
-                "SELECT * FROM jobs WHERE source = ? AND external_id = ?",
-                (job.source, job.external_id),
-            ).fetchone()
-            if existing:
-                # Same posting re-fetched: fresh data wins, but keep extras that an
-                # earlier cross-source merge contributed (salary, skills, ...).
-                merged = merge_jobs(job, self._row_to_job(existing))
-                merged = merged.model_copy(update={"fingerprint": fp})
-            elif fp and job.source != SEED_SOURCE:
-                existing = conn.execute(
-                    "SELECT * FROM jobs WHERE fingerprint = ? AND source != ? ORDER BY id LIMIT 1",
-                    (fp, SEED_SOURCE),
-                ).fetchone()
-                # Cross-source duplicate: the stored row stays primary (stable identity).
-                merged = merge_jobs(self._row_to_job(existing), job) if existing else None
+            stored, is_new = self._upsert_job_on_conn(conn, job, now, return_job=True)
+        self._invalidate_jobs_cache()
+        assert stored is not None
+        return stored, is_new
 
-            if existing:
-                self._write_job_content(conn, existing["id"], merged)
-                conn.execute("UPDATE jobs SET last_seen_at = ? WHERE id = ?", (now, existing["id"]))
-                row = conn.execute("SELECT * FROM jobs WHERE id = ?", (existing["id"],)).fetchone()
-                return self._row_to_job(row), False
-
-            short_code = job.short_code or _gen_code(7)
-            cur = conn.execute(
-                """
-                INSERT INTO jobs (
-                    external_id, source, title, company, company_summary,
-                    location, country, is_remote, work_mode, industry,
-                    min_yoe, max_yoe,
-                    is_fresh_grad, visa_sponsored, salary_text, posted_at, deadline_at,
-                    recruiter_contact, apply_url, short_code, description_text,
-                    skills_json, embedding_json, created_at, fingerprint, last_seen_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    job.external_id,
-                    job.source,
-                    job.title,
-                    job.company,
-                    job.company_summary,
-                    job.location,
-                    job.country,
-                    1 if job.is_remote else 0,
-                    job.work_mode,
-                    job.industry,
-                    job.min_yoe,
-                    job.max_yoe,
-                    1 if job.is_fresh_grad else 0,
-                    1 if job.visa_sponsored else 0,
-                    job.salary_text,
-                    _to_iso(job.posted_at),
-                    _to_iso(job.deadline_at),
-                    job.recruiter_contact,
-                    job.apply_url,
-                    short_code,
-                    job.description_text,
-                    json.dumps(job.skills_required),
-                    json.dumps(job.embedding),
-                    now,
-                    fp,
-                    now,
-                ),
-            )
-            row = conn.execute("SELECT * FROM jobs WHERE id = ?", (cur.lastrowid,)).fetchone()
-            return self._row_to_job(row), True
+    def upsert_jobs_batch(self, jobs: list[Job]) -> tuple[int, int]:
+        """Insert or merge all ``jobs`` in a single SQLite transaction. Returns ``(inserted, updated)``."""
+        if not jobs:
+            return 0, 0
+        now = _to_iso(_utcnow())
+        inserted = 0
+        updated = 0
+        with self._conn() as conn:
+            for job in jobs:
+                _, is_new = self._upsert_job_on_conn(conn, job, now, return_job=False)
+                if is_new:
+                    inserted += 1
+                else:
+                    updated += 1
+        self._invalidate_jobs_cache()
+        return inserted, updated
 
     def get_job(self, job_id: int) -> Optional[Job]:
         with self._conn() as conn:
@@ -689,7 +780,10 @@ class Database:
     def delete_jobs_by_source(self, source: str) -> int:
         with self._conn() as conn:
             cur = conn.execute("DELETE FROM jobs WHERE source = ?", (source,))
-            return int(cur.rowcount or 0)
+            deleted = int(cur.rowcount or 0)
+        if deleted:
+            self._invalidate_jobs_cache()
+        return deleted
 
     def count_live_jobs(self) -> int:
         with self._conn() as conn:
@@ -761,38 +855,80 @@ class Database:
                 by_fp.setdefault(r["fingerprint"], entry)
         return by_key, by_fp
 
-    def list_unmatched_fresh_grad_jobs(self, user_id: int, max_stale_days: int = 7) -> list[Job]:
+    def _filter_active_at(self, jobs: list[Job], now_dt: datetime) -> list[Job]:
+        return [
+            j
+            for j in jobs
+            if j.deadline_at is None
+            or (j.deadline_at if j.deadline_at.tzinfo else j.deadline_at.replace(tzinfo=timezone.utc)) > now_dt
+        ]
+
+    def _get_active_fresh_grad_jobs(
+        self,
+        max_stale_days: int = 7,
+        conn: Optional[sqlite3.Connection] = None,
+    ) -> list[Job]:
         now_dt = _utcnow()
-        now = _to_iso(now_dt)
-        stale_cutoff = _to_iso(now_dt - timedelta(days=max_stale_days))
-        with self._conn() as conn:
-            rows = conn.execute(
+        use_cache = max_stale_days == 7
+
+        def _load(c: sqlite3.Connection) -> list[Job]:
+            ver_row = c.execute("SELECT version FROM _cache_versions WHERE name = 'jobs'").fetchone() if use_cache else None
+            ver = int(ver_row[0]) if ver_row else -1
+            if use_cache:
+                with self._cache_lock:
+                    if self._active_jobs_cache is not None:
+                        c_ver, ts, cached = self._active_jobs_cache
+                        if c_ver == ver and time.monotonic() - ts < 300.0:
+                            return self._filter_active_at(cached, now_dt)
+
+            stale_cutoff = _to_iso(now_dt - timedelta(days=max_stale_days))
+            rows = c.execute(
                 """
                 SELECT j.* FROM jobs j
                 WHERE j.is_fresh_grad = 1
                   AND j.max_yoe <= 2
-                  AND (j.deadline_at IS NULL OR j.deadline_at > ?)
                   AND (j.source = ? OR j.last_seen_at IS NULL OR j.last_seen_at >= ?)
-                  AND j.id NOT IN (SELECT job_id FROM matches WHERE user_id = ?)
                 ORDER BY j.created_at DESC
                 """,
-                (now, SEED_SOURCE, stale_cutoff, user_id),
+                (SEED_SOURCE, stale_cutoff),
             ).fetchall()
-            return [self._row_to_job(r) for r in rows]
+            jobs = [self._row_to_job(r) for r in rows]
+            if use_cache:
+                with self._cache_lock:
+                    self._active_jobs_cache = (ver, time.monotonic(), jobs)
+            return self._filter_active_at(jobs, now_dt)
+
+        if conn is not None:
+            return _load(conn)
+        with self._conn() as owned_conn:
+            return _load(owned_conn)
+
+    def count_active_fresh_grad_jobs(self, max_stale_days: int = 7) -> int:
+        return len(self._get_active_fresh_grad_jobs(max_stale_days=max_stale_days))
+
+    def list_unmatched_fresh_grad_jobs(self, user_id: int, max_stale_days: int = 7) -> list[Job]:
+        with self._conn() as conn:
+            active = self._get_active_fresh_grad_jobs(max_stale_days=max_stale_days, conn=conn)
+            if not active:
+                return []
+            matched_ids = {
+                r[0] for r in conn.execute("SELECT job_id FROM matches WHERE user_id = ?", (user_id,)).fetchall()
+            }
+        return [j for j in active if j.id not in matched_ids]
 
     # ── Matches & Clicks ─────────────────────────────────────────────────
 
-    def _row_to_match(self, row: sqlite3.Row) -> Match:
+    def _row_to_match(self, row: sqlite3.Row, prefix: str = "") -> Match:
         return Match(
-            id=row["id"],
-            user_id=row["user_id"],
-            job_id=row["job_id"],
-            score=row["score"],
-            fit_reasons=json.loads(row["fit_reasons_json"] or "[]"),
-            status=row["status"],
-            clicked_at=_from_iso(row["clicked_at"]),
-            reminder_sent_at=_from_iso(row["reminder_sent_at"]),
-            created_at=_from_iso(row["created_at"]) or _utcnow(),
+            id=row[f"{prefix}id"],
+            user_id=row[f"{prefix}user_id"],
+            job_id=row[f"{prefix}job_id"],
+            score=row[f"{prefix}score"],
+            fit_reasons=json.loads(row[f"{prefix}fit_reasons_json"] or "[]"),
+            status=row[f"{prefix}status"],
+            clicked_at=_from_iso(row[f"{prefix}clicked_at"]),
+            reminder_sent_at=_from_iso(row[f"{prefix}reminder_sent_at"]),
+            created_at=_from_iso(row[f"{prefix}created_at"]) or _utcnow(),
         )
 
     def create_match(
@@ -838,37 +974,36 @@ class Database:
         statuses: Optional[list[MatchStatus]] = None,
         limit: int = 20,
     ) -> list[tuple[Match, Job]]:
+        cols = ", ".join(
+            [*(f"m.{c} AS m_{c}" for c in _MATCH_COLS), *(f"j.{c} AS j_{c}" for c in _JOB_COLS)]
+        )
         with self._conn() as conn:
             if statuses:
                 placeholders = ",".join("?" for _ in statuses)
                 rows = conn.execute(
                     f"""
-                    SELECT m.*, j.id AS j_id FROM matches m
+                    SELECT {cols}
+                    FROM matches m
                     JOIN jobs j ON j.id = m.job_id
                     WHERE m.user_id = ? AND m.status IN ({placeholders})
-                    ORDER BY m.created_at DESC
+                    ORDER BY m.created_at DESC, m.id DESC
                     LIMIT ?
                     """,
                     [user_id, *statuses, limit],
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    """
-                    SELECT m.*, j.id AS j_id FROM matches m
+                    f"""
+                    SELECT {cols}
+                    FROM matches m
                     JOIN jobs j ON j.id = m.job_id
                     WHERE m.user_id = ?
-                    ORDER BY m.created_at DESC
+                    ORDER BY m.created_at DESC, m.id DESC
                     LIMIT ?
                     """,
                     (user_id, limit),
                 ).fetchall()
-
-            results: list[tuple[Match, Job]] = []
-            for r in rows:
-                job_row = conn.execute("SELECT * FROM jobs WHERE id = ?", (r["j_id"],)).fetchone()
-                if job_row:
-                    results.append((self._row_to_match(r), self._row_to_job(job_row)))
-            return results
+            return [(self._row_to_match(r, prefix="m_"), self._row_to_job(r, prefix="j_")) for r in rows]
 
     def record_click(self, short_code: str, user_id: Optional[int] = None) -> Optional[Job]:
         now = _to_iso(_utcnow())
@@ -956,11 +1091,18 @@ class Database:
     ) -> list[tuple[User, Match, Job]]:
         now = _utcnow()
         cutoff = now + timedelta(hours=within_hours)
+        cols = ", ".join(
+            [
+                *(f"u.{c} AS u_{c}" for c in _USER_COLS),
+                *(f"m.{c} AS m_{c}" for c in _MATCH_COLS),
+                *(f"j.{c} AS j_{c}" for c in _JOB_COLS),
+            ]
+        )
         with self._conn() as conn:
             if channel is not None:
                 rows = conn.execute(
-                    """
-                    SELECT m.user_id, m.job_id
+                    f"""
+                    SELECT {cols}
                     FROM matches m
                     JOIN jobs j ON j.id = m.job_id
                     JOIN users u ON u.id = m.user_id
@@ -975,10 +1117,11 @@ class Database:
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    """
-                    SELECT m.user_id, m.job_id
+                    f"""
+                    SELECT {cols}
                     FROM matches m
                     JOIN jobs j ON j.id = m.job_id
+                    JOIN users u ON u.id = m.user_id
                     WHERE m.status = 'saved'
                       AND m.reminder_sent_at IS NULL
                       AND j.deadline_at IS NOT NULL
@@ -987,24 +1130,14 @@ class Database:
                     """,
                     (_to_iso(now), _to_iso(cutoff)),
                 ).fetchall()
-
-            due: list[tuple[User, Match, Job]] = []
-            for r in rows:
-                u_row = conn.execute("SELECT * FROM users WHERE id = ?", (r["user_id"],)).fetchone()
-                m_row = conn.execute(
-                    "SELECT * FROM matches WHERE user_id = ? AND job_id = ?",
-                    (r["user_id"], r["job_id"]),
-                ).fetchone()
-                j_row = conn.execute("SELECT * FROM jobs WHERE id = ?", (r["job_id"],)).fetchone()
-                if u_row and m_row and j_row:
-                    due.append(
-                        (
-                            self._row_to_user(u_row),
-                            self._row_to_match(m_row),
-                            self._row_to_job(j_row),
-                        )
-                    )
-            return due
+            return [
+                (
+                    self._row_to_user(r, prefix="u_"),
+                    self._row_to_match(r, prefix="m_"),
+                    self._row_to_job(r, prefix="j_"),
+                )
+                for r in rows
+            ]
 
     def mark_reminder_sent(self, user_id: int, job_id: int) -> None:
         with self._conn() as conn:
@@ -1049,7 +1182,10 @@ class Database:
                 """,
                 (SEED_SOURCE, cutoff),
             )
-            return int(cur.rowcount or 0)
+            pruned = int(cur.rowcount or 0)
+        if pruned:
+            self._invalidate_jobs_cache()
+        return pruned
 
     def get_stats(self, max_stale_days: int = 7) -> dict[str, object]:
         now_dt = _utcnow()

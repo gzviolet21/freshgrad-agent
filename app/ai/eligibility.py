@@ -19,6 +19,7 @@ Rules:
 
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass, field
 
@@ -400,17 +401,22 @@ def _cv_education_level(cv: UserCV) -> str | None:
 # ── Public API ───────────────────────────────────────────────────────────
 
 
-def extract_job_requirements(job: Job) -> JobRequirements:
-    text = job.description_text or ""
-    all_majors, families, related = _jd_major_requirement(text)
+@functools.lru_cache(maxsize=4096)
+def _cached_extract_job_requirements(title: str, description: str) -> JobRequirements:
+    job = Job(external_id="", source="", title=title, company="", location="", apply_url="", description_text=description)
+    all_majors, families, related = _jd_major_requirement(description)
     return JobRequirements(
         required_languages=_required_languages(job),
         all_majors=all_majors,
         major_families=families,
         major_related_ok=related,
-        min_gpa=parse_min_gpa(text),
-        requires_masters=_jd_requires_masters(f"{job.title}\n{text}"),
+        min_gpa=parse_min_gpa(description),
+        requires_masters=_jd_requires_masters(f"{title}\n{description}"),
     )
+
+
+def extract_job_requirements(job: Job) -> JobRequirements:
+    return _cached_extract_job_requirements(job.title or "", job.description_text or "")
 
 
 def check_eligibility(cv: UserCV, job: Job, reqs: JobRequirements | None = None) -> EligibilityResult:

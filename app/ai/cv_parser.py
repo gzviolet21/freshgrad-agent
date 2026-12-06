@@ -174,11 +174,29 @@ _SKILL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     for skill in _KNOWN_SKILLS
 ]
 
+# Precompute a single master regex for 1-pass skill scanning across long JDs,
+# crediting every skill whose pattern matches an extracted alias hit.
+_ALL_ALIASES_DESC: list[str] = sorted(
+    {p.lower() for skill in _KNOWN_SKILLS for p in _SKILL_ALIASES.get(skill, [skill])},
+    key=len,
+    reverse=True,
+)
+_ALIAS_TO_SKILL_INDICES: dict[str, tuple[int, ...]] = {
+    alias: tuple(idx for idx, (_, pat) in enumerate(_SKILL_PATTERNS) if pat.search(alias))
+    for alias in _ALL_ALIASES_DESC
+}
+_SKILL_MASTER_RE: re.Pattern[str] = re.compile(
+    rf"(?=(?<![\w])({'|'.join(re.escape(a) for a in _ALL_ALIASES_DESC)})(?![\w]))"
+)
+
 
 def find_known_skills(text: str, max_skills: Optional[int] = None) -> list[str]:
     """Canonical skills (taxonomy order) mentioned in ``text``, honoring Indonesian aliases."""
     lower = text.lower()
-    found = [skill for skill, pat in _SKILL_PATTERNS if pat.search(lower)]
+    hit_indices: set[int] = set()
+    for m in _SKILL_MASTER_RE.finditer(lower):
+        hit_indices.update(_ALIAS_TO_SKILL_INDICES.get(m.group(1), ()))
+    found = [_KNOWN_SKILLS[idx] for idx in sorted(hit_indices)]
     return found[:max_skills] if max_skills else found
 
 

@@ -9,6 +9,9 @@ no images) so ATS parsers can read it, and the HTML box shrinks to keep it on on
 from __future__ import annotations
 
 import copy
+import hashlib
+import threading
+from collections import OrderedDict
 from html import escape
 from typing import Optional
 
@@ -114,18 +117,30 @@ def _box() -> pymupdf.Rect:
     return pymupdf.Rect(margin, margin, A4[0] - margin, A4[1] - margin)
 
 
+_FIT_CACHE_LOCK = threading.Lock()
+_FIT_CACHE: OrderedDict[str, CVContent] = OrderedDict()
+_FIT_CACHE_MAX = 32
+
+
+def _measure_fill_on_doc(doc: pymupdf.Document, box: pymupdf.Rect, content: CVContent) -> float:
+    page = doc.new_page(width=A4[0], height=A4[1])
+    spare, _ = page.insert_htmlbox(box, render_cv_html(content), css=_CSS, scale_low=1)
+    doc.delete_page(0)
+    if spare < 0:
+        return 1.01
+    return 1.0 - spare / box.height
+
+
 def measure_fill(content: CVContent) -> float:
     """Fraction of the A4 text box the CV fills at full size; > 1.0 means it overflows."""
     doc = pymupdf.open()
     try:
-        page = doc.new_page(width=A4[0], height=A4[1])
-        box = _box()
-        spare, _ = page.insert_htmlbox(box, render_cv_html(content), css=_CSS, scale_low=1)
-        if spare < 0:
-            return 1.01
-        return 1.0 - spare / box.height
+        return _measure_fill_on_doc(doc, _box(), content)
     finally:
         doc.close()
+
+
+_ORIGINAL_MEASURE_FILL = measure_fill
 
 
 def _drop_lowest_bullet(blocks: list[EntryBlock], keep_min: int) -> bool:
@@ -172,6 +187,16 @@ def fit_cv_content(content: CVContent, max_steps: int = 80) -> CVContent:
     first, and within a role the least job-relevant bullet goes first. If it still overflows,
     the PDF renderer shrinks the font as a last resort.
     """
+    raw_key = f"{max_steps}|{content.full_name}|{content.target_role}|{content.company}|{content.lang}|{render_cv_html(content)}"
+    cache_key = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+    use_cache = measure_fill is _ORIGINAL_MEASURE_FILL
+    if use_cache:
+        with _FIT_CACHE_LOCK:
+            hit = _FIT_CACHE.get(cache_key)
+            if hit is not None:
+                _FIT_CACHE.move_to_end(cache_key)
+                return copy.deepcopy(hit)
+
     c = copy.deepcopy(content)
     side = lambda: c.leadership + c.projects  # noqa: E731
     steps = (
@@ -188,11 +213,27 @@ def fit_cv_content(content: CVContent, max_steps: int = 80) -> CVContent:
         lambda: _drop_last_bare_entry(c.leadership, 0),
         lambda: _drop_lowest_bullet(c.experience, 1),
     )
-    for _ in range(max_steps):
-        if measure_fill(c) <= 1.0:
-            break
-        if not any(step() for step in steps):
-            break
+    if use_cache:
+        doc = pymupdf.open()
+        box = _box()
+        try:
+            for _ in range(max_steps):
+                if _measure_fill_on_doc(doc, box, c) <= 1.0:
+                    break
+                if not any(step() for step in steps):
+                    break
+        finally:
+            doc.close()
+        with _FIT_CACHE_LOCK:
+            _FIT_CACHE[cache_key] = copy.deepcopy(c)
+            while len(_FIT_CACHE) > _FIT_CACHE_MAX:
+                _FIT_CACHE.popitem(last=False)
+    else:
+        for _ in range(max_steps):
+            if measure_fill(c) <= 1.0:
+                break
+            if not any(step() for step in steps):
+                break
     return c
 
 

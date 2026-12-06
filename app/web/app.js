@@ -1053,10 +1053,10 @@ function renderChat() {
 
 function renderAll() {
   updateChrome();
-  renderLoker();
-  renderProfile();
-  renderSaved();
-  renderChat();
+  if (state.tab === "loker") renderLoker();
+  else if (state.tab === "profile") renderProfile();
+  else if (state.tab === "saved") renderSaved();
+  else if (state.tab === "chat") renderChat();
 }
 
 function resetDeckCache() {
@@ -1337,9 +1337,8 @@ async function sendChatMessage(text) {
     });
     state.chatHistory = res.history || state.chatHistory;
     if (res.user) state.user = res.user;
-    const me = await api("/api/web/me");
-    state.currentJob = me.last_job || state.currentJob;
-    state.savedCount = me.saved_count ?? state.savedCount;
+    if (res.last_job !== undefined) state.currentJob = res.last_job || state.currentJob;
+    if (res.saved_count !== undefined) state.savedCount = res.saved_count;
   } catch (err) {
     state.chatHistory = [...state.chatHistory, { role: "assistant", content: err.message }];
   } finally {

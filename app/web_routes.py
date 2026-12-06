@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Literal, Optional
 from urllib.parse import unquote
 
-from fastapi import FastAPI, Header, HTTPException, Request, Response
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
@@ -280,11 +280,26 @@ def register_web_routes(
         if not sid:
             sid = uuid.uuid4().hex
             is_new_cookie = True
-        user, created = db.get_or_create_user(sid, name="", channel="web")
-        if created:
-            # Default Web UI users to Bahasa Indonesia on first visit.
-            user = db.update_user(user.id, language="id")
+        # Default Web UI users to Bahasa Indonesia on first visit in a single write.
+        user, _ = db.get_or_create_user(sid, name="", channel="web", default_language="id")
         return user, is_new_cookie, _sign_sid(sid, secret)
+
+    def _recent_match_summary(user: User) -> tuple[int, Optional[dict[str, object]]]:
+        recent_matches = db.list_user_matches(user.id, limit=50)
+        saved_count = sum(1 for m, _ in recent_matches if m.status in ("saved", "applied", "interviewing"))
+        last_job_data = None
+        if recent_matches:
+            m0, j0 = recent_matches[0]
+            if m0.status != "dismissed":
+                last_job_data = _serialize_job(
+                    user,
+                    j0,
+                    cfg,
+                    score=m0.score,
+                    reasons=m0.fit_reasons,
+                    status=m0.status,
+                )
+        return saved_count, last_job_data
 
     def _attach_cookie(response: Response, signed_cookie: str, is_new: bool) -> None:
         if not is_new:
@@ -300,54 +315,43 @@ def register_web_routes(
         )
 
     @app.get("/", response_class=HTMLResponse)
-    async def web_index() -> HTMLResponse:
+    def web_index() -> HTMLResponse:
         index_path = WEB_DIR / "index.html"
         if not index_path.exists():
             raise HTTPException(status_code=404, detail="Web UI not found")
         return HTMLResponse(index_path.read_text(encoding="utf-8"))
 
     @app.get("/static/{filename}")
-    async def web_static(filename: str) -> FileResponse:
+    def web_static(filename: str, v: Optional[str] = Query(default=None)) -> FileResponse:
         media_type = _STATIC_ALLOWLIST.get(filename)
         if not media_type:
             raise HTTPException(status_code=404, detail="Asset not found")
         target = WEB_DIR / filename
         if not target.exists():
             raise HTTPException(status_code=404, detail="Asset not found")
-        cache_hdr = "public, max-age=86400" if filename == "logo.jpg" else "no-cache"
+        if v:
+            cache_hdr = "public, max-age=604800, immutable"
+        elif filename == "logo.jpg":
+            cache_hdr = "public, max-age=86400"
+        else:
+            cache_hdr = "no-cache"
         return FileResponse(target, media_type=media_type, headers={"Cache-Control": cache_hdr})
 
     @app.get("/api/web/me")
-    async def web_me(request: Request) -> JSONResponse:
+    def web_me(request: Request) -> JSONResponse:
         user, is_new, cookie_val = _get_or_init_session(request)
         lang = lang_of(user)
         cv_obj = db.get_user_cv(user.id)
         cv_data, ats_score = _serialize_cv(cv_obj, lang)
-        saved = db.list_user_matches(user.id, statuses=["saved", "applied", "interviewing"], limit=50)
-
-        last_job_obj = db.get_last_shown_job(user.id)
-        last_job_data = None
-        if last_job_obj is not None and last_job_obj.id is not None:
-            recent_matches = {j.id: m for m, j in db.list_user_matches(user.id, limit=15)}
-            m = recent_matches.get(last_job_obj.id)
-            if m is None or m.status != "dismissed":
-                last_job_data = _serialize_job(
-                    user,
-                    last_job_obj,
-                    cfg,
-                    score=m.score if m else None,
-                    reasons=m.fit_reasons if m else None,
-                    status=m.status if m else None,
-                )
-
-        stats = db.get_stats()
+        saved_count, last_job_data = _recent_match_summary(user)
+        active_count = db.count_active_fresh_grad_jobs()
         resp = JSONResponse(
             {
                 "user": _serialize_user(user),
                 "cv": cv_data,
                 "ats_score": ats_score,
-                "saved_count": len(saved),
-                "active_jobs_count": stats.get("jobs_active_fresh_grad", 0),
+                "saved_count": saved_count,
+                "active_jobs_count": active_count,
                 "last_job": last_job_data,
             }
         )
@@ -359,7 +363,7 @@ def register_web_routes(
         request: Request,
         x_filename: Optional[str] = Header(default="cv.pdf"),
     ) -> JSONResponse:
-        user, is_new, cookie_val = _get_or_init_session(request)
+        user, is_new, cookie_val = await asyncio.to_thread(_get_or_init_session, request)
         limiter.check(f"ai:{user.id}")
         lang = lang_of(user)
 
@@ -378,23 +382,28 @@ def register_web_routes(
         except CVValidationError as exc:
             raise HTTPException(status_code=400, detail=_plain(t(lang, f"cv_err_{exc.code}"))) from exc
 
-        if structured.full_name and not user.name:
-            user = db.update_user(user.id, name=structured.full_name)
-        else:
-            user = db.get_user(user.id) or user
+        def _finish_upload() -> tuple[User, Optional[dict[str, object]], Optional[dict[str, object]]]:
+            nonlocal user
+            if structured.full_name and not user.name:
+                user = db.update_user(user.id, name=structured.full_name)
+            else:
+                user = db.get_user(user.id) or user
 
-        # Auto-ready once user has CV + locations (or preserve ready).
-        if user.target_locations:
-            user = db.update_user(user.id, onboarding_step="ready")
+            # Auto-ready once user has CV + locations (or preserve ready).
+            if user.target_locations:
+                user = db.update_user(user.id, onboarding_step="ready")
 
-        cv_obj = db.get_user_cv(user.id)
-        cv_data, ats_score = _serialize_cv(cv_obj, lang_of(user))
+            cv_obj = db.get_user_cv(user.id)
+            cv_data, ats_score = _serialize_cv(cv_obj, lang_of(user))
+            return user, cv_data, ats_score
+
+        user, cv_data, ats_score = await asyncio.to_thread(_finish_upload)
         resp = JSONResponse({"user": _serialize_user(user), "cv": cv_data, "ats_score": ats_score})
         _attach_cookie(resp, cookie_val, is_new)
         return resp
 
     @app.patch("/api/web/preferences")
-    async def web_preferences(request: Request, body: WebPreferencesPatch) -> JSONResponse:
+    def web_preferences(request: Request, body: WebPreferencesPatch) -> JSONResponse:
         user, is_new, cookie_val = _get_or_init_session(request)
 
         new_locs = body.target_locations
@@ -416,7 +425,7 @@ def register_web_routes(
                     if r not in options:
                         options.append(r)
                 cv_obj.structured.role_options = options[:6]
-                emb = await asyncio.to_thread(embed_cv, cv_obj.structured, ai)
+                emb = embed_cv(cv_obj.structured, ai)
                 db.upsert_user_cv(user.id, cv_obj.filename, cv_obj.raw_text, cv_obj.structured, emb)
 
         next_step = None
@@ -442,7 +451,7 @@ def register_web_routes(
         return resp
 
     @app.post("/api/web/match/next")
-    async def web_next_match(request: Request) -> JSONResponse:
+    def web_next_match(request: Request) -> JSONResponse:
         user, is_new, cookie_val = _get_or_init_session(request)
         limiter.check(f"ai:{user.id}")
         lang = lang_of(user)
@@ -453,7 +462,7 @@ def register_web_routes(
             return resp
 
         candidates = db.list_unmatched_fresh_grad_jobs(user.id)
-        ranked = await asyncio.to_thread(rank_jobs_for_user, user, cv_obj, candidates, ai, 1)
+        ranked = rank_jobs_for_user(user, cv_obj, candidates, ai, 1)
         if not ranked:
             resp = JSONResponse({"job": None, "message": t(lang, "caught_up")})
             _attach_cookie(resp, cookie_val, is_new)
@@ -472,7 +481,7 @@ def register_web_routes(
         return resp
 
     @app.post("/api/web/match/batch")
-    async def web_match_batch(
+    def web_match_batch(
         request: Request,
         body: Optional[WebMatchBatchRequest] = None,
     ) -> JSONResponse:
@@ -493,7 +502,7 @@ def register_web_routes(
             for j in db.list_unmatched_fresh_grad_jobs(user.id)
             if j.id is not None and j.id not in excluded
         ]
-        ranked = await asyncio.to_thread(rank_jobs_for_user, user, cv_obj, candidates, ai, limit)
+        ranked = rank_jobs_for_user(user, cv_obj, candidates, ai, limit)
         if not ranked:
             resp = JSONResponse({"jobs": [], "message": t(lang, "caught_up")})
             _attach_cookie(resp, cookie_val, is_new)
@@ -515,7 +524,7 @@ def register_web_routes(
         return resp
 
     @app.post("/api/web/matches/{job_id}/action")
-    async def web_match_action(request: Request, job_id: int, body: WebMatchAction) -> JSONResponse:
+    def web_match_action(request: Request, job_id: int, body: WebMatchAction) -> JSONResponse:
         user, is_new, cookie_val = _get_or_init_session(request)
         job = db.get_job(job_id)
         if job is None:
@@ -550,7 +559,7 @@ def register_web_routes(
         return resp
 
     @app.get("/api/web/matches/{job_id}/tailor")
-    async def web_tailor_job(request: Request, job_id: int) -> JSONResponse:
+    def web_tailor_job(request: Request, job_id: int) -> JSONResponse:
         user, is_new, cookie_val = _get_or_init_session(request)
         limiter.check(f"ai:{user.id}")
         lang = lang_of(user)
@@ -561,7 +570,7 @@ def register_web_routes(
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found")
 
-        res = await asyncio.to_thread(tailor_cv_and_dm, user, cv_obj, job, ai)
+        res = tailor_cv_and_dm(user, cv_obj, job, ai)
         hr_email = (
             job.recruiter_contact.strip()
             if "@" in (job.recruiter_contact or "")
@@ -584,7 +593,7 @@ def register_web_routes(
         return resp
 
     @app.get("/api/web/matches/{job_id}/cv.pdf")
-    async def web_download_tailored_pdf(request: Request, job_id: int) -> Response:
+    def web_download_tailored_pdf(request: Request, job_id: int) -> Response:
         user, _, _ = _get_or_init_session(request)
         limiter.check(f"ai:{user.id}")
         lang = lang_of(user)
@@ -595,8 +604,8 @@ def register_web_routes(
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found")
 
-        res = await asyncio.to_thread(tailor_cv_and_dm, user, cv_obj, job, ai)
-        filename, pdf_bytes = await asyncio.to_thread(build_tailored_cv_pdf, user, cv_obj, job, res)
+        res = tailor_cv_and_dm(user, cv_obj, job, ai)
+        filename, pdf_bytes = build_tailored_cv_pdf(user, cv_obj, job, res)
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
@@ -604,7 +613,7 @@ def register_web_routes(
         )
 
     @app.get("/api/web/matches/{job_id}/cv.docx")
-    async def web_download_tailored_docx(request: Request, job_id: int) -> Response:
+    def web_download_tailored_docx(request: Request, job_id: int) -> Response:
         user, _, _ = _get_or_init_session(request)
         limiter.check(f"ai:{user.id}")
         lang = lang_of(user)
@@ -615,8 +624,8 @@ def register_web_routes(
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found")
 
-        res = await asyncio.to_thread(tailor_cv_and_dm, user, cv_obj, job, ai)
-        filename, docx_bytes = await asyncio.to_thread(build_tailored_cv_docx, user, cv_obj, job, res)
+        res = tailor_cv_and_dm(user, cv_obj, job, ai)
+        filename, docx_bytes = build_tailored_cv_docx(user, cv_obj, job, res)
         return Response(
             content=docx_bytes,
             media_type=DOCX_MIME,
@@ -624,13 +633,13 @@ def register_web_routes(
         )
 
     @app.get("/api/web/cv/template.docx")
-    async def web_download_blank_cv_template(
+    def web_download_blank_cv_template(
         request: Request,
         lang: Optional[Literal["en", "id"]] = None,
     ) -> Response:
         user, is_new, cookie_val = _get_or_init_session(request)
         chosen_lang = lang if lang in ("en", "id") else lang_of(user)
-        filename, docx_bytes = await asyncio.to_thread(build_blank_ats_template_docx, chosen_lang)
+        filename, docx_bytes = build_blank_ats_template_docx(chosen_lang)
         resp = Response(
             content=docx_bytes,
             media_type=DOCX_MIME,
@@ -640,7 +649,7 @@ def register_web_routes(
         return resp
 
     @app.get("/api/web/saved")
-    async def web_saved(request: Request) -> JSONResponse:
+    def web_saved(request: Request) -> JSONResponse:
         user, is_new, cookie_val = _get_or_init_session(request)
         items = db.list_user_matches(user.id, statuses=["saved", "applied", "interviewing"], limit=25)
         serialized = [
@@ -652,7 +661,7 @@ def register_web_routes(
         return resp
 
     @app.get("/api/web/chat")
-    async def web_chat_history(request: Request) -> JSONResponse:
+    def web_chat_history(request: Request) -> JSONResponse:
         user, is_new, cookie_val = _get_or_init_session(request)
         history = db.list_recent_chat_messages(user.id, limit=12)
         resp = JSONResponse({"history": history})
@@ -660,16 +669,17 @@ def register_web_routes(
         return resp
 
     @app.post("/api/web/chat")
-    async def web_chat_send(request: Request, body: WebChatRequest) -> JSONResponse:
+    def web_chat_send(request: Request, body: WebChatRequest) -> JSONResponse:
         user, is_new, cookie_val = _get_or_init_session(request)
         limiter.check(f"ai:{user.id}")
         clean_msg = (body.message or "").strip()
         if not clean_msg:
             raise HTTPException(status_code=400, detail="Message cannot be empty")
 
-        replies = await asyncio.to_thread(core.handle_free_text, user, clean_msg)
+        replies = core.handle_free_text(user, clean_msg)
         refreshed = db.get_user(user.id) or user
         history = db.list_recent_chat_messages(user.id, limit=12)
+        saved_count, last_job_data = _recent_match_summary(refreshed)
         resp = JSONResponse(
             {
                 "replies": [
@@ -688,13 +698,15 @@ def register_web_routes(
                 ],
                 "history": history,
                 "user": _serialize_user(refreshed),
+                "saved_count": saved_count,
+                "last_job": last_job_data,
             }
         )
         _attach_cookie(resp, cookie_val, is_new)
         return resp
 
     @app.post("/api/web/reset")
-    async def web_reset(request: Request) -> JSONResponse:
+    def web_reset(request: Request) -> JSONResponse:
         user, is_new, cookie_val = _get_or_init_session(request)
         cleared = db.reset_user_feed(user.id)
         refreshed = db.get_user(user.id) or user

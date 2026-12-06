@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import re
@@ -494,10 +495,20 @@ def _skill_weight(skill: str) -> float:
     return 1.0
 
 
-def _job_skill_set(job: Job) -> set[str]:
-    skills = {s.lower() for s in job.skills_required}
-    skills.update(s.lower() for s in find_known_skills(f"{job.title}\n{job.description_text}"))
-    return skills
+@functools.lru_cache(maxsize=4096)
+def _cached_job_skill_set(title: str, description: str, skills_req: tuple[str, ...]) -> frozenset[str]:
+    skills = {s.lower() for s in skills_req}
+    skills.update(s.lower() for s in find_known_skills(f"{title}\n{description}"))
+    return frozenset(skills)
+
+
+@functools.lru_cache(maxsize=512)
+def _skill_word_re(key: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<!\w){re.escape(key)}(?!\w)", re.IGNORECASE)
+
+
+def _job_skill_set(job: Job) -> frozenset[str]:
+    return _cached_job_skill_set(job.title, job.description_text, tuple(job.skills_required))
 
 
 def _match_skills(cv_skills: list[str], job: Job) -> tuple[float, list[str]]:
@@ -511,7 +522,7 @@ def _match_skills(cv_skills: list[str], job: Job) -> tuple[float, list[str]]:
         if not key or key in seen:
             continue
         hit = key in job_skills or (
-            len(key) >= 3 and re.search(rf"(?<!\w){re.escape(key)}(?!\w)", job_text, re.IGNORECASE) is not None
+            len(key) >= 3 and _skill_word_re(key).search(job_text) is not None
         )
         if hit:
             matched.append(skill)

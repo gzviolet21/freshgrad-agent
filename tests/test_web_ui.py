@@ -219,4 +219,12 @@ def test_web_ui_audit_guardrails(tmp_path) -> None:
     assert "openConfirmSheet" in js and "/api/web/reset" in js
     assert 'for="custom-neg-input"' in js
     assert "btn-toggle-prefs" in js
+    versioned_js = client.get("/static/app.js?v=6")
+    assert versioned_js.status_code == 200
+    assert "immutable" in versioned_js.headers.get("cache-control", "")
+
+    chat = client.post("/api/web/chat", json={"message": "halo"})
+    assert chat.status_code == 200
+    body = chat.json()
+    assert "last_job" in body and "saved_count" in body
 
