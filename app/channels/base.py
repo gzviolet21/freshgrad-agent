@@ -5,7 +5,7 @@ from html import escape
 from urllib.parse import urlparse
 
 from app.i18n import DEFAULT_LANG, Lang, greeting_for_hour, lang_of, short_date, t
-from app.models import Job, StructuredCV, TailoringResult, User
+from app.models import Job, StructuredCV, TailoringResult, User, UserCV
 
 
 def is_local_url(url: str) -> bool:
@@ -175,17 +175,48 @@ def format_reminder_html(job: Job, apply_link: str, lang: Lang = DEFAULT_LANG) -
     )
 
 
+def vet_tailoring(user: User, cv: UserCV, job: Job, result: TailoringResult) -> TailoringResult:
+    """Keep only what the tailored CV itself would print.
+
+    Runs the same fact checks as the PDF/.docx renderers (``cv_docx.build_cv_content``, no AI
+    call): AI bullet rewrites that the CV can't back up are dropped, and job-ad keywords the
+    CV doesn't show move to ``unbacked_keywords`` so the card can list them as gaps.
+    """
+    from app.ai.cv_docx import build_cv_content
+
+    try:
+        content = build_cv_content(user, cv, job, result)
+    except Exception:
+        # Never let a renderer bug break the chat card; drop all rewrites to stay safe.
+        return result.model_copy(update={"bullet_rewrites": [], "vetted": True})
+    rejected = set(content.rejected_rewrites)
+    unbacked = set(content.unbacked_keywords)
+    return result.model_copy(
+        update={
+            "bullet_rewrites": [b for b in result.bullet_rewrites if b not in rejected],
+            "ats_keywords": [k for k in result.ats_keywords if k not in unbacked],
+            "unbacked_keywords": [k for k in result.ats_keywords if k in unbacked],
+            "vetted": True,
+        }
+    )
+
+
 def format_tailoring_html(job: Job, result: TailoringResult, lang: Lang = DEFAULT_LANG) -> str:
+    """Tailoring card. Pass a result from ``vet_tailoring`` so only CV-backed bullets show."""
     from app.ai.id_extract import extract_hr_email
 
     kw = ", ".join(result.ats_keywords[:6])
     bullets = "\n".join(f"• {escape(b)}" for b in result.bullet_rewrites[:3])
-    parts = [
-        f"{t(lang, 'tailor_title', title=escape(job.title), company=escape(job.company))}\n",
-        f"{t(lang, 'tailor_keywords')}\n<code>{escape(kw)}</code>\n",
-        f"{t(lang, 'tailor_bullets')}\n{bullets}\n",
-        f"{t(lang, 'tailor_dm')}\n<i>{escape(result.recruiter_dm)}</i>",
-    ]
+    if not bullets and result.vetted:
+        bullets = t(lang, "tailor_bullets_none")
+    parts = [f"{t(lang, 'tailor_title', title=escape(job.title), company=escape(job.company))}\n"]
+    if kw:
+        parts.append(f"{t(lang, 'tailor_keywords')}\n<code>{escape(kw)}</code>\n")
+    if result.unbacked_keywords:
+        parts.append(f"{t(lang, 'tailor_gaps', keywords=escape(', '.join(result.unbacked_keywords[:6])))}\n")
+    if bullets:
+        parts.append(f"{t(lang, 'tailor_bullets')}\n{bullets}\n")
+    parts.append(f"{t(lang, 'tailor_dm')}\n<i>{escape(result.recruiter_dm)}</i>")
     if result.email_subject or result.email_body:
         hr_email = (
             job.recruiter_contact.strip()

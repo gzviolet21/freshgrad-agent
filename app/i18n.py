@@ -69,6 +69,14 @@ STRINGS: dict[str, dict[str, str]] = {
         "tailor_keywords": "<b>1. Priority ATS Keywords:</b>",
         "tailor_bullets": "<b>2. CV Bullet Tweaks:</b>",
         "tailor_dm": "<b>3. Ready-to-Send Recruiter DM:</b>",
+        "tailor_gaps": (
+            "⚠️ <b>The job also asks for:</b> {keywords}\n"
+            "<i>Your CV doesn't show these, so I left them out. Only add them if they're true.</i>"
+        ),
+        "tailor_bullets_none": (
+            "<i>No AI rewrite passed the fact check, so your CV keeps your own bullets, "
+            "ordered for this job.</i>"
+        ),
         "tailor_email": "<b>4. Ready-to-Send Application Email:</b>",
         # Fit reasons (offline ranking)
         "reason_skills": "Matches your {skills} skills",
@@ -96,6 +104,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "btn_apply": "🔗 Apply Now",
         "btn_tailor": "⚡ Tailor CV & DM",
         "btn_cv_pdf": "📄 Download Tailored CV (PDF)",
+        "btn_cv_docx": "📝 Editable CV (Word)",
         "btn_save": "🔖 Save",
         "btn_more": "➡️ Next Match",
         "btn_skip": "👎 Not for me",
@@ -111,6 +120,12 @@ STRINGS: dict[str, dict[str, str]] = {
         "btn_loc_indonesia": "🇮🇩 All Indonesia",
         "btn_loc_remote": "💻 Remote (ID / APAC)",
         "btn_loc_sea": "🌏 SG / MY / All SEA",
+        "btn_loc_bandung": "⛰️ Bandung / West Java",
+        "btn_loc_semarang": "🏯 Semarang / Central Java",
+        "btn_loc_surabaya": "🌉 Surabaya / East Java",
+        "btn_loc_bali": "🏝️ Bali & Nusra",
+        "btn_loc_sumatera": "🌴 Sumatera",
+        "btn_loc_kalsul": "🌳 Kalimantan & Sulawesi",
         "btn_visa_no": "Yes, I can work without visa ✅",
         "btn_visa_yes": "I need visa sponsorship 🌍",
         "btn_mark_applied": "Mark Applied: {company}",
@@ -120,7 +135,8 @@ STRINGS: dict[str, dict[str, str]] = {
             "I'm your <b>Fresh-Grad Full-Time Job Agent</b> for <b>Indonesia (Jabodetabek) & SEA</b>.\n"
             "• Only verified <b>0–2 YOE full-time</b> roles (no magang or fake entry-level spam)\n"
             "• Matched directly to your CV + 1-tap CV tailoring & recruiter DMs\n\n"
-            "📄 <b>Step 1 of 3:</b> Drop your <b>CV (PDF, DOCX or a photo)</b> right here to get started.\n\n"
+            "📄 <b>Step 1 of 3:</b> Drop your <b>CV (PDF, DOCX or a photo)</b> right here to get started.\n"
+            "📝 No CV yet? Type /template for a blank ATS CV template.\n\n"
             "🇮🇩 Mau pakai Bahasa Indonesia? Ketik /lang"
         ),
         "need_cv_first": "Drop your CV (PDF, DOCX or photo) first so I can find roles aligned to your background!",
@@ -158,7 +174,31 @@ STRINGS: dict[str, dict[str, str]] = {
         "cv_err_generic": "Something went wrong while reading your CV. Please try again in a moment.",
         "roles_updated": "Updated your target roles! 📍 Next: where do you want to work?",
         "awaiting_cv_text": "Drop your CV as a PDF, DOCX or photo right here, and I'll set up your matches automatically!",
-        "help_text": "Use /match for a new job, /saved to check your pipeline, /cv to update your resume, or /lang to switch language.",
+        "help_text": "Use /match for a new job, /saved to check your pipeline, /cv to update your resume, /template for a blank ATS CV, or /lang to switch language. /help shows everything I can do.",
+        # Telegram "/" menu descriptions (BOT_COMMANDS in telegram_bot.py)
+        "cmd_match": "Next verified fresh-grad match",
+        "cmd_saved": "Saved & applied jobs",
+        "cmd_cv": "Upload a new CV",
+        "cmd_template": "Blank ATS CV template (Word)",
+        "cmd_settings": "Change work location",
+        "cmd_lang": "English / Bahasa Indonesia",
+        "cmd_reset": "Clear skipped jobs & filters",
+        "cmd_invite": "Invite friends",
+        "cmd_help": "Everything I can do",
+        "help_full": (
+            "<b>🤖 What I can do</b>\n\n"
+            "/match — next verified 0–2 YOE full-time match\n"
+            "/saved — your saved & applied jobs (with 48h deadline reminders)\n"
+            "/cv — upload a new CV (PDF, DOCX or photo)\n"
+            "/template — blank ATS CV template (Word)\n"
+            "/settings — change your work location\n"
+            "/lang — switch English / Bahasa Indonesia\n"
+            "/reset — clear skipped jobs and blocked keywords\n"
+            "/invite — invite friends\n\n"
+            "On a match card, tap <b>⚡ Tailor CV & DM</b> to get a recruiter message and a tailored CV "
+            "as <b>PDF</b> or editable <b>Word</b>. You can also just chat, e.g. "
+            "<i>\"cari loker data analyst di Bandung\"</i> or <i>\"no sales jobs\"</i>."
+        ),
         "cv_refreshed": "CV refreshed! Pulling a fresh match for you...",
         "step2_location": "📍 <b>Step 2 of 3:</b> Where are you looking for full-time roles?",
         "edit_roles_prompt": (
@@ -181,6 +221,12 @@ STRINGS: dict[str, dict[str, str]] = {
         "tailoring_wait": "Tailoring your CV bullets & recruiter DM...",
         "cv_pdf_wait": "📄 Generating your tailored 1-page ATS PDF CV...",
         "cv_pdf_caption": "📄 Tailored ATS CV for <b>{title}</b> @ {company} — ready to attach!",
+        "cv_docx_wait": "📝 Generating your tailored CV as an editable Word file...",
+        "cv_docx_caption": "📝 Editable CV for <b>{title}</b> @ {company}. Open it in Word or Google Docs to adjust, then export to PDF.",
+        "template_caption": (
+            "📝 <b>Blank ATS CV template</b> (Word). Fill it in, delete the guide page, and export to PDF.\n"
+            "Send the finished CV back here and I'll match jobs to it."
+        ),
         "searching_next_match": "🔍 Looking for your next verified match...",
         "skip_reason_prompt": "Hidden 👌 What was off? (1 tap helps me learn)",
         "skip_learned_domain": "✅ Noted — I'll stop showing <b>{keyword}</b> roles. Here's your next match:",
@@ -231,6 +277,14 @@ STRINGS: dict[str, dict[str, str]] = {
         "tailor_keywords": "<b>1. Kata Kunci ATS Prioritas:</b>",
         "tailor_bullets": "<b>2. Saran Poin CV:</b>",
         "tailor_dm": "<b>3. Pesan Siap Kirim ke HR/Recruiter:</b>",
+        "tailor_gaps": (
+            "⚠️ <b>Loker ini juga minta:</b> {keywords}\n"
+            "<i>CV kamu belum menunjukkan ini, jadi tidak aku masukkan. Tambahkan hanya kalau memang benar.</i>"
+        ),
+        "tailor_bullets_none": (
+            "<i>Tidak ada saran AI yang lolos cek fakta, jadi CV kamu tetap pakai poin aslimu, "
+            "diurutkan sesuai loker ini.</i>"
+        ),
         "tailor_email": "<b>4. Email Lamaran Siap Kirim:</b>",
         "reason_skills": "Cocok dengan skill {skills} kamu",
         "reason_track": "Sejalan dengan jalur karier kamu ({role})",
@@ -256,6 +310,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "btn_apply": "🔗 Lamar Sekarang",
         "btn_tailor": "⚡ Sesuaikan CV & Pesan",
         "btn_cv_pdf": "📄 Download CV ATS (PDF)",
+        "btn_cv_docx": "📝 CV Bisa Diedit (Word)",
         "btn_save": "🔖 Simpan",
         "btn_more": "➡️ Loker Berikutnya",
         "btn_skip": "👎 Kurang cocok",
@@ -271,6 +326,12 @@ STRINGS: dict[str, dict[str, str]] = {
         "btn_loc_indonesia": "🇮🇩 Seluruh Indonesia",
         "btn_loc_remote": "💻 Remote (ID / APAC)",
         "btn_loc_sea": "🌏 SG / MY / Seluruh SEA",
+        "btn_loc_bandung": "⛰️ Bandung / Jabar",
+        "btn_loc_semarang": "🏯 Semarang / Jateng",
+        "btn_loc_surabaya": "🌉 Surabaya / Jatim",
+        "btn_loc_bali": "🏝️ Bali & Nusra",
+        "btn_loc_sumatera": "🌴 Sumatera",
+        "btn_loc_kalsul": "🌳 Kalimantan & Sulawesi",
         "btn_visa_no": "Ya, bisa kerja tanpa visa ✅",
         "btn_visa_yes": "Saya butuh sponsor visa 🌍",
         "btn_mark_applied": "Tandai Sudah Lamar: {company}",
@@ -279,7 +340,8 @@ STRINGS: dict[str, dict[str, str]] = {
             "Aku <b>Agen Loker Full-Time untuk Fresh Graduate</b> di <b>Indonesia (Jabodetabek) & SEA</b>.\n"
             "• Hanya lowongan <b>full-time 0–2 tahun pengalaman</b> yang sudah diverifikasi (tanpa magang atau loker \"entry-level\" palsu)\n"
             "• Dicocokkan langsung dengan CV kamu + sesuaikan CV & pesan ke HR dalam 1 klik\n\n"
-            "📄 <b>Langkah 1 dari 3:</b> Kirim <b>CV kamu (PDF, DOCX, atau foto)</b> di sini untuk mulai.\n\n"
+            "📄 <b>Langkah 1 dari 3:</b> Kirim <b>CV kamu (PDF, DOCX, atau foto)</b> di sini untuk mulai.\n"
+            "📝 Belum punya CV? Ketik /template untuk template CV ATS kosong.\n\n"
             "🇬🇧 Prefer English? Type /lang"
         ),
         "need_cv_first": "Kirim CV kamu (PDF, DOCX, atau foto) dulu ya, biar aku bisa carikan lowongan yang sesuai dengan latar belakangmu!",
@@ -317,7 +379,31 @@ STRINGS: dict[str, dict[str, str]] = {
         "cv_err_generic": "Ada kendala saat membaca CV kamu. Coba lagi sebentar lagi ya.",
         "roles_updated": "Posisi incaran kamu sudah diperbarui! 📍 Selanjutnya: kamu mau kerja di mana?",
         "awaiting_cv_text": "Kirim CV kamu dalam bentuk PDF, DOCX, atau foto di sini, nanti aku siapkan lowongan yang cocok otomatis!",
-        "help_text": "Ketik /match untuk lowongan baru, /saved untuk cek lamaranmu, /cv untuk perbarui CV, atau /lang untuk ganti bahasa.",
+        "help_text": "Ketik /match untuk lowongan baru, /saved untuk cek lamaranmu, /cv untuk perbarui CV, /template untuk template CV ATS kosong, atau /lang untuk ganti bahasa. /help untuk lihat semua fitur.",
+        # Telegram "/" menu descriptions (BOT_COMMANDS in telegram_bot.py)
+        "cmd_match": "Loker fresh grad berikutnya",
+        "cmd_saved": "Loker tersimpan & dilamar",
+        "cmd_cv": "Upload CV baru",
+        "cmd_template": "Template CV ATS kosong (Word)",
+        "cmd_settings": "Ganti lokasi kerja",
+        "cmd_lang": "Bahasa Indonesia / English",
+        "cmd_reset": "Hapus loker dilewati & filter",
+        "cmd_invite": "Ajak teman",
+        "cmd_help": "Semua fitur",
+        "help_full": (
+            "<b>🤖 Yang bisa aku bantu</b>\n\n"
+            "/match — loker full-time 0–2 tahun berikutnya\n"
+            "/saved — loker yang kamu simpan & lamar (ada pengingat 48 jam sebelum deadline)\n"
+            "/cv — upload CV baru (PDF, DOCX, atau foto)\n"
+            "/template — template CV ATS kosong (Word)\n"
+            "/settings — ganti lokasi kerja\n"
+            "/lang — ganti Bahasa Indonesia / English\n"
+            "/reset — hapus loker yang dilewati & kata kunci yang diblokir\n"
+            "/invite — ajak teman\n\n"
+            "Di kartu loker, tekan <b>⚡ Sesuaikan CV & Pesan</b> untuk dapat pesan ke HR dan CV khusus loker itu "
+            "dalam <b>PDF</b> atau <b>Word</b> yang bisa diedit. Kamu juga bisa langsung chat, misalnya "
+            "<i>\"cari loker data analyst di Bandung\"</i> atau <i>\"jangan kasih sales\"</i>."
+        ),
         "cv_refreshed": "CV sudah diperbarui! Aku carikan lowongan baru untukmu...",
         "step2_location": "📍 <b>Langkah 2 dari 3:</b> Kamu cari kerja full-time di mana?",
         "edit_roles_prompt": (
@@ -340,6 +426,12 @@ STRINGS: dict[str, dict[str, str]] = {
         "tailoring_wait": "Lagi menyesuaikan poin CV & pesan untuk HR...",
         "cv_pdf_wait": "📄 Lagi bikin file CV ATS 1 halaman khusus loker ini...",
         "cv_pdf_caption": "📄 CV ATS khusus untuk <b>{title}</b> @ {company} — siap langsung dilampirkan!",
+        "cv_docx_wait": "📝 Lagi bikin CV khusus loker ini dalam format Word yang bisa diedit...",
+        "cv_docx_caption": "📝 CV yang bisa diedit untuk <b>{title}</b> @ {company}. Buka di Word atau Google Docs untuk disesuaikan, lalu simpan jadi PDF.",
+        "template_caption": (
+            "📝 <b>Template CV ATS kosong</b> (Word). Isi, hapus halaman panduannya, lalu simpan jadi PDF.\n"
+            "Kirim CV yang sudah jadi ke sini, nanti aku carikan loker yang cocok."
+        ),
         "searching_next_match": "🔍 Lagi nyari loker berikutnya yang paling cocok buat kamu...",
         "skip_reason_prompt": "Disembunyikan 👌 Kurang cocoknya di mana? (1 klik bantu aku belajar)",
         "skip_learned_domain": "✅ Siap — lowongan <b>{keyword}</b> nggak akan aku tampilkan lagi. Ini lowongan berikutnya:",
