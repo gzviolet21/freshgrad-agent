@@ -14,6 +14,7 @@ from app.channels.core import ActionButton, AgentCore, BotReply
 from app.channels.whatsapp_bot import (
     WhatsAppBotService,
     build_wa_payloads,
+    format_wa_bridge_text,
     html_to_wa_markdown,
     verify_meta_signature,
 )
@@ -223,3 +224,95 @@ def test_whatsapp_end_to_end_cv_onboarding_and_chat(tmp_path) -> None:
     user, _ = db.get_or_create_user("628123456789", channel="whatsapp")
     saved = db.list_user_matches(user.id, statuses=["saved"])
     assert len(saved) == 1 and saved[0][1].id == hr_job.id
+
+
+def test_format_wa_bridge_text_renders_numbered_choices() -> None:
+    btns = AgentCore.match_buttons(7, "https://example.com/apply", lang="id")
+    rendered, choices = format_wa_bridge_text(BotReply(text_html="<b>HR Staff</b>", buttons=btns), lang="id")
+    assert "*HR Staff*" in rendered
+    assert "1. " in rendered and "2. " in rendered and "3. " in rendered
+    assert choices == {"1": "tailor:7", "2": "save:7", "3": "more:7"}
+
+
+def test_baileys_bridge_endpoint_auth_and_end_to_end_flow(tmp_path) -> None:
+    import base64
+    from app.server import create_app
+
+    # 1. Fail-closed 503 when WA_BRIDGE_SECRET is unset
+    cfg_off = _wa_settings(whatsapp_access_token="", whatsapp_phone_number_id="", wa_bridge_secret="")
+    c_off = TestClient(create_app(db=Database(tmp_path / "off.db"), ai=AIClient(cfg_off), settings=cfg_off))
+    assert c_off.post("/internal/whatsapp/baileys", json={"sender": "6281", "text": "hi"}).status_code == 503
+
+    # 2. Live bridge secret + DB seeded with HR Jogja role
+    bridge_secret = "bridge-secret-xyz"
+    cfg = _wa_settings(whatsapp_access_token="", whatsapp_phone_number_id="", wa_bridge_secret=bridge_secret)
+    db = Database(tmp_path / "bridge.db")
+    ai = AIClient(cfg)
+    hr_job, _ = db.upsert_job(
+        Job(
+            external_id="br-hr-1",
+            source="lokerjogja:id",
+            title="HR Generalist",
+            company="PT Borneo Jogja",
+            location="Sleman, DI Yogyakarta, Indonesia",
+            country="Indonesia",
+            salary_text="Rp 4.500.000",
+            apply_url="https://example.com/hr-jogja",
+            description_text="Open for S1 Psikologi / Manajemen HRD fresh graduate. Recruitment, HRIS.",
+            skills_required=["Recruitment", "HRIS"],
+            embedding=ai.embed("HR Generalist Recruitment HRIS Yogyakarta"),
+        )
+    )
+    client = TestClient(create_app(db=db, ai=ai, settings=cfg))
+    assert client.get("/health").json()["whatsapp_bridge_configured"] is True
+
+    # Invalid / missing secret -> 401
+    assert client.post("/internal/whatsapp/baileys", json={"sender": "6281", "text": "Halo"}).status_code == 401
+    assert client.post("/internal/whatsapp/baileys", json={"sender": "6281", "text": "Halo"}, headers={"X-Bridge-Secret": "bad"}).status_code == 401
+
+    hdr = {"X-Bridge-Secret": bridge_secret}
+    sender = "6281999888777"
+
+    # Greeting -> Indonesian start_intro
+    r1 = client.post("/internal/whatsapp/baileys", json={"message_id": "b1", "sender": sender, "sender_name": "Rina", "text": "Halo"}, headers=hdr)
+    assert r1.status_code == 200
+    assert "Halo Rina" in r1.json()["replies"][0]
+
+    # Duplicate message_id -> ignored
+    r_dup = client.post("/internal/whatsapp/baileys", json={"message_id": "b1", "sender": sender, "sender_name": "Rina", "text": "Halo"}, headers=hdr)
+    assert r_dup.json()["replies"] == []
+
+    # Base64 CV upload -> CV summary + numbered choice (1 = Konfirmasi Posisi)
+    cv_b64 = base64.b64encode(b"RINA WIJAYA\nS1 Psikologi UGM (2025)\nTarget: HR Generalist\nSkills: Recruitment, HRIS, Excel\n").decode()
+    r2 = client.post(
+        "/internal/whatsapp/baileys",
+        json={"message_id": "b2", "sender": sender, "media_filename": "cv.txt", "media_mime": "text/plain", "media_base64": cv_b64},
+        headers=hdr,
+    )
+    assert "CV kamu" in r2.json()["replies"][0]
+    assert "1. Konfirmasi Posisi" in r2.json()["replies"][0]
+
+    # Reply "1" -> location menu (2 = Solo / Jogja)
+    r3 = client.post("/internal/whatsapp/baileys", json={"message_id": "b3", "sender": sender, "text": "1"}, headers=hdr)
+    assert "2. 🏛️ Solo / Jogja" in r3.json()["replies"][0]
+
+    # Reply "2" -> Solo/Jogja selected -> dealbreaker menu
+    r4 = client.post("/internal/whatsapp/baileys", json={"message_id": "b4", "sender": sender, "text": "2"}, headers=hdr)
+    assert "1. 🚫" in r4.json()["replies"][0]
+
+    # Reply "2" -> deal:skip -> returns live HR match card in Jogja with 1/2/3 actions
+    r5 = client.post("/internal/whatsapp/baileys", json={"message_id": "b5", "sender": sender, "text": "2"}, headers=hdr)
+    combined = "\n".join(r5.json()["replies"])
+    assert "HR Generalist" in combined
+    assert "2. 🔖 Simpan" in combined
+
+    # Reply "2" -> saves job in SQLite!
+    r6 = client.post("/internal/whatsapp/baileys", json={"message_id": "b6", "sender": sender, "text": "2"}, headers=hdr)
+    assert "disimpan" in r6.json()["replies"][0].lower()
+    user, _ = db.get_or_create_user(sender, channel="whatsapp")
+    saved = db.list_user_matches(user.id, statuses=["saved"])
+    assert len(saved) == 1 and saved[0][1].id == hr_job.id
+
+    # Natural free-text Q&A still works right after numbered menus!
+    r7 = client.post("/internal/whatsapp/baileys", json={"message_id": "b7", "sender": sender, "text": "gajinya berapa?"}, headers=hdr)
+    assert "4.500.000" in r7.json()["replies"][0]

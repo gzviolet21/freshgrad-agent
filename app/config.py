@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     whatsapp_app_secret: str = ""
     whatsapp_api_version: str = "v21.0"
 
+    # Optional Baileys WhatsApp Web bridge shared secret (POST /internal/whatsapp/baileys)
+    wa_bridge_secret: str = ""
+
     # Optional local SEA job-board APIs
     adzuna_app_id: str = ""
     adzuna_app_key: str = ""
@@ -93,6 +96,11 @@ class Settings(BaseSettings):
             and not token.lower().startswith("your_")
             and not phone_id.lower().startswith("your_")
         )
+
+    @property
+    def has_wa_bridge(self) -> bool:
+        secret = self.wa_bridge_secret.strip()
+        return bool(secret and not secret.lower().startswith("your_"))
 
 
 @lru_cache

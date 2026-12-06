@@ -7,6 +7,7 @@ All replies inside the 24-hour user-initiated window cost $0 on Meta Cloud API.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import hmac
 import html
@@ -38,6 +39,9 @@ logger = logging.getLogger(__name__)
 
 _GRAPH_BASE = "https://graph.facebook.com"
 _SEEN_CACHE_MAX = 1000
+_BRIDGE_OUTBOX: contextvars.ContextVar[Optional[list[BotReply]]] = contextvars.ContextVar(
+    "_wa_bridge_outbox", default=None
+)
 _NO_VISA_LOCATIONS = {"jabodetabek", "solo/jogja", "solo_jogja", "indonesia", "remote"}
 _START_GREETINGS = {"start", "/start", "halo", "hai", "hi", "hello", "mulai", "p"}
 _MIME_TO_EXT: dict[str, str] = {
@@ -200,6 +204,30 @@ def build_wa_payloads(to: str, reply: BotReply, lang: Lang = "id") -> list[dict[
     return payloads
 
 
+def format_wa_bridge_text(reply: BotReply, lang: Lang = "id") -> tuple[str, dict[str, str]]:
+    """Render a ``BotReply`` as plain WhatsApp text with numbered options for Baileys."""
+    body = html_to_wa_markdown(reply.text_html) if reply.parse_html else (reply.text_html or "").strip()
+    if not body:
+        body = "…"
+    btns = _select_wa_buttons(reply.buttons)
+    if not btns:
+        return body[:4096], {}
+
+    choices: dict[str, str] = {}
+    lines = [body, ""]
+    for idx, btn in enumerate(btns[:9], start=1):
+        key = str(idx)
+        choices[key] = btn.callback_data
+        lines.append(f"{idx}. {btn.label}")
+    hint = (
+        "_Balas angkanya (mis. 1) atau langsung ketik pertanyaanmu._"
+        if lang == "id"
+        else "_Reply with a number (e.g. 1) or just type your question._"
+    )
+    lines.append(hint)
+    return "\n".join(lines)[:4096], choices
+
+
 def _location_buttons(lang: Lang) -> list[list[ActionButton]]:
     return [
         [ActionButton(label=t(lang, "btn_loc_jabodetabek"), callback_data="loc:Jabodetabek")],
@@ -263,6 +291,7 @@ class WhatsAppBotService:
         self.core = AgentCore(db=db, ai=ai, settings=settings)
         self._transport = transport
         self._seen_msg_ids: OrderedDict[str, None] = OrderedDict()
+        self._pending_choices: dict[str, dict[str, str]] = {}
 
     def _is_duplicate(self, msg_id: str) -> bool:
         if not msg_id:
@@ -294,6 +323,10 @@ class WhatsAppBotService:
                 logger.warning("WhatsApp send failed HTTP %s: %s", resp.status_code, resp.text[:250])
 
     async def send_reply(self, to: str, reply: BotReply, lang: Lang = "id") -> None:
+        outbox = _BRIDGE_OUTBOX.get()
+        if outbox is not None:
+            outbox.append(reply)
+            return
         for payload in build_wa_payloads(to, reply, lang=lang):
             await self.send_payload(payload)
 
@@ -353,7 +386,8 @@ class WhatsAppBotService:
             await self.send_text(to, t(lang, "cv_err_unsupported_type"), lang=lang)
             return
 
-        await self.send_text(to, t(lang, "reading_cv"), parse_html=False, lang=lang)
+        if _BRIDGE_OUTBOX.get() is None:
+            await self.send_text(to, t(lang, "reading_cv"), parse_html=False, lang=lang)
         try:
             file_bytes, downloaded_mime = await self.download_media(media_id)
             if "." not in filename and downloaded_mime in _MIME_TO_EXT:
@@ -525,7 +559,8 @@ class WhatsAppBotService:
                 if cv is None:
                     await self.send_text(to, t(lang, "upload_cv_first"), parse_html=False, lang=lang)
                     return
-                await self.send_text(to, t(lang, "tailoring_wait"), parse_html=False, lang=lang)
+                if _BRIDGE_OUTBOX.get() is None:
+                    await self.send_text(to, t(lang, "tailoring_wait"), parse_html=False, lang=lang)
                 res = await asyncio.to_thread(tailor_cv_and_dm, user, cv, job, self.ai)
                 await self.send_text(to, format_tailoring_html(job, res, lang), lang=lang)
             elif action == "more":
@@ -611,3 +646,96 @@ class WhatsAppBotService:
             except Exception:
                 logger.exception("Failed handling WhatsApp message %s from %s", msg_id, sender)
         return handled
+
+    async def _handle_bridge_media(
+        self,
+        user: User,
+        filename: str,
+        media_mime: str,
+        media_bytes: bytes,
+    ) -> None:
+        lang = lang_of(user)
+        to = user.channel_user_id
+        fname = (filename or "").strip()
+        if not fname:
+            ext = _MIME_TO_EXT.get(media_mime.split(";")[0].strip().lower(), ".pdf")
+            fname = f"cv_upload{ext}"
+        if Path(fname).suffix.lower() not in SUPPORTED_EXTS:
+            await self.send_text(to, t(lang, "cv_err_unsupported_type"), lang=lang)
+            return
+        if len(media_bytes) > MAX_CV_BYTES:
+            await self.send_text(to, t(lang, "cv_err_too_large"), lang=lang)
+            return
+        try:
+            structured, _ = await asyncio.to_thread(self.core.handle_cv_bytes, user, fname, media_bytes)
+        except CVValidationError as exc:
+            await self.send_text(to, t(lang, f"cv_err_{exc.code}"), lang=lang)
+            return
+        except Exception:
+            logger.exception("Baileys CV processing failed for user %s", user.id)
+            await self.send_text(to, t(lang, "cv_err_generic"), parse_html=False, lang=lang)
+            return
+
+        summary_html = format_cv_summary_html(structured, lang)
+        if structured.role_options:
+            summary_html = f"{summary_html}\n{t(lang, 'cv_roles_hint')}"
+        await self.send_reply(
+            to,
+            BotReply(text_html=summary_html, buttons=_cv_confirm_buttons(lang, structured)),
+            lang=lang,
+        )
+
+    async def handle_bridge_message(
+        self,
+        *,
+        message_id: str,
+        sender: str,
+        sender_name: str = "",
+        text: str = "",
+        media_filename: str = "",
+        media_mime: str = "",
+        media_bytes: Optional[bytes] = None,
+    ) -> list[str]:
+        """Handle one inbound message from the Baileys bridge and return plain WhatsApp texts."""
+        if self._is_duplicate(message_id):
+            return []
+
+        clean_sender = sender.strip()
+        user, created = self.db.get_or_create_user(clean_sender, name=sender_name, channel="whatsapp")
+        if created and clean_sender.startswith("62"):
+            user = self.db.update_user(user.id, language="id")
+
+        outbox: list[BotReply] = []
+        token = _BRIDGE_OUTBOX.set(outbox)
+        try:
+            if media_bytes is not None:
+                await self._handle_bridge_media(user, media_filename, media_mime, media_bytes)
+            else:
+                clean_text = (text or "").strip()
+                if not clean_text:
+                    return []
+                pending = self._pending_choices.get(clean_sender, {})
+                if clean_text in pending:
+                    cb_id = pending[clean_text]
+                    await self._handle_interactive(user, cb_id)
+                else:
+                    await self._handle_text_message(user, created, clean_text)
+        finally:
+            _BRIDGE_OUTBOX.reset(token)
+
+        refreshed = self.db.get_user(user.id) or user
+        lang = lang_of(refreshed)
+        texts: list[str] = []
+        latest_choices: Optional[dict[str, str]] = None
+        for reply in outbox:
+            rendered, choices = format_wa_bridge_text(reply, lang=lang)
+            if rendered:
+                texts.append(rendered)
+            if choices:
+                latest_choices = choices
+        if latest_choices is not None:
+            self._pending_choices[clean_sender] = latest_choices
+        elif outbox and text.strip() not in self._pending_choices.get(clean_sender, {}):
+            # Keep pending choices only when the latest response offered options; clear on plain chat if none.
+            self._pending_choices.pop(clean_sender, None)
+        return texts

@@ -1,16 +1,28 @@
 from __future__ import annotations
 
+import base64
 import secrets
 from typing import Optional
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
+from pydantic import BaseModel
 
 from app.ai.client import AIClient
 from app.channels.whatsapp_bot import WhatsAppBotService, verify_meta_signature
 from app.config import Settings, get_settings
 from app.db import Database
 from app.ingestion.pipeline import run_ingestion
+
+
+class BaileysInbound(BaseModel):
+    message_id: str = ""
+    sender: str
+    sender_name: str = ""
+    text: str = ""
+    media_filename: str = ""
+    media_mime: str = ""
+    media_base64: str = ""
 
 
 def create_app(
@@ -62,6 +74,7 @@ def create_app(
             "gemini_embed_model": cfg.gemini_embed_model,
             "telegram_configured": cfg.has_telegram,
             "whatsapp_configured": cfg.has_whatsapp,
+            "whatsapp_bridge_configured": cfg.has_wa_bridge,
         }
 
     @app.get("/health/ai", dependencies=[Depends(require_admin)])
@@ -186,5 +199,38 @@ def create_app(
 
         background_tasks.add_task(wa_service.process_webhook_payload, payload)
         return {"status": "ok"}
+
+    @app.post("/internal/whatsapp/baileys")
+    async def whatsapp_baileys_inbound(
+        payload: BaileysInbound,
+        x_bridge_secret: Optional[str] = Header(default=None),
+    ) -> dict[str, list[str]]:
+        if not cfg.has_wa_bridge:
+            raise HTTPException(
+                status_code=503,
+                detail="WhatsApp Baileys bridge disabled: set WA_BRIDGE_SECRET to enable it",
+            )
+        if not x_bridge_secret or not secrets.compare_digest(
+            x_bridge_secret.strip().encode("utf-8"), cfg.wa_bridge_secret.strip().encode("utf-8")
+        ):
+            raise HTTPException(status_code=401, detail="Invalid or missing X-Bridge-Secret")
+
+        media_bytes: Optional[bytes] = None
+        if payload.media_base64:
+            try:
+                media_bytes = base64.b64decode(payload.media_base64, validate=True)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="Invalid base64 media payload") from exc
+
+        replies = await wa_service.handle_bridge_message(
+            message_id=payload.message_id,
+            sender=payload.sender,
+            sender_name=payload.sender_name,
+            text=payload.text,
+            media_filename=payload.media_filename,
+            media_mime=payload.media_mime,
+            media_bytes=media_bytes,
+        )
+        return {"replies": replies}
 
     return app

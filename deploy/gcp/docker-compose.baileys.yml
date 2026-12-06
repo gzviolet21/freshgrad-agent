@@ -1,0 +1,23 @@
+services:
+  wa-baileys:
+    build:
+      context: ../wa-baileys
+      dockerfile: Dockerfile
+    container_name: sharelok-wa
+    restart: unless-stopped
+    env_file:
+      - ../../.env
+    environment:
+      - BACKEND_URL=http://sharelok-app:8000
+      - WA_AUTH_DIR=/auth
+    volumes:
+      - wa_auth:/auth
+    networks:
+      - gcp_default
+
+volumes:
+  wa_auth:
+
+networks:
+  gcp_default:
+    external: true
