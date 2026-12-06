@@ -110,6 +110,9 @@ const I18N = {
     cancel_btn: "Batal",
     reset_confirm_action: "Ya, Reset Feed",
     tailor_title: "Paket Lamaran Siap Kirim",
+    tailor_gaps_title: "⚠️ Loker ini juga minta:",
+    tailor_gaps_note: "CV kamu belum menunjukkan ini, jadi tidak dimasukkan. Tambahkan hanya kalau memang benar.",
+    tailor_bullets_none: "Tidak ada saran AI yang lolos cek fakta, jadi CV kamu tetap pakai poin aslimu yang diurutkan sesuai loker ini.",
     copy_dm: "Salin Pesan HR",
     copy_email: "Salin Teks Email",
     open_gmail: "Buka Draft di Gmail",
@@ -210,6 +213,9 @@ const I18N = {
     cancel_btn: "Cancel",
     reset_confirm_action: "Yes, Reset Feed",
     tailor_title: "Ready-to-Send Application Kit",
+    tailor_gaps_title: "⚠️ The job also asks for:",
+    tailor_gaps_note: "Your CV doesn't show these, so they were left out. Only add them if they're true.",
+    tailor_bullets_none: "No AI rewrite passed the fact check, so your CV keeps your own bullets, ordered for this job.",
     copy_dm: "Copy HR DM",
     copy_email: "Copy Email Text",
     open_gmail: "Draft in Gmail",
@@ -1238,9 +1244,12 @@ async function openTailoringSheet(jobId) {
       </div>
       ${applyUrl ? `<a class="btn btn-outline" style="width:100%;margin-bottom:10px" href="${esc(applyUrl)}" target="_blank" rel="noopener">${ICONS.external} ${esc(tr("btn_apply"))}</a>` : ""}
       <span class="sheet-section-title">1. ATS Keywords</span>
-      <div class="chip-group" style="margin-top:0;margin-bottom:8px">${(data.ats_keywords || []).map((k) => `<span class="meta-pill">${esc(k)}</span>`).join("")}</div>
+      ${(data.ats_keywords || []).length ? `<div class="chip-group" style="margin-top:0;margin-bottom:8px">${data.ats_keywords.map((k) => `<span class="meta-pill">${esc(k)}</span>`).join("")}</div>` : ""}
+      ${(data.unbacked_keywords || []).length ? `<div class="small-muted tailor-gaps" style="margin:2px 0 10px"><strong>${esc(tr("tailor_gaps_title"))}</strong> ${esc(data.unbacked_keywords.slice(0, 6).join(", "))}<br>${esc(tr("tailor_gaps_note"))}</div>` : ""}
       <span class="sheet-section-title">2. CV Bullet Suggestions</span>
-      <ul class="reasons-list" style="margin-bottom:10px">${(data.bullet_rewrites || []).map((b) => `<li><span class="check-ic">${ICONS.check}</span><span>${esc(b)}</span></li>`).join("")}</ul>
+      ${(data.bullet_rewrites || []).length
+        ? `<ul class="reasons-list" style="margin-bottom:10px">${data.bullet_rewrites.map((b) => `<li><span class="check-ic">${ICONS.check}</span><span>${esc(b)}</span></li>`).join("")}</ul>`
+        : `<p class="small-muted" style="margin:4px 0 10px">${esc(tr("tailor_bullets_none"))}</p>`}
       <span class="sheet-section-title">3. Recruiter / HR DM</span>
       <div class="copy-box" id="dm-box">${esc(data.recruiter_dm)}</div>
       <button class="btn btn-soft" style="width:100%;margin-bottom:8px" id="btn-copy-dm">${ICONS.copy} ${esc(tr("copy_dm"))}</button>

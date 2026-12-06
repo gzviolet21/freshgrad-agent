@@ -154,6 +154,8 @@ def test_web_end_to_end_cv_score_match_tailor_pdf_chat_and_saved(tmp_path) -> No
     tailor = client.get(f"/api/web/matches/{jid}/tailor")
     assert tailor.status_code == 200
     assert tailor.json()["hr_email"] == "hr@solotekstil.co.id"
+    assert tailor.json()["vetted"] is True
+    assert isinstance(tailor.json()["unbacked_keywords"], list)
     assert "HR_Nama" in tailor.json()["email_subject"]
 
     pdf = client.get(f"/api/web/matches/{jid}/cv.pdf")
@@ -228,7 +230,7 @@ def test_web_ui_audit_guardrails(tmp_path) -> None:
     assert "openConfirmSheet" in js and "/api/web/reset" in js
     assert 'for="custom-neg-input"' in js
     assert "btn-toggle-prefs" in js
-    versioned_js = client.get("/static/app.js?v=6")
+    versioned_js = client.get("/static/app.js?v=7")
     assert versioned_js.status_code == 200
     assert "immutable" in versioned_js.headers.get("cache-control", "")
 

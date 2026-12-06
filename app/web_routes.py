@@ -45,6 +45,7 @@ from app.channels.base import (
     format_freshness_badge,
     format_posted_date,
     resolve_apply_link,
+    vet_tailoring,
 )
 from app.channels.core import AgentCore
 from app.config import Settings
@@ -665,7 +666,8 @@ def register_web_routes(
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found")
 
-        res = tailor_cv_and_dm(user, cv_obj, job, ai)
+        # Same fact checks as the PDF/.docx: drop unbacked bullets, list missing keywords as gaps.
+        res = vet_tailoring(user, cv_obj, job, tailor_cv_and_dm(user, cv_obj, job, ai))
         hr_email = (
             job.recruiter_contact.strip()
             if "@" in (job.recruiter_contact or "")
@@ -677,7 +679,9 @@ def register_web_routes(
                 "job_title": job.title,
                 "company": job.company,
                 "ats_keywords": res.ats_keywords,
+                "unbacked_keywords": res.unbacked_keywords,
                 "bullet_rewrites": res.bullet_rewrites,
+                "vetted": res.vetted,
                 "recruiter_dm": res.recruiter_dm,
                 "email_subject": res.email_subject,
                 "email_body": res.email_body,
