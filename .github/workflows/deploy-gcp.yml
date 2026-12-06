@@ -44,18 +44,22 @@ jobs:
             "${TARGET_USER}@${GCP_VM_HOST}" \
             bash -s <<'EOF'
           set -euo pipefail
-          # Clear any wedged cron in-VM pytest container or stale auto_deploy process (>10m).
+          cd ~/freshgrad-agent
+          # Actions deploy is authoritative: stop any cron run and every child holding lock fd 9.
+          pkill -TERM -f 'deploy/gcp/auto_deploy.sh' >/dev/null 2>&1 || true
+          if command -v fuser >/dev/null 2>&1; then
+            fuser -k -TERM /tmp/sharelok-auto-deploy.lock >/dev/null 2>&1 || true
+          fi
+          # Remove in-VM pytest containers (never matches the live app: `python -m app.main`).
           stuck_cids="$(docker ps --no-trunc --format '{{.ID}} {{.Command}}' | awk '/pytest/ {print $1}')"
           if [ -n "$stuck_cids" ]; then
             docker rm -f $stuck_cids >/dev/null 2>&1 || true
           fi
-          stale_pids="$(ps -eo pid,etimes,args | awk '/[a]uto_deploy\.sh/ && $2 > 600 {print $1}')"
-          if [ -n "$stale_pids" ]; then
-            kill $stale_pids >/dev/null 2>&1 || true
-            sleep 2
-          fi
-          cd ~/freshgrad-agent
-          if ! SHARELOK_WAIT_LOCK=1 SHARELOK_RUN_TESTS=0 SHARELOK_FORCE_RETRY=1 SHARELOK_ECHO_LOG=1 bash deploy/gcp/auto_deploy.sh; then
+          sleep 3
+          # Run the deploy script from origin/main, not the (possibly stale) checkout.
+          git fetch -q origin main
+          git show origin/main:deploy/gcp/auto_deploy.sh > /tmp/sharelok_auto_deploy_new.sh
+          if ! SHARELOK_WAIT_LOCK=1 SHARELOK_RUN_TESTS=0 SHARELOK_FORCE_RETRY=1 SHARELOK_ECHO_LOG=1 bash /tmp/sharelok_auto_deploy_new.sh; then
             echo "--- Tail of ~/sharelok-deploy.log ---"
             tail -n 30 ~/sharelok-deploy.log || true
             exit 1
