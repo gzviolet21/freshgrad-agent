@@ -163,9 +163,18 @@ class Database:
                     last_run_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS chat_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_jobs_fresh_grad ON jobs(is_fresh_grad, max_yoe);
                 CREATE INDEX IF NOT EXISTS idx_jobs_short_code ON jobs(short_code);
                 CREATE INDEX IF NOT EXISTS idx_matches_user_status ON matches(user_id, status);
+                CREATE INDEX IF NOT EXISTS idx_chat_messages_user_id ON chat_messages(user_id, id DESC);
                 """
             )
         self._migrate()
@@ -317,11 +326,17 @@ class Database:
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
             return self._row_to_user(row) if row else None
 
-    def list_ready_users(self) -> list[User]:
+    def list_ready_users(self, channel: Optional[ChannelType] = None) -> list[User]:
         with self._conn() as conn:
-            rows = conn.execute(
-                "SELECT * FROM users WHERE onboarding_step = 'ready'"
-            ).fetchall()
+            if channel is not None:
+                rows = conn.execute(
+                    "SELECT * FROM users WHERE onboarding_step = 'ready' AND channel = ?",
+                    (channel,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM users WHERE onboarding_step = 'ready'"
+                ).fetchall()
             return [self._row_to_user(r) for r in rows]
 
     def update_user(
@@ -835,23 +850,103 @@ class Database:
                 )
             return self._row_to_job(job_row)
 
-    def find_due_reminders(self, within_hours: int = 48) -> list[tuple[User, Match, Job]]:
-        now = _utcnow()
-        cutoff = now + timedelta(hours=within_hours)
+    def append_chat_message(
+        self,
+        user_id: int,
+        role: str,
+        content: str,
+        keep_last: int = 12,
+    ) -> None:
+        """Append a conversation turn for ``user_id`` and prune older turns beyond ``keep_last``."""
+        now = _to_iso(_utcnow())
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO chat_messages (user_id, role, content, created_at) VALUES (?, ?, ?, ?)",
+                (user_id, role, (content or "")[:1500], now),
+            )
+            if keep_last > 0:
+                conn.execute(
+                    """
+                    DELETE FROM chat_messages
+                    WHERE user_id = ?
+                      AND id NOT IN (
+                          SELECT id FROM chat_messages
+                          WHERE user_id = ?
+                          ORDER BY id DESC
+                          LIMIT ?
+                      )
+                    """,
+                    (user_id, user_id, keep_last),
+                )
+
+    def list_recent_chat_messages(self, user_id: int, limit: int = 8) -> list[dict[str, str]]:
+        """Return the last ``limit`` conversation turns for ``user_id`` in chronological order."""
         with self._conn() as conn:
             rows = conn.execute(
                 """
-                SELECT m.user_id, m.job_id
+                SELECT role, content FROM chat_messages
+                WHERE user_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (user_id, max(1, limit)),
+            ).fetchall()
+        return [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
+
+    def get_last_shown_job(self, user_id: int) -> Optional[Job]:
+        """Return the most recently shown/matched job for ``user_id``, or None."""
+        with self._conn() as conn:
+            row = conn.execute(
+                """
+                SELECT j.*
                 FROM matches m
                 JOIN jobs j ON j.id = m.job_id
-                WHERE m.status = 'saved'
-                  AND m.reminder_sent_at IS NULL
-                  AND j.deadline_at IS NOT NULL
-                  AND j.deadline_at > ?
-                  AND j.deadline_at <= ?
+                WHERE m.user_id = ?
+                ORDER BY m.id DESC
+                LIMIT 1
                 """,
-                (_to_iso(now), _to_iso(cutoff)),
-            ).fetchall()
+                (user_id,),
+            ).fetchone()
+        return self._row_to_job(row) if row else None
+
+    def find_due_reminders(
+        self,
+        within_hours: int = 48,
+        channel: Optional[ChannelType] = None,
+    ) -> list[tuple[User, Match, Job]]:
+        now = _utcnow()
+        cutoff = now + timedelta(hours=within_hours)
+        with self._conn() as conn:
+            if channel is not None:
+                rows = conn.execute(
+                    """
+                    SELECT m.user_id, m.job_id
+                    FROM matches m
+                    JOIN jobs j ON j.id = m.job_id
+                    JOIN users u ON u.id = m.user_id
+                    WHERE m.status = 'saved'
+                      AND m.reminder_sent_at IS NULL
+                      AND j.deadline_at IS NOT NULL
+                      AND j.deadline_at > ?
+                      AND j.deadline_at <= ?
+                      AND u.channel = ?
+                    """,
+                    (_to_iso(now), _to_iso(cutoff), channel),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT m.user_id, m.job_id
+                    FROM matches m
+                    JOIN jobs j ON j.id = m.job_id
+                    WHERE m.status = 'saved'
+                      AND m.reminder_sent_at IS NULL
+                      AND j.deadline_at IS NOT NULL
+                      AND j.deadline_at > ?
+                      AND j.deadline_at <= ?
+                    """,
+                    (_to_iso(now), _to_iso(cutoff)),
+                ).fetchall()
 
             due: list[tuple[User, Match, Job]] = []
             for r in rows:

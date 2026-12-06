@@ -6,7 +6,7 @@ from html import escape
 from pathlib import Path
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.constants import ParseMode
+from telegram.constants import ChatAction, ParseMode
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -31,9 +31,9 @@ from app.channels.base import (
     format_match_card_html,
     format_reminder_html,
     format_tailoring_html,
-    is_local_url,
     resolve_apply_link,
 )
+from app.channels.core import ActionButton, AgentCore, BotReply
 from app.config import Settings
 from app.db import Database
 from app.i18n import DEFAULT_LANG, SUPPORTED_LANGS, Lang, lang_of, normalize_lang, t
@@ -54,23 +54,26 @@ _MIME_EXT: dict[str, str] = {
 }
 
 
-def _match_keyboard(job_id: int, apply_url: str = "", lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
+def _reply_markup_from_buttons(buttons: list[list[ActionButton]]) -> InlineKeyboardMarkup | None:
+    if not buttons:
+        return None
     rows: list[list[InlineKeyboardButton]] = []
-    if apply_url.startswith(("http://", "https://")) and not is_local_url(apply_url):
-        rows.append([InlineKeyboardButton(t(lang, "btn_apply"), url=apply_url)])
-    rows.extend(
-        [
-            [
-                InlineKeyboardButton(t(lang, "btn_tailor"), callback_data=f"tailor:{job_id}"),
-                InlineKeyboardButton(t(lang, "btn_save"), callback_data=f"save:{job_id}"),
-            ],
-            [
-                InlineKeyboardButton(t(lang, "btn_more"), callback_data=f"more:{job_id}"),
-                InlineKeyboardButton(t(lang, "btn_skip"), callback_data=f"skip:{job_id}"),
-            ],
-        ]
-    )
-    return InlineKeyboardMarkup(rows)
+    for row in buttons:
+        tg_row: list[InlineKeyboardButton] = []
+        for btn in row:
+            if btn.url:
+                tg_row.append(InlineKeyboardButton(btn.label, url=btn.url))
+            elif btn.callback_data:
+                tg_row.append(InlineKeyboardButton(btn.label, callback_data=btn.callback_data))
+        if tg_row:
+            rows.append(tg_row)
+    return InlineKeyboardMarkup(rows) if rows else None
+
+
+def _match_keyboard(job_id: int, apply_url: str = "", lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
+    markup = _reply_markup_from_buttons(AgentCore.match_buttons(job_id, apply_url, lang))
+    assert markup is not None
+    return markup
 
 
 def _location_keyboard(lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
@@ -179,9 +182,17 @@ class TelegramBotService:
         self.ai = ai
         self.settings = settings
         self.app: Application = Application.builder().token(settings.telegram_bot_token).build()
+        self.core = AgentCore(db=db, ai=ai, settings=settings)
         self._matching_users: set[int] = set()
         self._tailoring_users: set[int] = set()
         self._register_handlers()
+
+    def _get_core(self) -> AgentCore:
+        core = getattr(self, "core", None)
+        if core is None:
+            core = AgentCore(db=self.db, ai=self.ai, settings=self.settings)
+            self.core = core
+        return core
 
     def _register_handlers(self) -> None:
         self.app.add_handler(CommandHandler("start", self.cmd_start))
@@ -502,7 +513,28 @@ class TelegramBotService:
             await update.message.reply_text(t(lang, "awaiting_cv_text"))
             return
 
-        await update.message.reply_text(t(lang, "help_text"))
+        chat = getattr(update, "effective_chat", None)
+        if chat is not None and hasattr(chat, "send_action"):
+            try:
+                await chat.send_action(ChatAction.TYPING)
+            except Exception:
+                pass
+
+        replies: list[BotReply] = await asyncio.to_thread(self._get_core().handle_free_text, user, text)
+        for reply in replies:
+            markup = _reply_markup_from_buttons(reply.buttons)
+            if reply.parse_html:
+                await update.message.reply_html(
+                    reply.text_html,
+                    reply_markup=markup,
+                    disable_web_page_preview=reply.disable_web_page_preview,
+                )
+            else:
+                await update.message.reply_text(
+                    reply.text_html,
+                    reply_markup=markup,
+                    disable_web_page_preview=reply.disable_web_page_preview,
+                )
 
     # ── Inline Button Callbacks ──────────────────────────────────────────
 
@@ -666,7 +698,7 @@ class TelegramBotService:
         min_score = self.settings.instant_alert_min_score
         daily_cap = self.settings.instant_alert_daily_cap
 
-        for user in self.db.list_ready_users():
+        for user in self.db.list_ready_users(channel="telegram"):
             try:
                 if self.db.count_matches_sent_today(user.id) >= daily_cap:
                     continue
@@ -726,7 +758,7 @@ class TelegramBotService:
 
     async def send_daily_digests(self) -> int:
         sent_total = 0
-        for user in self.db.list_ready_users():
+        for user in self.db.list_ready_users(channel="telegram"):
             try:
                 sent_total += await self._send_top_matches(
                     user.channel_user_id, user, count=1, notify_if_empty=False
@@ -736,7 +768,7 @@ class TelegramBotService:
         return sent_total
 
     async def send_due_reminders(self) -> int:
-        due = self.db.find_due_reminders(within_hours=48)
+        due = self.db.find_due_reminders(within_hours=48, channel="telegram")
         sent = 0
         for user, _, job in due:
             try:
