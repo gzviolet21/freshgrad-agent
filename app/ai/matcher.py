@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from app.ai.client import AIClient, cosine_similarity
 from app.ai.cv_parser import find_known_skills
 from app.ai.eligibility import check_eligibility
+from app.ai.id_extract import classify_industry, parse_salary_monthly_idr
 from app.i18n import DEFAULT_LANG, Lang, lang_of, t
 from app.ingestion.dedup import normalize_title
 from app.models import Job, TailoringResult, User, UserCV
@@ -33,6 +34,41 @@ _SOLO_JOGJA_ALIASES: list[str] = [
     "gunungkidul",
 ]
 
+_BANDUNG_JABAR_ALIASES: list[str] = [
+    "bandung", "cimahi", "sumedang", "jatinangor", "garut", "tasikmalaya", "cirebon",
+    "sukabumi", "purwakarta", "subang", "indramayu", "jawa barat", "west java",
+]
+
+_SEMARANG_JATENG_ALIASES: list[str] = [
+    "semarang", "ungaran", "salatiga", "kudus", "pati", "jepara", "pekalongan",
+    "tegal", "purwokerto", "banyumas", "magelang", "cilacap", "jawa tengah", "central java",
+]
+
+_SURABAYA_JATIM_ALIASES: list[str] = [
+    "surabaya", "sidoarjo", "gresik", "malang", "pasuruan", "mojokerto", "kediri",
+    "banyuwangi", "jember", "madiun", "jawa timur", "east java",
+]
+
+_BALI_NUSRA_ALIASES: list[str] = [
+    "bali", "denpasar", "badung", "kuta", "ubud", "gianyar", "tabanan",
+    "lombok", "mataram", "ntb", "kupang", "ntt", "labuan bajo", "nusa tenggara",
+]
+
+_SUMATERA_ALIASES: list[str] = [
+    "medan", "deli serdang", "sumatera utara", "north sumatra",
+    "batam", "kepulauan riau", "tanjung pinang", "pekanbaru", "riau", "dumai",
+    "padang", "sumatera barat", "palembang", "sumatera selatan",
+    "lampung", "bandar lampung", "jambi", "bengkulu", "aceh", "banda aceh", "pangkal pinang",
+]
+
+_KALIMANTAN_SULAWESI_ALIASES: list[str] = [
+    "balikpapan", "samarinda", "kalimantan timur", "east kalimantan", "ikn", "nusantara",
+    "banjarmasin", "banjarbaru", "kalimantan selatan", "pontianak", "kalimantan barat",
+    "palangkaraya", "tarakan",
+    "makassar", "sulawesi selatan", "manado", "sulawesi utara", "palu", "kendari",
+    "gorontalo", "morowali",
+]
+
 _LOCATION_ALIASES: dict[str, list[str]] = {
     "jabodetabek": [
         "jabodetabek",
@@ -56,11 +92,24 @@ _LOCATION_ALIASES: dict[str, list[str]] = {
         "cilegon",
         "serang",
     ],
+    "bandung/jabar": _BANDUNG_JABAR_ALIASES,
+    "bandung": _BANDUNG_JABAR_ALIASES,
+    "jawa barat": _BANDUNG_JABAR_ALIASES,
     "solo/jogja": _SOLO_JOGJA_ALIASES,
     "solo_jogja": _SOLO_JOGJA_ALIASES,
     "solo": _SOLO_JOGJA_ALIASES,
     "jogja": _SOLO_JOGJA_ALIASES,
     "yogyakarta": _SOLO_JOGJA_ALIASES,
+    "semarang/jateng": _SEMARANG_JATENG_ALIASES,
+    "semarang": _SEMARANG_JATENG_ALIASES,
+    "jawa tengah": _SEMARANG_JATENG_ALIASES,
+    "surabaya/jatim": _SURABAYA_JATIM_ALIASES,
+    "surabaya": _SURABAYA_JATIM_ALIASES,
+    "jawa timur": _SURABAYA_JATIM_ALIASES,
+    "bali/nusra": _BALI_NUSRA_ALIASES,
+    "bali": _BALI_NUSRA_ALIASES,
+    "sumatera": _SUMATERA_ALIASES,
+    "kalimantan/sulawesi": _KALIMANTAN_SULAWESI_ALIASES,
     "indonesia": [
         "indonesia",
         "jabodetabek",
@@ -75,13 +124,13 @@ _LOCATION_ALIASES: dict[str, list[str]] = {
         "karawang",
         "cilegon",
         "serang",
-        "bandung",
-        "surabaya",
-        "semarang",
-        "jawa tengah",
-        "central java",
+        *_BANDUNG_JABAR_ALIASES,
+        *_SEMARANG_JATENG_ALIASES,
+        *_SURABAYA_JATIM_ALIASES,
         *_SOLO_JOGJA_ALIASES,
-        "bali",
+        *_BALI_NUSRA_ALIASES,
+        *_SUMATERA_ALIASES,
+        *_KALIMANTAN_SULAWESI_ALIASES,
         "id",
     ],
     "singapore": ["singapore", "sg"],
@@ -117,6 +166,25 @@ def _passes_hard_filters(user: User, job: Job) -> bool:
         return False
     if title_hits_negative_keyword(job.title, user.negative_keywords):
         return False
+    if user.preferred_industries:
+        wanted = {i.strip().lower() for i in user.preferred_industries if i and i.strip()}
+        if wanted:
+            job_ind = (
+                job.industry
+                or classify_industry(job.title, job.company, job.company_summary, job.description_text)
+            ).strip().lower()
+            if not job_ind or job_ind not in wanted:
+                return False
+    if user.salary_only or user.min_salary_idr:
+        lo, hi = parse_salary_monthly_idr(job.salary_text)
+        if user.salary_only and lo is None and hi is None:
+            return False
+        if user.min_salary_idr:
+            top = hi if hi is not None else lo
+            if top is not None and top < user.min_salary_idr:
+                return False
+            if user.salary_only and top is None:
+                return False
     return True
 
 
@@ -269,8 +337,31 @@ _ROLE_FAMILIES: list[tuple[str, str, str]] = [
      r"accountant|accounting|akuntan|\btax\b|pajak|perpajakan|auditor|\baudit|accounts? (?:payable|receivable)"),
     ("finance", r"financ|investment|credit analyst|treasury",
      r"financ|investment|credit analyst|treasury|keuangan"),
-    ("hr", r"\bhr\b|human resource|recruit|talent acquisition|payroll|\bsdm\b",
-     r"\bhr\b|\bhrd\b|\bhrga\b|human (?:resource|capital)|recruit|talent acquisition|payroll|people (?:ops|operations)|\bsdm\b"),
+    (
+        "hr_ta",
+        r"recruit|talent acquisition|sourcer|employer brand|interviewer|assessment|psikotes",
+        r"recruit|talent acquisition|sourcer|employer brand|interviewer|assessment",
+    ),
+    (
+        "hr_payroll_cnb",
+        r"payroll|compensation|benefit|c&b|\bhris\b|remuneras|bpjs|pph\s*21",
+        r"payroll|compensation|benefit|c&b|\bhris\b|remuneras",
+    ),
+    (
+        "hr_ld_od",
+        r"learning.*development|\bl&d\b|training|organization.*development|people analytics|performance management|talent management",
+        r"learning.*development|\bl&d\b|training|organization.*development|\bod\b|people analytics|performance management|talent management",
+    ),
+    (
+        "hr_ga_ir",
+        r"\bhrga\b|general affairs?|industrial relations?|hubungan industrial|labor law",
+        r"\bhrga\b|general affairs?|industrial relations?|hubungan industrial|labor law",
+    ),
+    (
+        "hr_generalist",
+        r"\bhr\b|\bhrd\b|human (?:resource|capital)|people (?:ops|operations)|\bsdm\b|hr generalist",
+        r"\bhr\b|\bhrd\b|human (?:resource|capital)|people (?:ops|operations)|\bsdm\b|hr generalist",
+    ),
     ("uiux", r"ui/ux|\bux\b|\bui\b|product designer", r"ui/ux|\bux\b|\bui designer|product designer"),
     ("product", r"product manager|product owner", r"product manager|product owner"),
     ("marketing", r"marketing|growth|social media|content|\bseo\b|brand|copywrit",
@@ -338,13 +429,29 @@ _ADJACENT_FAMILIES: dict[str, set[str]] = {
     "ml": {"data"},
     "mt": {"business_analyst"},
     "business_analyst": {"mt"},
+    "hr_ta": {"hr_generalist"},
+    "hr_payroll_cnb": {"hr_generalist"},
+    "hr_ld_od": {"hr_generalist"},
+    "hr_ga_ir": {"hr_generalist"},
+    "hr_generalist": {"hr_ta", "hr_payroll_cnb", "hr_ld_od", "hr_ga_ir"},
 }
+_HR_SPECIALIST_FAMILIES: frozenset[str] = frozenset({"hr_ta", "hr_payroll_cnb", "hr_ld_od", "hr_ga_ir"})
 _FAMILY_TITLE = {name: title_pat for name, _, title_pat in _ROLE_FAMILY_PATTERNS}
 _ROLE_EXACT, _ROLE_ADJACENT, _ROLE_IN_DESC = 1.0, 0.6, 0.4
 
 
 def _role_families(role: str) -> set[str]:
-    return {name for name, trig, _ in _ROLE_FAMILY_PATTERNS if trig.search(role)}
+    matched = {name for name, trig, _ in _ROLE_FAMILY_PATTERNS if trig.search(role)}
+    if (matched & _HR_SPECIALIST_FAMILIES) and "generalist" not in (role or "").lower():
+        matched.discard("hr_generalist")
+    return matched
+
+
+def _title_families(title: str) -> set[str]:
+    matched = {name for name, pat in _FAMILY_TITLE.items() if pat.search(title)}
+    if (matched & _HR_SPECIALIST_FAMILIES) and "generalist" not in (title or "").lower():
+        matched.discard("hr_generalist")
+    return matched
 
 
 def _match_role(roles: list[str], job: Job) -> tuple[float, str | None]:
@@ -357,14 +464,15 @@ def _match_role(roles: list[str], job: Job) -> tuple[float, str | None]:
     """
     title = job.title
     desc_head = job.description_text[:1500]
+    title_fams = _title_families(title)
     best = 0.0
     for role in roles:
         phrases = [_phrase_regex(p) for p in _role_phrases(role)]
         families = _role_families(role)
-        if any(p.search(title) for p in phrases) or any(_FAMILY_TITLE[f].search(title) for f in families):
+        if any(p.search(title) for p in phrases) or bool(families & title_fams):
             return _ROLE_EXACT, role
         adjacent = set().union(*(_ADJACENT_FAMILIES.get(f, set()) for f in families)) - families
-        if any(_FAMILY_TITLE[f].search(title) for f in adjacent):
+        if bool(adjacent & title_fams):
             best = max(best, _ROLE_ADJACENT)
         elif any(p.search(desc_head) for p in phrases):
             best = max(best, _ROLE_IN_DESC)
@@ -510,6 +618,9 @@ def _rerank_with_llm(
         "never make a job a fit by themselves.\n"
         "- Cross-domain jobs (e.g. an IT business analyst role for a chemical/process engineer, or a sales "
         "role for a backend developer) get score < 50 and is_good_fit=false.\n"
+        "- Enforce sub-specialty fit inside the same broad department (e.g. HR Talent Acquisition/Recruitment "
+        "vs HR Payroll/C&B/HRIS vs L&D/OD vs HRGA/IR; Backend vs Frontend; Tax vs Audit): rank exact sub-specialty "
+        "matches higher than different specialties.\n"
         "- 'Eligibility notes' flag soft gaps against the JD's stated requirements (e.g. GPA slightly "
         "below the minimum, a different major). Lower the score accordingly, but they are not automatic "
         "rejections.\n"
@@ -686,7 +797,9 @@ def tailor_cv_and_dm(user: User, cv: UserCV, job: Job, ai: AIClient) -> Tailorin
             "You are a sharp career coach for fresh graduates in Southeast Asia. "
             "Given the candidate's CV and the target full-time job, produce:\n"
             "1. ats_keywords: 4-6 high-priority keywords from the JD to include in the CV\n"
-            "2. bullet_rewrites: 3 concise, metrics-oriented CV bullet suggestions tailored to this role\n"
+            "2. bullet_rewrites: 3 concise CV bullet suggestions tailored to this role using the exact formula "
+            "'Action verb + task + scope + measurable result' (ban filler like leverage, drive, key stakeholder, "
+            "end-to-end, results-driven, passionate, dynamic)\n"
             f"3. recruiter_dm: {_DM_SPEC[lang]}\n"
             f"{email_rule}\n\n"
             f"CANDIDATE CV:\n{cv.raw_text[:5000]}\n\n"

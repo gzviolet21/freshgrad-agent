@@ -87,6 +87,9 @@ class Database:
                     referred_by TEXT,
                     plan TEXT NOT NULL DEFAULT 'free',
                     negative_keywords TEXT NOT NULL DEFAULT '[]',
+                    preferred_industries TEXT NOT NULL DEFAULT '[]',
+                    min_salary_idr INTEGER,
+                    salary_only INTEGER NOT NULL DEFAULT 0,
                     language TEXT NOT NULL DEFAULT 'en',
                     created_at TEXT NOT NULL,
                     UNIQUE(channel, channel_user_id)
@@ -112,6 +115,8 @@ class Database:
                     location TEXT NOT NULL,
                     country TEXT NOT NULL DEFAULT '',
                     is_remote INTEGER NOT NULL DEFAULT 0,
+                    work_mode TEXT NOT NULL DEFAULT '',
+                    industry TEXT NOT NULL DEFAULT '',
                     min_yoe INTEGER NOT NULL DEFAULT 0,
                     max_yoe INTEGER NOT NULL DEFAULT 2,
                     is_fresh_grad INTEGER NOT NULL DEFAULT 1,
@@ -185,6 +190,12 @@ class Database:
             user_columns = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
             if "language" not in user_columns:
                 conn.execute("ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT 'en'")
+            if "preferred_industries" not in user_columns:
+                conn.execute("ALTER TABLE users ADD COLUMN preferred_industries TEXT NOT NULL DEFAULT '[]'")
+            if "min_salary_idr" not in user_columns:
+                conn.execute("ALTER TABLE users ADD COLUMN min_salary_idr INTEGER")
+            if "salary_only" not in user_columns:
+                conn.execute("ALTER TABLE users ADD COLUMN salary_only INTEGER NOT NULL DEFAULT 0")
 
             columns = {r["name"] for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
             added_fingerprint = "fingerprint" not in columns
@@ -195,6 +206,10 @@ class Database:
                 conn.execute("UPDATE jobs SET last_seen_at = created_at WHERE last_seen_at IS NULL")
             if "posted_at" not in columns:
                 conn.execute("ALTER TABLE jobs ADD COLUMN posted_at TEXT")
+            if "work_mode" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN work_mode TEXT NOT NULL DEFAULT ''")
+            if "industry" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN industry TEXT NOT NULL DEFAULT ''")
             # Must run after the column exists (old DBs skip it in CREATE TABLE).
             conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_fingerprint ON jobs(fingerprint)")
         self.backfill_fingerprints()
@@ -274,6 +289,7 @@ class Database:
     # ── Users ────────────────────────────────────────────────────────────
 
     def _row_to_user(self, row: sqlite3.Row) -> User:
+        keys = set(row.keys())
         return User(
             id=row["id"],
             channel=row["channel"],
@@ -287,6 +303,9 @@ class Database:
             referred_by=row["referred_by"],
             plan=row["plan"],
             negative_keywords=json.loads(row["negative_keywords"] or "[]"),
+            preferred_industries=json.loads(row["preferred_industries"] or "[]") if "preferred_industries" in keys else [],
+            min_salary_idr=row["min_salary_idr"] if "min_salary_idr" in keys else None,
+            salary_only=bool(row["salary_only"]) if "salary_only" in keys else False,
             language=normalize_lang(row["language"]),
             created_at=_from_iso(row["created_at"]) or _utcnow(),
         )
@@ -349,6 +368,9 @@ class Database:
         min_salary_usd: Optional[int] = None,
         onboarding_step: Optional[str] = None,
         negative_keywords: Optional[list[str]] = None,
+        preferred_industries: Optional[list[str]] = None,
+        min_salary_idr: Optional[int] = None,
+        salary_only: Optional[bool] = None,
         plan: Optional[str] = None,
         language: Optional[str] = None,
     ) -> User:
@@ -379,6 +401,15 @@ class Database:
         if negative_keywords is not None:
             updates.append("negative_keywords = ?")
             params.append(json.dumps(negative_keywords))
+        if preferred_industries is not None:
+            updates.append("preferred_industries = ?")
+            params.append(json.dumps(preferred_industries))
+        if min_salary_idr is not None:
+            updates.append("min_salary_idr = ?")
+            params.append(None if min_salary_idr <= 0 else int(min_salary_idr))
+        if salary_only is not None:
+            updates.append("salary_only = ?")
+            params.append(1 if salary_only else 0)
         if plan is not None:
             updates.append("plan = ?")
             params.append(plan)
@@ -482,6 +513,7 @@ class Database:
     # ── Jobs ─────────────────────────────────────────────────────────────
 
     def _row_to_job(self, row: sqlite3.Row) -> Job:
+        keys = set(row.keys())
         return Job(
             id=row["id"],
             external_id=row["external_id"],
@@ -492,6 +524,8 @@ class Database:
             location=row["location"],
             country=row["country"],
             is_remote=bool(row["is_remote"]),
+            work_mode=row["work_mode"] if "work_mode" in keys else "",
+            industry=row["industry"] if "industry" in keys else "",
             min_yoe=row["min_yoe"],
             max_yoe=row["max_yoe"],
             is_fresh_grad=bool(row["is_fresh_grad"]),
@@ -516,7 +550,8 @@ class Database:
             """
             UPDATE jobs SET
                 title = ?, company = ?, company_summary = ?, location = ?,
-                country = ?, is_remote = ?, min_yoe = ?, max_yoe = ?,
+                country = ?, is_remote = ?, work_mode = ?, industry = ?,
+                min_yoe = ?, max_yoe = ?,
                 is_fresh_grad = ?, visa_sponsored = ?, salary_text = ?,
                 posted_at = COALESCE(?, posted_at), deadline_at = ?,
                 recruiter_contact = ?, apply_url = ?,
@@ -531,6 +566,8 @@ class Database:
                 job.location,
                 job.country,
                 1 if job.is_remote else 0,
+                job.work_mode,
+                job.industry,
                 job.min_yoe,
                 job.max_yoe,
                 1 if job.is_fresh_grad else 0,
@@ -598,11 +635,12 @@ class Database:
                 """
                 INSERT INTO jobs (
                     external_id, source, title, company, company_summary,
-                    location, country, is_remote, min_yoe, max_yoe,
+                    location, country, is_remote, work_mode, industry,
+                    min_yoe, max_yoe,
                     is_fresh_grad, visa_sponsored, salary_text, posted_at, deadline_at,
                     recruiter_contact, apply_url, short_code, description_text,
                     skills_json, embedding_json, created_at, fingerprint, last_seen_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     job.external_id,
@@ -613,6 +651,8 @@ class Database:
                     job.location,
                     job.country,
                     1 if job.is_remote else 0,
+                    job.work_mode,
+                    job.industry,
                     job.min_yoe,
                     job.max_yoe,
                     1 if job.is_fresh_grad else 0,

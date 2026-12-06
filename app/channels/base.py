@@ -80,6 +80,21 @@ def format_freshness_badge(posted_at: datetime | None, lang: Lang = DEFAULT_LANG
     return t(lang, "fresh_days", days=days)
 
 
+def format_posted_date(
+    posted_at: datetime | None,
+    created_at: datetime | None = None,
+    lang: Lang = DEFAULT_LANG,
+) -> str:
+    """Always-visible human posting/discovery date label for job cards."""
+    if posted_at is not None:
+        dt_str = short_date(posted_at, lang)
+        return f"Diposting {dt_str}" if lang == "id" else f"Posted {dt_str}"
+    if created_at is not None:
+        dt_str = short_date(created_at, lang)
+        return f"Ditemukan {dt_str}" if lang == "id" else f"Listed {dt_str}"
+    return ""
+
+
 def format_cv_summary_html(cv: StructuredCV, lang: Lang = DEFAULT_LANG) -> str:
     roles = ", ".join(cv.inferred_roles) or t(lang, "cv_default_roles")
     skills = ", ".join(cv.skills[:10]) or t(lang, "cv_default_skills")

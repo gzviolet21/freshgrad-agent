@@ -46,6 +46,9 @@ class User(BaseModel):
     referred_by: Optional[str] = None
     plan: Literal["free", "pro"] = "free"
     negative_keywords: list[str] = Field(default_factory=list)
+    preferred_industries: list[str] = Field(default_factory=list)
+    min_salary_idr: Optional[int] = None
+    salary_only: bool = False
     # Bot copy, match cards, CV tailoring and recruiter DMs language (see app/i18n.py).
     language: Literal["en", "id"] = "en"
     created_at: datetime
@@ -71,6 +74,8 @@ class Job(BaseModel):
     location: str
     country: str = ""
     is_remote: bool = False
+    work_mode: str = ""  # "remote", "hybrid", "onsite", or ""
+    industry: str = ""
     min_yoe: int = 0
     max_yoe: int = 2
     is_fresh_grad: bool = True

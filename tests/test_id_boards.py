@@ -59,6 +59,7 @@ DEALLS_ITEM = {
     "skills": [{"name": "Accounting"}, {"name": "Excel"}, {"name": "SQL"}],
     "company": {
         "name": "PT. Mitra Manunggal Mahardika",
+        "slug": "pt-mitra-manunggal-mahardika",
         "sector": "Retail",
         "insight": {"benefits": ["Health insurance", "Annual bonus"]},
     },
@@ -133,7 +134,14 @@ def test_dealls_item_normalizes_skills_salary_and_apply_url() -> None:
     assert job.location == "Jakarta Utara, Indonesia"
     assert job.country == "Indonesia"
     assert job.salary_text == "Rp 6.000.000 – Rp 7.500.000/month"
-    assert job.apply_url == "https://dealls.com/loker/account-payable-staff-15"
+    assert job.apply_url == "https://dealls.com/loker/account-payable-staff-15~pt-mitra-manunggal-mahardika"
+    assert job.work_mode == "onsite"
+    assert job.industry == "FMCG & Retail"
+
+    # Without company slug it falls back cleanly to /loker/{slug}
+    no_comp_slug = {**DEALLS_ITEM, "company": {"name": "PT Test"}}
+    fb_job = dealls_item_to_job(no_comp_slug)
+    assert fb_job is not None and fb_job.apply_url == "https://dealls.com/loker/account-payable-staff-15"
 
     # Dealls ships structured skills, which feed "Why it fits your CV"
     assert job.skills_required == ["Accounting", "Excel", "SQL"]
@@ -157,6 +165,12 @@ def test_dealls_rejects_non_full_time_and_inactive_postings() -> None:
     remote = dealls_item_to_job({**DEALLS_ITEM, "workplaceType": "remote"})
     assert remote is not None
     assert remote.is_remote is True
+    assert remote.work_mode == "remote"
+
+    hybrid = dealls_item_to_job({**DEALLS_ITEM, "workplaceType": "hybrid"})
+    assert hybrid is not None
+    assert hybrid.is_remote is False
+    assert hybrid.work_mode == "hybrid"
 
 
 def test_fresh_grad_hint_rescues_entry_titles_but_never_senior_or_intern() -> None:
