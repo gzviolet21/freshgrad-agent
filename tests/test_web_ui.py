@@ -112,18 +112,33 @@ def test_web_end_to_end_cv_score_match_tailor_pdf_chat_and_saved(tmp_path) -> No
     assert len(up_body["ats_score"]["pillars"]) == 4
     assert "ShareLok" in up_body["ats_score"]["share_text"]
 
-    # 2. Update preferences (Solo/Jogja, auto needs_visa=False)
-    pref = client.patch("/api/web/preferences", json={"target_locations": ["Solo/Jogja"], "inferred_roles": ["HR Generalist", "Finance Staff"]})
+    pref = client.patch(
+        "/api/web/preferences",
+        json={
+            "target_locations": ["Solo/Jogja"],
+            "inferred_roles": ["HR Generalist", "Finance Staff"],
+            "preferred_industries": ["Manufacturing & Engineering"],
+            "min_salary_idr": 4000000,
+            "salary_only": False,
+        },
+    )
     assert pref.status_code == 200
     assert pref.json()["user"]["target_locations"] == ["Solo/Jogja"]
+    assert pref.json()["user"]["preferred_industries"] == ["Manufacturing & Engineering"]
+    assert pref.json()["user"]["min_salary_idr"] == 4000000
     assert pref.json()["user"]["onboarding_step"] == "ready"
 
-    # 3. Get next match -> HR Generalist Fresh Graduate
-    nxt = client.post("/api/web/match/next")
-    assert nxt.status_code == 200
-    job = nxt.json()["job"]
-    assert job is not None and job["title"] == "HR Generalist Fresh Graduate"
+    # 3. Batch prefetch / next match -> HR Generalist Fresh Graduate
+    batch = client.post("/api/web/match/batch", json={"limit": 3})
+    assert batch.status_code == 200
+    assert len(batch.json()["jobs"]) >= 1
+    job = batch.json()["jobs"][0]
+    assert job["title"] == "HR Generalist Fresh Graduate"
     assert job["hr_email"] == "hr@solotekstil.co.id"
+    assert job["work_mode"] == "onsite"
+    assert job["industry"] == "Manufacturing & Engineering"
+    assert job["has_salary"] is True
+    assert job["posted_date_text"]
     jid = job["id"]
 
     # 4. Tailoring JSON + Tailored 1-page ATS PDF download
@@ -149,11 +164,16 @@ def test_web_end_to_end_cv_score_match_tailor_pdf_chat_and_saved(tmp_path) -> No
     assert "5.000.000" in chat.json()["replies"][0]["text_html"]
     assert len(client.get("/api/web/chat").json()["history"]) == 2
 
-    # 7. Next match (Finance Staff) -> dismiss with reason 'domain' learns 'finance staff'
+    # Clear industry filter before next match
+    client.patch("/api/web/preferences", json={"preferred_industries": [], "min_salary_idr": 0})
+
+    # 7. Next match (Finance Staff) -> dismiss with reason 'domain' learns 'finance staff', then undo restores 'sent'
     nxt2 = client.post("/api/web/match/next").json()["job"]
     assert nxt2 is not None
     dis = client.post(f"/api/web/matches/{nxt2['id']}/action", json={"action": "dismiss", "reason": "domain"}).json()
     assert dis["learned_keyword"] == "finance staff"
+    undo = client.post(f"/api/web/matches/{nxt2['id']}/action", json={"action": "undo"}).json()
+    assert undo["status"] == "sent"
 
     # 8. Reset clears dismissed/sent while keeping interviewing role
     rst = client.post("/api/web/reset").json()

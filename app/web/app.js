@@ -2,7 +2,10 @@ const ICONS = {
   pin: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>',
   wallet: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>',
   clock: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+  calendar: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="4" rx="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>',
   mail: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>',
+  laptop: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg>',
+  building: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01"/><path d="M16 6h.01"/><path d="M12 6h.01"/><path d="M12 10h.01"/><path d="M12 14h.01"/><path d="M16 10h.01"/><path d="M16 14h.01"/><path d="M8 10h.01"/><path d="M8 14h.01"/></svg>',
   shieldCheck: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>',
   check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
   spark: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>',
@@ -11,6 +14,7 @@ const ICONS = {
   bookmarkFilled: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>',
   x: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
   arrowRight: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>',
+  undo: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>',
   upload: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>',
   fileText: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>',
   copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>',
@@ -27,16 +31,22 @@ const I18N = {
     nav_chat: "Chat AI",
     nav_saved: "Tersimpan",
     nav_profile: "Profil",
-    active_jobs: "{n} loker 0–2 thn aktif",
+    tagline: "Teman cari kerja fresh grad",
     need_cv_title: "Upload CV Kamu Dulu",
     need_cv_desc: "Kirim CV (PDF, DOCX, atau foto). ShareLok akan menghitung skor ATS, membaca posisi yang cocok, dan mencarikan loker terverifikasi 0–2 tahun pengalaman.",
     go_profile: "Upload CV Sekarang",
     choose_loc_first: "Pilih Lokasi Kerjamu",
     choose_loc_desc: "Pilih minimal 1 area kerja agar rekomendasi loker langsung akurat.",
-    finding_match: "Mencari loker paling cocok dengan CV kamu...",
+    finding_match: "Menyiapkan kartu loker paling cocok...",
     match_pct: "{pct}% Cocok",
     verified_yoe: "{min}–{max} thn pengalaman",
     why_match: "Kenapa cocok dengan CV kamu",
+    salary_missing: "Gaji tidak dicantumkan",
+    mode_remote: "Remote",
+    mode_hybrid: "Hybrid",
+    mode_onsite: "On-site",
+    swipe_hint: "Geser kanan simpan · kiri lewati",
+    undo_btn: "Undo",
     btn_apply: "Buka Portal Lowongan",
     bar_portal: "Portal",
     btn_tailor: "Siapkan CV & Lamaran",
@@ -45,11 +55,11 @@ const I18N = {
     btn_saved_done: "Disimpan",
     btn_skip: "Lewati",
     btn_next: "Lanjut",
-    btn_next_full: "Loker Berikutnya",
+    btn_next_full: "Cek Lagi",
     btn_pdf: "Download CV ATS (PDF)",
     caught_up_title: "Semua Loker Sudah Dicek",
-    caught_up_desc: "Belum ada loker baru yang cocok untuk preferensimu saat ini. Coba ubah lokasi di Profil, tanya Chat AI, atau reset feed.",
-    chat_welcome: "Halo! Aku ShareLok, asisten karier AI kamu. Tanya soal loker terakhir, minta review CV, atau cari loker spesifik (mis. \"cariin loker HR di Solo/Jogja\").",
+    caught_up_desc: "Belum ada loker baru yang cocok untuk preferensimu saat ini. Coba ubah filter di Profil, tanya Chat AI, atau reset feed.",
+    chat_welcome: "Halo! Aku ShareLok, asisten karier AI kamu. Tanya soal loker terakhir, minta review CV, atau cari loker spesifik (mis. \"cariin loker HR di Bandung atau Jogja\").",
     chat_placeholder: "Tanya loker, review CV, atau latihan interview...",
     chat_send: "Kirim",
     chat_chips: [
@@ -59,7 +69,7 @@ const I18N = {
       "Loker tadi WFO & syarat IPK berapa?",
     ],
     saved_empty_title: "Belum Ada Lowongan Tersimpan",
-    saved_empty_desc: "Tap tombol Simpan di kartu loker untuk memantau lamaranmu di sini.",
+    saved_empty_desc: "Geser kanan atau tap Simpan di kartu loker untuk memantau lamaranmu di sini.",
     status_saved: "Disimpan",
     status_applied: "Sudah Lamar",
     status_interviewing: "Interview",
@@ -72,14 +82,21 @@ const I18N = {
     add_role_ph: "Tambah posisi lain (mis. HR Generalist)",
     add_btn: "Tambah",
     loc_title: "Lokasi Kerja Incaran",
+    industry_title: "Filter Industri (Opsional)",
+    industry_hint: "Kosongkan untuk melihat semua industri.",
+    salary_title: "Filter Gaji Minimum",
+    salary_only_lbl: "Hanya loker yang cantumkan gaji",
     deal_title: "Filter Blokir (Dealbreaker)",
     nosales_btn: "Tanpa Sales / Canvassing",
+    add_neg_ph: "Blokir kata kunci (mis. shift malam, outbound)",
     start_hunting: "Cari Loker Sekarang",
     reset_btn: "Reset Feed Loker",
     tailor_title: "Paket Lamaran Siap Kirim",
     copy_dm: "Salin Pesan HR",
-    copy_email: "Salin Email",
-    open_email: "Buka Aplikasi Email",
+    copy_email: "Salin Teks Email",
+    open_gmail: "Buka Draft di Gmail",
+    open_email: "Aplikasi Email",
+    attach_note: "Jangan lupa lampirkan file CV ATS yang sudah kamu download sebelum menekan Kirim.",
     skip_title: "Kurang cocoknya di mana?",
     skip_domain: "Beda bidang (blokir posisi sejenis)",
     skip_senior: "Terlalu senior",
@@ -89,22 +106,30 @@ const I18N = {
     cv_parsed_toast: "CV berhasil dibaca!",
     reset_done: "Feed di-reset ({n} lowongan dibersihkan).",
     ats_short: "ATS {s}/100",
+    stamp_save: "SIMPAN",
+    stamp_skip: "LEWATI",
   },
   en: {
     nav_loker: "Matches",
     nav_chat: "AI Chat",
     nav_saved: "Saved",
     nav_profile: "Profile",
-    active_jobs: "{n} active 0–2 YOE jobs",
+    tagline: "Your fresh-grad career buddy",
     need_cv_title: "Upload Your CV First",
     need_cv_desc: "Drop a PDF, DOCX, or photo CV. ShareLok scores your ATS readiness, infers target roles, and finds verified 0–2 YOE full-time matches.",
     go_profile: "Upload CV Now",
     choose_loc_first: "Pick Your Target Locations",
     choose_loc_desc: "Select at least 1 area to unlock tailored job cards.",
-    finding_match: "Finding your best CV-aligned match...",
+    finding_match: "Preparing your best CV-aligned cards...",
     match_pct: "{pct}% Fit",
     verified_yoe: "{min}–{max} YOE full-time",
     why_match: "Why this fits your CV",
+    salary_missing: "Salary not disclosed",
+    mode_remote: "Remote",
+    mode_hybrid: "Hybrid",
+    mode_onsite: "On-site",
+    swipe_hint: "Swipe right to save · left to skip",
+    undo_btn: "Undo",
     btn_apply: "Open Job Portal",
     bar_portal: "Portal",
     btn_tailor: "Prepare CV & Apply",
@@ -113,11 +138,11 @@ const I18N = {
     btn_saved_done: "Saved",
     btn_skip: "Skip",
     btn_next: "Next",
-    btn_next_full: "Next Match",
+    btn_next_full: "Check Again",
     btn_pdf: "Download Tailored CV (PDF)",
     caught_up_title: "You're All Caught Up",
-    caught_up_desc: "No unseen matching roles right now. Try adjusting locations in Profile, asking AI Chat, or resetting your feed.",
-    chat_welcome: "Hey! I'm ShareLok, your AI career agent. Ask about the latest job card, request a CV review, or search naturally (e.g. \"HR roles in Solo/Jogja\").",
+    caught_up_desc: "No unseen matching roles right now. Try adjusting filters in Profile, asking AI Chat, or resetting your feed.",
+    chat_welcome: "Hey! I'm ShareLok, your AI career agent. Ask about the latest job card, request a CV review, or search naturally (e.g. \"HR roles in Bandung or Jogja\").",
     chat_placeholder: "Search jobs, review CV, or practice interview...",
     chat_send: "Send",
     chat_chips: [
@@ -127,7 +152,7 @@ const I18N = {
       "Is the last role WFO or hybrid?",
     ],
     saved_empty_title: "No Saved Applications Yet",
-    saved_empty_desc: "Tap Save on any match card to track your application pipeline here.",
+    saved_empty_desc: "Swipe right or tap Save on any match card to track your application pipeline here.",
     status_saved: "Saved",
     status_applied: "Applied",
     status_interviewing: "Interviewing",
@@ -140,14 +165,21 @@ const I18N = {
     add_role_ph: "Add custom role (e.g. Process Engineer)",
     add_btn: "Add",
     loc_title: "Target Locations",
+    industry_title: "Industry Filter (Optional)",
+    industry_hint: "Leave all unselected to see every industry.",
+    salary_title: "Minimum Salary Filter",
+    salary_only_lbl: "Only show jobs with listed salary",
     deal_title: "Blocked Roles / Dealbreakers",
     nosales_btn: "No Sales / Canvassing",
+    add_neg_ph: "Block keyword (e.g. night shift, outbound)",
     start_hunting: "Start Finding Matches",
     reset_btn: "Reset Job Feed",
     tailor_title: "Ready-to-Send Application Kit",
     copy_dm: "Copy HR DM",
-    copy_email: "Copy Email",
-    open_email: "Open Email App",
+    copy_email: "Copy Email Text",
+    open_gmail: "Draft in Gmail",
+    open_email: "Email App",
+    attach_note: "Remember to attach your downloaded tailored CV before sending.",
     skip_title: "What felt off?",
     skip_domain: "Wrong field (block similar roles)",
     skip_senior: "Too senior",
@@ -157,15 +189,44 @@ const I18N = {
     cv_parsed_toast: "CV parsed successfully!",
     reset_done: "Feed reset ({n} cleared).",
     ats_short: "ATS {s}/100",
+    stamp_save: "SAVE",
+    stamp_skip: "SKIP",
   },
 };
 
 const LOCATIONS = [
   { key: "Jabodetabek", id: "Jabodetabek", en: "Jabodetabek" },
+  { key: "Bandung/Jabar", id: "Bandung / Jabar", en: "Bandung / West Java" },
   { key: "Solo/Jogja", id: "Solo / Jogja", en: "Solo / Jogja" },
+  { key: "Semarang/Jateng", id: "Semarang / Jateng", en: "Semarang / Central Java" },
+  { key: "Surabaya/Jatim", id: "Surabaya / Jatim", en: "Surabaya / East Java" },
+  { key: "Bali/Nusra", id: "Bali & Nusra", en: "Bali & Nusra" },
+  { key: "Sumatera", id: "Sumatera", en: "Sumatera" },
+  { key: "Kalimantan/Sulawesi", id: "Kalimantan & Sulawesi", en: "Kalimantan & Sulawesi" },
   { key: "Indonesia", id: "Seluruh Indonesia", en: "All Indonesia" },
   { key: "Remote", id: "Remote", en: "Remote" },
   { key: "SEA", id: "SG / MY / SEA", en: "SG / MY / SEA" },
+];
+
+const INDUSTRIES = [
+  "Tech & Startup",
+  "Banking & Fintech",
+  "FMCG & Retail",
+  "Manufacturing & Engineering",
+  "Energy & Mining",
+  "Healthcare & Pharma",
+  "Consulting & Agency",
+  "Logistics & Supply Chain",
+  "BUMN & Government",
+  "Media, Education & Hospitality",
+];
+
+const SALARY_THRESHOLDS = [
+  { val: 0, id: "Semua Gaji", en: "Any Salary" },
+  { val: 4000000, id: "≥ Rp 4 jt", en: "≥ Rp 4M" },
+  { val: 5000000, id: "≥ Rp 5 jt", en: "≥ Rp 5M" },
+  { val: 7000000, id: "≥ Rp 7 jt", en: "≥ Rp 7M" },
+  { val: 10000000, id: "≥ Rp 10 jt", en: "≥ Rp 10M" },
 ];
 
 const SALES_KW = ["sales", "canvassing", "telemarketing", "direct sales", "field sales", "door to door"];
@@ -175,12 +236,14 @@ const state = {
   user: null,
   cv: null,
   atsScore: null,
-  activeJobsCount: 0,
   savedCount: 0,
   currentJob: null,
+  jobQueue: [],
+  lastSwiped: null,
   savedItems: [],
   chatHistory: [],
   loadingMatch: false,
+  prefetching: false,
   uploadingCv: false,
   chatBusy: false,
 };
@@ -223,8 +286,17 @@ function findJobUrl(jobId) {
   if (state.currentJob && state.currentJob.id === jobId && state.currentJob.apply_url) {
     return state.currentJob.apply_url;
   }
-  const found = (state.savedItems || []).find((j) => j.id === jobId);
-  return found?.apply_url || "";
+  const queued = (state.jobQueue || []).find((j) => j.id === jobId);
+  if (queued?.apply_url) return queued.apply_url;
+  const saved = (state.savedItems || []).find((j) => j.id === jobId);
+  return saved?.apply_url || "";
+}
+
+function workModeBadge(job) {
+  const mode = (job.work_mode || (job.is_remote ? "remote" : "onsite")).toLowerCase();
+  if (mode === "remote") return { cls: "mode-remote", label: tr("mode_remote") };
+  if (mode === "hybrid") return { cls: "mode-hybrid", label: tr("mode_hybrid") };
+  return { cls: "mode-onsite", label: tr("mode_onsite") };
 }
 
 let toastTimer = null;
@@ -275,7 +347,7 @@ function updateChrome() {
     <span class="lang-opt ${cur === "id" ? "active" : ""}">ID</span>
     <span class="lang-sep">/</span>
     <span class="lang-opt ${cur === "en" ? "active" : ""}">EN</span>`;
-  $("#active-jobs-pill").textContent = tr("active_jobs", { n: state.activeJobsCount });
+  $("#active-jobs-pill").textContent = tr("tagline");
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     el.textContent = tr(el.dataset.i18n);
   });
@@ -301,6 +373,66 @@ function setTab(tabName) {
   if (tabName === "saved") loadSaved();
   if (tabName === "chat") loadChat();
   renderAll();
+}
+
+function attachSwipeHandlers(card, job) {
+  if (!card || !job) return;
+  let startX = 0;
+  let startY = 0;
+  let dx = 0;
+  let dy = 0;
+  let active = false;
+  let lockedAxis = null; // "h" or "v"
+  const saveStamp = card.querySelector(".stamp-save");
+  const skipStamp = card.querySelector(".stamp-skip");
+  const THRESHOLD = 95;
+
+  card.onpointerdown = (e) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (e.target.closest("button, a, input")) return;
+    startX = e.clientX;
+    startY = e.clientY;
+    dx = 0;
+    dy = 0;
+    active = true;
+    lockedAxis = null;
+    card.classList.add("dragging");
+    try { card.setPointerCapture(e.pointerId); } catch {}
+  };
+
+  card.onpointermove = (e) => {
+    if (!active) return;
+    dx = e.clientX - startX;
+    dy = e.clientY - startY;
+    if (!lockedAxis && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
+      lockedAxis = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
+    }
+    if (lockedAxis !== "h") return;
+    const rot = Math.max(-10, Math.min(10, dx * 0.045));
+    card.style.transform = `translate3d(${dx}px, ${dy * 0.16}px, 0) rotate(${rot}deg)`;
+    const progress = Math.min(1, Math.abs(dx) / THRESHOLD);
+    if (saveStamp) saveStamp.style.opacity = dx > 12 ? String(progress) : "0";
+    if (skipStamp) skipStamp.style.opacity = dx < -12 ? String(progress) : "0";
+  };
+
+  const finishDrag = () => {
+    if (!active) return;
+    active = false;
+    card.classList.remove("dragging");
+    if (lockedAxis === "h" && Math.abs(dx) >= THRESHOLD) {
+      const dir = dx > 0 ? 1 : -1;
+      card.style.transform = `translate3d(${dir * 420}px, 24px, 0) rotate(${dir * 14}deg)`;
+      card.style.opacity = "0";
+      setTimeout(() => completeSwipe(job, dir > 0 ? "save" : "dismiss"), 160);
+    } else {
+      card.style.transform = "";
+      if (saveStamp) saveStamp.style.opacity = "0";
+      if (skipStamp) skipStamp.style.opacity = "0";
+    }
+  };
+
+  card.onpointerup = finishDrag;
+  card.onpointercancel = finishDrag;
 }
 
 function renderLoker() {
@@ -330,13 +462,13 @@ function renderLoker() {
     root.querySelectorAll("[data-loc]").forEach((btn) => {
       btn.onclick = async () => {
         await updatePrefs({ target_locations: [btn.dataset.loc] });
-        await fetchNextMatch();
+        await prefetchDeck(true);
       };
     });
     return;
   }
 
-  if (state.loadingMatch) {
+  if (state.loadingMatch && !state.currentJob) {
     root.innerHTML = `
       <div class="card">
         <div class="skeleton" style="width:45%"></div>
@@ -374,7 +506,7 @@ function renderLoker() {
     $("#ctx-loc-btn").onclick = () => setTab("profile");
     if ($("#ctx-ats-btn")) $("#ctx-ats-btn").onclick = () => setTab("profile");
     $("#btn-to-profile").onclick = () => setTab("profile");
-    $("#btn-retry-match").onclick = () => fetchNextMatch();
+    $("#btn-retry-match").onclick = () => prefetchDeck(true);
     return;
   }
 
@@ -388,60 +520,80 @@ function renderLoker() {
     : "";
 
   const isSaved = job.status === "saved" || job.status === "applied" || job.status === "interviewing";
+  const mode = workModeBadge(job);
+  const salaryPill = job.has_salary && job.salary_text
+    ? `<span class="meta-pill salary-yes">${ICONS.wallet} ${esc(job.salary_text)}</span>`
+    : `<span class="meta-pill salary-no">${ICONS.wallet} ${esc(tr("salary_missing"))}</span>`;
+  const hasDeckPeek = state.jobQueue.length > 0;
 
   root.innerHTML = `
     ${contextBar}
-    <div class="card">
-      <div class="job-head">
-        <div class="company-monogram">${esc(companyInitials(job.company))}</div>
-        <div class="job-head-main">
-          <div class="job-head-top">
-            <h2 class="job-title">${esc(job.title)}</h2>
-            ${job.score_pct != null ? `<span class="match-badge">${esc(tr("match_pct", { pct: job.score_pct }))}</span>` : ""}
+    <div class="deck-stage">
+      ${hasDeckPeek ? `<div class="deck-peek"></div>` : ""}
+      <div class="card swipe-card" id="swipe-card">
+        <span class="swipe-stamp stamp-save">${esc(tr("stamp_save"))}</span>
+        <span class="swipe-stamp stamp-skip">${esc(tr("stamp_skip"))}</span>
+
+        <div class="job-head">
+          <div class="company-monogram">${esc(companyInitials(job.company))}</div>
+          <div class="job-head-main">
+            <div class="job-head-top">
+              <h2 class="job-title">${esc(job.title)}</h2>
+              ${job.score_pct != null ? `<span class="match-badge">${esc(tr("match_pct", { pct: job.score_pct }))}</span>` : ""}
+            </div>
+            <div class="job-company">${esc(job.company)}${job.company_summary ? ` · ${esc(job.company_summary)}` : ""}</div>
           </div>
-          <div class="job-company">${esc(job.company)}${job.company_summary ? ` · ${esc(job.company_summary)}` : ""}</div>
+        </div>
+
+        <div class="meta-pills">
+          <span class="meta-pill">${ICONS.pin} ${esc(job.location)}</span>
+          <span class="meta-pill ${mode.cls}">${ICONS.laptop} ${esc(mode.label)}</span>
+          ${job.industry ? `<span class="meta-pill">${ICONS.building} ${esc(job.industry)}</span>` : ""}
+          <span class="meta-pill">${ICONS.shieldCheck} ${esc(tr("verified_yoe", { min: job.min_yoe, max: job.max_yoe }))}</span>
+          ${salaryPill}
+          ${job.posted_date_text ? `<span class="meta-pill">${ICONS.calendar} ${esc(job.posted_date_text)}</span>` : ""}
+          ${job.freshness_badge ? `<span class="meta-pill fresh">${esc(job.freshness_badge)}</span>` : ""}
+          ${job.deadline_text ? `<span class="meta-pill">${ICONS.clock} ${esc(job.deadline_text)}</span>` : ""}
+          ${job.hr_email ? `<span class="meta-pill">${ICONS.mail} ${esc(job.hr_email)}</span>` : ""}
+        </div>
+
+        ${reasonsHtml}
+
+        <button type="button" class="btn btn-primary" id="btn-tailor">${ICONS.spark} ${esc(tr("btn_tailor"))}</button>
+
+        <div class="secondary-bar">
+          <a class="btn-bar" href="${esc(job.apply_url)}" target="_blank" rel="noopener">
+            ${ICONS.external}
+            <span>${esc(tr("bar_portal"))}</span>
+          </a>
+          <button type="button" class="btn-bar ${isSaved ? "is-saved" : ""}" id="btn-save">
+            ${isSaved ? ICONS.bookmarkFilled : ICONS.bookmark}
+            <span>${esc(isSaved ? tr("btn_saved_done") : tr("btn_save"))}</span>
+          </button>
+          <button type="button" class="btn-bar is-muted" id="btn-skip">
+            ${ICONS.x}
+            <span>${esc(tr("btn_skip"))}</span>
+          </button>
+          <button type="button" class="btn-bar" id="btn-next">
+            ${ICONS.arrowRight}
+            <span>${esc(tr("btn_next"))}</span>
+          </button>
         </div>
       </div>
-
-      <div class="meta-pills">
-        <span class="meta-pill">${ICONS.pin} ${esc(job.location)}</span>
-        <span class="meta-pill">${ICONS.shieldCheck} ${esc(tr("verified_yoe", { min: job.min_yoe, max: job.max_yoe }))}</span>
-        ${job.salary_text ? `<span class="meta-pill">${ICONS.wallet} ${esc(job.salary_text)}</span>` : ""}
-        ${job.freshness_badge ? `<span class="meta-pill fresh">${esc(job.freshness_badge)}</span>` : ""}
-        ${job.deadline_text ? `<span class="meta-pill">${ICONS.clock} ${esc(job.deadline_text)}</span>` : ""}
-        ${job.hr_email ? `<span class="meta-pill">${ICONS.mail} ${esc(job.hr_email)}</span>` : ""}
-      </div>
-
-      ${reasonsHtml}
-
-      <button type="button" class="btn btn-primary" id="btn-tailor">${ICONS.spark} ${esc(tr("btn_tailor"))}</button>
-
-      <div class="secondary-bar">
-        <a class="btn-bar" href="${esc(job.apply_url)}" target="_blank" rel="noopener">
-          ${ICONS.external}
-          <span>${esc(tr("bar_portal"))}</span>
-        </a>
-        <button type="button" class="btn-bar ${isSaved ? "is-saved" : ""}" id="btn-save">
-          ${isSaved ? ICONS.bookmarkFilled : ICONS.bookmark}
-          <span>${esc(isSaved ? tr("btn_saved_done") : tr("btn_save"))}</span>
-        </button>
-        <button type="button" class="btn-bar is-muted" id="btn-skip">
-          ${ICONS.x}
-          <span>${esc(tr("btn_skip"))}</span>
-        </button>
-        <button type="button" class="btn-bar" id="btn-next">
-          ${ICONS.arrowRight}
-          <span>${esc(tr("btn_next"))}</span>
-        </button>
-      </div>
+    </div>
+    <div class="swipe-hint-bar">
+      <span>${esc(tr("swipe_hint"))}</span>
+      ${state.lastSwiped ? `<button type="button" class="btn-undo" id="btn-undo">${ICONS.undo} ${esc(tr("undo_btn"))}</button>` : ""}
     </div>`;
 
   $("#ctx-loc-btn").onclick = () => setTab("profile");
   if ($("#ctx-ats-btn")) $("#ctx-ats-btn").onclick = () => setTab("profile");
   $("#btn-tailor").onclick = () => openTailoringSheet(job.id);
-  $("#btn-save").onclick = () => actOnJob(job.id, "save");
+  $("#btn-save").onclick = () => completeSwipe(job, "save", true);
   $("#btn-skip").onclick = () => openSkipSheet(job.id);
-  $("#btn-next").onclick = () => fetchNextMatch();
+  $("#btn-next").onclick = () => advanceDeck(job, "next");
+  if ($("#btn-undo")) $("#btn-undo").onclick = () => undoLastSwipe();
+  attachSwipeHandlers($("#swipe-card"), job);
 }
 
 function renderProfile() {
@@ -450,6 +602,9 @@ function renderProfile() {
   const cv = state.cv;
   const ats = state.atsScore;
   const selectedLocs = new Set(u.target_locations || []);
+  const selectedInds = new Set(u.preferred_industries || []);
+  const minSal = Number(u.min_salary_idr || 0);
+  const salaryOnly = Boolean(u.salary_only);
   const hasSalesBlock = (u.negative_keywords || []).some((k) => k.toLowerCase().includes("sales"));
 
   let atsHtml = "";
@@ -542,10 +697,30 @@ function renderProfile() {
       </div>
     </div>
     <div class="card">
+      <div class="section-head">${ICONS.building} <span>${esc(tr("industry_title"))}</span></div>
+      <p class="small-muted" style="margin:4px 0 6px">${esc(tr("industry_hint"))}</p>
+      <div class="chip-group">
+        ${INDUSTRIES.map((ind) => `<button class="chip ${selectedInds.has(ind) ? "selected" : ""}" data-pref-ind="${esc(ind)}">${selectedInds.has(ind) ? ICONS.check : ""} ${esc(ind)}</button>`).join("")}
+      </div>
+    </div>
+    <div class="card">
+      <div class="section-head">${ICONS.wallet} <span>${esc(tr("salary_title"))}</span></div>
+      <div class="chip-group">
+        ${SALARY_THRESHOLDS.map((s) => `<button class="chip ${minSal === s.val ? "selected" : ""}" data-pref-sal="${s.val}">${esc(s[lang()])}</button>`).join("")}
+      </div>
+      <div class="chip-group" style="margin-top:8px">
+        <button class="chip ${salaryOnly ? "selected" : ""}" id="btn-toggle-sal-only">${salaryOnly ? ICONS.check : ""} ${esc(tr("salary_only_lbl"))}</button>
+      </div>
+    </div>
+    <div class="card">
       <div class="section-head">${ICONS.ban} <span>${esc(tr("deal_title"))}</span></div>
       <div class="chip-group">
         <button class="chip ${hasSalesBlock ? "selected" : ""}" id="btn-toggle-nosales">${hasSalesBlock ? ICONS.check : ""} ${esc(tr("nosales_btn"))}</button>
         ${negChips}
+      </div>
+      <div class="input-row">
+        <input id="custom-neg-input" type="text" placeholder="${esc(tr("add_neg_ph"))}" />
+        <button class="btn btn-soft" id="btn-add-neg">${esc(tr("add_btn"))}</button>
       </div>
     </div>
     ${cv ? `<button class="btn btn-primary" style="margin-bottom:10px" id="btn-start-hunting">${ICONS.spark} ${esc(tr("start_hunting"))}</button>` : ""}
@@ -570,6 +745,7 @@ function renderProfile() {
       } else {
         cur.push(role);
       }
+      resetDeckCache();
       await updatePrefs({ inferred_roles: cur });
     };
   });
@@ -578,6 +754,7 @@ function renderProfile() {
       const val = $("#custom-role-input").value.trim();
       if (!val) return;
       const cur = [...new Set([...(cv.inferred_roles || []), val])].slice(0, 5);
+      resetDeckCache();
       await updatePrefs({ inferred_roles: cur });
     };
   }
@@ -591,10 +768,30 @@ function renderProfile() {
       } else {
         cur.add(loc);
       }
-      state.currentJob = null;
+      resetDeckCache();
       await updatePrefs({ target_locations: [...cur] });
     };
   });
+  root.querySelectorAll("[data-pref-ind]").forEach((btn) => {
+    btn.onclick = async () => {
+      const ind = btn.dataset.prefInd;
+      const cur = new Set(u.preferred_industries || []);
+      if (cur.has(ind)) cur.delete(ind);
+      else cur.add(ind);
+      resetDeckCache();
+      await updatePrefs({ preferred_industries: [...cur] });
+    };
+  });
+  root.querySelectorAll("[data-pref-sal]").forEach((btn) => {
+    btn.onclick = async () => {
+      resetDeckCache();
+      await updatePrefs({ min_salary_idr: Number(btn.dataset.prefSal || 0) });
+    };
+  });
+  $("#btn-toggle-sal-only").onclick = async () => {
+    resetDeckCache();
+    await updatePrefs({ salary_only: !salaryOnly });
+  };
   $("#btn-toggle-nosales").onclick = async () => {
     const cur = new Set((u.negative_keywords || []).map((x) => x.toLowerCase()));
     if (hasSalesBlock) {
@@ -602,26 +799,47 @@ function renderProfile() {
     } else {
       SALES_KW.forEach((k) => cur.add(k));
     }
-    state.currentJob = null;
+    resetDeckCache();
     await updatePrefs({ negative_keywords: [...cur] });
+  };
+  $("#btn-add-neg").onclick = async () => {
+    const raw = $("#custom-neg-input").value.trim();
+    if (!raw) return;
+    const additions = raw
+      .split(",")
+      .map((x) => x.trim().toLowerCase())
+      .filter((x) => x.length >= 2);
+    if (!additions.length) return;
+    const cur = [...(u.negative_keywords || [])];
+    const seen = new Set(cur.map((k) => k.toLowerCase()));
+    additions.forEach((kw) => {
+      if (!seen.has(kw)) {
+        cur.push(kw);
+        seen.add(kw);
+      }
+    });
+    $("#custom-neg-input").value = "";
+    resetDeckCache();
+    await updatePrefs({ negative_keywords: cur.slice(-30) });
   };
   root.querySelectorAll("[data-rm-kw]").forEach((btn) => {
     btn.onclick = async () => {
       const target = btn.dataset.rmKw.toLowerCase();
       const next = (u.negative_keywords || []).filter((k) => k.toLowerCase() !== target);
+      resetDeckCache();
       await updatePrefs({ negative_keywords: next });
     };
   });
   if ($("#btn-start-hunting")) {
     $("#btn-start-hunting").onclick = async () => {
       setTab("loker");
-      if (!state.currentJob) await fetchNextMatch();
+      if (!state.currentJob) await prefetchDeck(true);
     };
   }
   $("#btn-reset-feed").onclick = async () => {
     const res = await api("/api/web/reset", { method: "POST" });
     state.user = res.user;
-    state.currentJob = null;
+    resetDeckCache();
     showToast(tr("reset_done", { n: res.cleared }));
     renderAll();
   };
@@ -642,6 +860,7 @@ function renderSaved() {
   root.innerHTML = state.savedItems
     .map((job) => {
       const st = job.status || "saved";
+      const mode = workModeBadge(job);
       return `
       <div class="card">
         <div class="saved-head">
@@ -651,7 +870,7 @@ function renderSaved() {
               <div style="font-weight:800;font-size:15.5px;line-height:1.3">${esc(job.title)}</div>
               <span class="status-badge ${esc(st)}">${esc(tr(`status_${st}`))}</span>
             </div>
-            <div class="small-muted" style="margin-top:3px">${esc(job.company)} · ${esc(job.location)}</div>
+            <div class="small-muted" style="margin-top:3px">${esc(job.company)} · ${esc(job.location)} · ${esc(mode.label)}</div>
           </div>
         </div>
         <div class="chip-group" style="margin:12px 0">
@@ -712,25 +931,125 @@ function renderAll() {
   renderChat();
 }
 
-async function fetchNextMatch() {
-  state.loadingMatch = true;
-  renderLoker();
+function resetDeckCache() {
+  state.currentJob = null;
+  state.jobQueue = [];
+  state.lastSwiped = null;
+}
+
+async function prefetchDeck(replaceCurrent = false) {
+  if (state.prefetching) return;
+  if (!state.cv || !state.user?.target_locations?.length) return;
+  state.prefetching = true;
+  if (replaceCurrent || !state.currentJob) {
+    state.loadingMatch = true;
+    renderLoker();
+  }
   try {
-    const res = await api("/api/web/match/next", { method: "POST" });
-    state.currentJob = res.job || null;
+    const excludeIds = [];
+    if (!replaceCurrent && state.currentJob?.id) excludeIds.push(state.currentJob.id);
+    (state.jobQueue || []).forEach((j) => {
+      if (j?.id) excludeIds.push(j.id);
+    });
+    const res = await api("/api/web/match/batch", {
+      method: "POST",
+      body: JSON.stringify({
+        limit: 3,
+        exclude_ids: excludeIds,
+        mark_first_sent: replaceCurrent || !state.currentJob,
+      }),
+    });
+    const batch = res.jobs || [];
+    if (replaceCurrent || !state.currentJob) {
+      state.currentJob = batch[0] || null;
+      state.jobQueue = batch.slice(1);
+    } else {
+      const seen = new Set(excludeIds);
+      batch.forEach((j) => {
+        if (j?.id && !seen.has(j.id)) {
+          state.jobQueue.push(j);
+          seen.add(j.id);
+        }
+      });
+    }
   } catch (err) {
     showToast(err.message);
   } finally {
+    state.prefetching = false;
     state.loadingMatch = false;
     renderAll();
   }
 }
 
-async function actOnJob(jobId, action, reloadOnDismiss = true, reason = null) {
+async function completeSwipe(job, action, keepIfSaveButton = false) {
+  if (!job) return;
+  if (keepIfSaveButton && action === "save") {
+    await actOnJob(job.id, "save", false, null, job);
+    return;
+  }
+
+  state.lastSwiped = { job, action };
+  if (state.jobQueue.length > 0) {
+    state.currentJob = state.jobQueue.shift();
+    renderAll();
+  } else {
+    state.currentJob = null;
+    state.loadingMatch = true;
+    renderLoker();
+  }
+
+  await actOnJob(job.id, action, false, null, job);
+  if (!state.currentJob || state.jobQueue.length < 2) {
+    prefetchDeck(!state.currentJob);
+  }
+}
+
+async function advanceDeck(job, _mode) {
+  if (state.jobQueue.length > 0) {
+    state.currentJob = state.jobQueue.shift();
+    renderAll();
+    if (state.jobQueue.length < 2) prefetchDeck(false);
+    return;
+  }
+  await prefetchDeck(true);
+}
+
+async function undoLastSwipe() {
+  const prev = state.lastSwiped;
+  if (!prev) return;
+  state.lastSwiped = null;
+  if (state.currentJob) {
+    state.jobQueue.unshift(state.currentJob);
+  }
+  state.currentJob = { ...prev.job, status: "sent" };
+  renderAll();
+  try {
+    const res = await api(`/api/web/matches/${prev.job.id}/action`, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "undo",
+        score: prev.job.raw_score ?? null,
+        fit_reasons: prev.job.fit_reasons || [],
+      }),
+    });
+    state.user = res.user;
+    state.savedCount = res.saved_count;
+    updateChrome();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function actOnJob(jobId, action, reloadOnDismiss = true, reason = null, jobObj = null) {
   try {
     const res = await api(`/api/web/matches/${jobId}/action`, {
       method: "POST",
-      body: JSON.stringify({ action, reason }),
+      body: JSON.stringify({
+        action,
+        reason,
+        score: jobObj?.raw_score ?? null,
+        fit_reasons: jobObj?.fit_reasons || null,
+      }),
     });
     state.user = res.user;
     state.savedCount = res.saved_count;
@@ -740,7 +1059,7 @@ async function actOnJob(jobId, action, reloadOnDismiss = true, reason = null) {
       renderAll();
     } else if (action === "dismiss" && reloadOnDismiss) {
       if (res.learned_keyword) showToast(`Blokir: ${res.learned_keyword}`);
-      await fetchNextMatch();
+      await advanceDeck(jobObj, "dismiss");
     }
   } catch (err) {
     showToast(err.message);
@@ -748,6 +1067,7 @@ async function actOnJob(jobId, action, reloadOnDismiss = true, reason = null) {
 }
 
 function openSkipSheet(jobId) {
+  const job = state.currentJob?.id === jobId ? state.currentJob : null;
   openSheet(
     tr("skip_title"),
     `<div class="action-grid" style="margin-top:0">
@@ -756,9 +1076,19 @@ function openSkipSheet(jobId) {
       <button class="btn btn-outline btn-full" id="sk-loc">${esc(tr("skip_location"))}</button>
     </div>`
   );
-  $("#sk-domain").onclick = () => { closeSheet(); actOnJob(jobId, "dismiss", true, "domain"); };
-  $("#sk-senior").onclick = () => { closeSheet(); actOnJob(jobId, "dismiss", true, "senior"); };
-  $("#sk-loc").onclick = () => { closeSheet(); actOnJob(jobId, "dismiss", true, "location"); };
+  const handleReason = (reason) => {
+    closeSheet();
+    if (job) {
+      state.lastSwiped = { job, action: "dismiss" };
+      if (state.jobQueue.length > 0) state.currentJob = state.jobQueue.shift();
+      else state.currentJob = null;
+      renderAll();
+    }
+    actOnJob(jobId, "dismiss", true, reason, job);
+  };
+  $("#sk-domain").onclick = () => handleReason("domain");
+  $("#sk-senior").onclick = () => handleReason("senior");
+  $("#sk-loc").onclick = () => handleReason("location");
 }
 
 async function openTailoringSheet(jobId) {
@@ -768,7 +1098,9 @@ async function openTailoringSheet(jobId) {
     const mailtoHref = data.hr_email
       ? `mailto:${encodeURIComponent(data.hr_email)}?subject=${encodeURIComponent(data.email_subject || "")}&body=${encodeURIComponent(data.email_body || "")}`
       : "";
+    const gmailHref = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(data.hr_email || "")}&su=${encodeURIComponent(data.email_subject || "")}&body=${encodeURIComponent(data.email_body || "")}`;
     const applyUrl = findJobUrl(jobId);
+
     openSheet(
       `${data.job_title} @ ${data.company}`,
       `
@@ -786,9 +1118,11 @@ async function openTailoringSheet(jobId) {
       <div class="small-muted" style="margin-top:2px">Subject: <strong>${esc(data.email_subject)}</strong></div>
       <div class="copy-box">${esc(data.email_body)}</div>
       <div class="action-grid">
-        <button class="btn btn-soft ${mailtoHref ? "" : "btn-full"}" id="btn-copy-email">${ICONS.copy} ${esc(tr("copy_email"))}</button>
-        ${mailtoHref ? `<a class="btn btn-dark" href="${mailtoHref}">${ICONS.mail} ${esc(tr("open_email"))}</a>` : ""}
-      </div>`
+        <a class="btn btn-gmail ${mailtoHref ? "" : "btn-full"}" href="${gmailHref}" target="_blank" rel="noopener">${ICONS.mail} ${esc(tr("open_gmail"))}</a>
+        ${mailtoHref ? `<a class="btn btn-dark" href="${mailtoHref}">${ICONS.external} ${esc(tr("open_email"))}</a>` : ""}
+        <button class="btn btn-soft btn-full" id="btn-copy-email">${ICONS.copy} ${esc(tr("copy_email"))}</button>
+      </div>
+      <p class="small-muted" style="margin:8px 0 0">${esc(tr("attach_note"))}</p>`
     );
     $("#btn-copy-dm").onclick = () => copyText(data.recruiter_dm);
     $("#btn-copy-email").onclick = () => copyText(`Subject: ${data.email_subject}\n\n${data.email_body}`);
@@ -814,7 +1148,7 @@ async function uploadCvFile(file) {
     state.user = data.user;
     state.cv = data.cv;
     state.atsScore = data.ats_score;
-    state.currentJob = null;
+    resetDeckCache();
     showToast(tr("cv_parsed_toast"));
   } catch (err) {
     showToast(err.message);
@@ -903,14 +1237,13 @@ async function boot() {
     state.cv = me.cv;
     state.atsScore = me.ats_score;
     state.savedCount = me.saved_count || 0;
-    state.activeJobsCount = me.active_jobs_count || 0;
     state.currentJob = me.last_job || null;
     if (!state.cv) {
       setTab("profile");
     } else {
       renderAll();
-      if (!state.currentJob && state.user?.target_locations?.length) {
-        fetchNextMatch();
+      if (state.user?.target_locations?.length) {
+        prefetchDeck(!state.currentJob);
       }
     }
   } catch (err) {

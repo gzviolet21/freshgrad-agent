@@ -207,7 +207,7 @@ def extract_deadline(text: str, now: Optional[datetime] = None) -> Optional[date
 
 
 def fill_salary_and_deadline(job: Job, now: Optional[datetime] = None) -> Job:
-    """Populate missing ``salary_text``, ``deadline_at``, and HR email from the JD."""
+    """Populate missing ``salary_text``, ``deadline_at``, ``work_mode``, ``industry``, and HR email."""
     text = job.description_text or ""
     if not job.salary_text:
         job.salary_text = extract_salary_text(text)
@@ -217,7 +217,205 @@ def fill_salary_and_deadline(job: Job, now: Optional[datetime] = None) -> Job:
         email = extract_hr_email(text)
         if email:
             job.recruiter_contact = email
+    if not job.work_mode:
+        job.work_mode = extract_work_mode(text, is_remote=job.is_remote)
+    if not job.industry:
+        job.industry = classify_industry(job.title, job.company, job.company_summary, text)
     return job
+
+
+# --------------------------------------------------------------------------- work mode, industry & salary IDR
+
+INDUSTRY_OPTIONS: tuple[str, ...] = (
+    "Tech & Startup",
+    "Banking & Fintech",
+    "FMCG & Retail",
+    "Manufacturing & Engineering",
+    "Energy & Mining",
+    "Healthcare & Pharma",
+    "Consulting & Agency",
+    "Logistics & Supply Chain",
+    "BUMN & Government",
+    "Media, Education & Hospitality",
+)
+
+_HYBRID_RE = re.compile(
+    r"\bhybrid\b|wfh\s*[/&]\s*wfo|wfo\s*[/&]\s*wfh|work\s+from\s+home\s*(?:and|&|/)\s*office",
+    re.IGNORECASE,
+)
+_REMOTE_RE = re.compile(
+    r"\b(?:fully\s+remote|remote\s+work|work\s+from\s+home|work\s+from\s+anywhere|\bwfh\b|\bwfa\b|kerja\s+remote)\b",
+    re.IGNORECASE,
+)
+
+
+def extract_work_mode(text: str, *, is_remote: bool = False) -> str:
+    """Infer ``'hybrid'``, ``'remote'``, or ``'onsite'`` from JD text and the ``is_remote`` flag."""
+    raw = text or ""
+    if _HYBRID_RE.search(raw):
+        return "hybrid"
+    if is_remote or _REMOTE_RE.search(raw):
+        return "remote"
+    return "onsite"
+
+
+_IDR_CHECK_RE = re.compile(r"\b(?:rp\.?|idr|rupiah|juta|jt)\b", re.IGNORECASE)
+_FOREIGN_CUR_RE = re.compile(r"\b(?:usd|sgd|myr|rm|eur|gbp|aud|\$)\b", re.IGNORECASE)
+
+
+def parse_salary_monthly_idr(salary_text: str) -> tuple[Optional[int], Optional[int]]:
+    """Parse monthly IDR ``(min_idr, max_idr)`` from formatted or raw ``salary_text``."""
+    raw = (salary_text or "").strip()
+    if not raw:
+        return None, None
+    if _FOREIGN_CUR_RE.search(raw) and not _IDR_CHECK_RE.search(raw):
+        return None, None
+
+    yearly = bool(re.search(r"/\s*(?:year|yr|tahun|thn)\b|\bper\s+(?:year|tahun)\b|\bannum\b", raw, re.I))
+    m = _SALARY_RE.search(raw)
+    if not m:
+        return None, None
+
+    unit_a, unit_b = m.group("ua"), m.group("ub")
+    if unit_b and not unit_a and m.group("b"):
+        unit_a = unit_b
+    low = _parse_amount(m.group("a"), unit_a)
+    high = _parse_amount(m.group("b"), unit_b) if m.group("b") else None
+    if low is None:
+        return None, None
+    if high is not None and high < low:
+        low, high = high, low
+
+    if yearly:
+        low /= 12.0
+        if high is not None:
+            high /= 12.0
+
+    lo_int = int(round(low))
+    hi_int = int(round(high)) if high is not None else lo_int
+    if lo_int < 500_000 or hi_int > 250_000_000:
+        return None, None
+    return lo_int, hi_int
+
+
+_INDUSTRY_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "BUMN & Government",
+        re.compile(
+            r"\b(?:bumn|persero|pertamina|pln|telkom\s+indonesia|kai|pelindo|wika|wijaya\s+karya|"
+            r"adhi\s+karya|hutama\s+karya|pupuk\s+indonesia|len\s+industri|injourney|"
+            r"angkasapura|angkasa\s+pura|jasa\s+marga|kementerian|cpns|asn)\b",
+            re.I,
+        ),
+    ),
+    (
+        "Banking & Fintech",
+        re.compile(
+            r"\b(?:bank|banking|perbankan|fintech|multifinance|perusahaan\s+asuransi|(?<!health\s)insurance|leasing|"
+            r"securities|sekuritas|investment|wealth\s+management|credit\s+analyst|"
+            r"bca|bri|bni|mandiri|cimb|danamon|permata|btn|btpn|ocbc|uob|hsbc|dbs|"
+            r"ovo|gopay|dana|kredivo|akulaku|xendit|midtrans|bibit|ajaib|flip|jago)\b",
+            re.I,
+        ),
+    ),
+    (
+        "Healthcare & Pharma",
+        re.compile(
+            r"\b(?:hospital|rumah\s+sakit|klinik|clinic|pharma|farmasi|apoteker|medical|"
+            r"healthcare|kesehatan|biotech|laboratory|alkes|halodoc|alodokter|"
+            r"kalbe|sanbe|dexa|kimia\s+farma|siloam|hermina|mitra\s+keluarga|prodia)\b",
+            re.I,
+        ),
+    ),
+    (
+        "Energy & Mining",
+        re.compile(
+            r"\b(?:mining|pertambangan|tambang|oil\s*(?:and|&)?\s*gas|migas|petrochemical|"
+            r"geothermal|nickel|coal|smelter|renewable\s+energy|power\s+plant|"
+            r"freeport|adaro|vale|antam|bukit\s+asam|medco|chevron|bp\s+indonesia|"
+            r"schlumberger|halliburton|chandra\s+asri)\b",
+            re.I,
+        ),
+    ),
+    (
+        "Logistics & Supply Chain",
+        re.compile(
+            r"\b(?:logistics|logistik|supply\s+chain|freight|shipping|forwarding|"
+            r"warehouse|pergudangan|courier|ekspedisi|fleet|cargo|port|pelabuhan|"
+            r"jne|j&t|sicepat|anteraja|lalamove|maersk|dhl|fedex|samudera|meratus|ninja\s+xpress)\b",
+            re.I,
+        ),
+    ),
+    (
+        "FMCG & Retail",
+        re.compile(
+            r"\b(?:fmcg|consumer\s+goods|retail|ritel|e-?commerce\s+brand|food\s*(?:and|&)\s*beverage|"
+            r"f&b|apparel|fashion|cosmetics|skincare|beauty|supermarket|minimarket|"
+            r"unilever|indofood|wings|mayora|nestle|danone|p&g|loreal|garudafood|"
+            r"kalbe\s+nutritionals|alfamart|indomaret|map\b|erajaya|fore\s+coffee|kopi\s+kenangan)\b",
+            re.I,
+        ),
+    ),
+    (
+        "Manufacturing & Engineering",
+        re.compile(
+            r"\b(?:manufactur(?:ing|e)?|manufaktur|pabrik|factory|plant|automotive|otomotif|"
+            r"textile|tekstil|garment|packaging|chemicals?|elektronik|industrial|konstruksi|"
+            r"construction|epc|astra|denso|yamaha|honda|toyota|suzuki|bosch|siemens|"
+            r"schneider|panasonic|samsung\s+electronics|sritex|pan\s+brothers)\b",
+            re.I,
+        ),
+    ),
+    (
+        "Consulting & Agency",
+        re.compile(
+            r"\b(?:consulting|konsultan|advisory|audit\s+firm|kap\b|tax\s+consultant|"
+            r"creative\s+agency|digital\s+agency|advertising\s+agency|pr\s+agency|headhunter|"
+            r"mckinsey|bcg|bain|deloitte|pwc|kpmg|ey\b|accenture|rsm|bdo|mazars)\b",
+            re.I,
+        ),
+    ),
+    (
+        "Media, Education & Hospitality",
+        re.compile(
+            r"\b(?:media|publishing|broadcast|edtech|education|pendidikan|university|"
+            r"universitas|school|sekolah|hospitality|hotel|resort|tourism|pariwisata|"
+            r"travel|kompas|gramedia|ruangguru|zenius|traveloka|tiket\.com|accor|marriott)\b",
+            re.I,
+        ),
+    ),
+    (
+        "Tech & Startup",
+        re.compile(
+            r"\b(?:software|saas|it\s+(?:company|services|solutions)|cloud|startup|tech|"
+            r"digital\s+platform|e-?commerce|marketplace|artificial\s+intelligence|data\s+platform|"
+            r"goto|gojek|tokopedia|shopee|bukalapak|blibli|lazada|grab|mekari|kargo|sirclo|"
+            r"jubelio|qiscus|kata\.ai|xurya|efishery)\b",
+            re.I,
+        ),
+    ),
+)
+
+
+def classify_industry(
+    title: str,
+    company: str = "",
+    company_summary: str = "",
+    description: str = "",
+) -> str:
+    """Classify a job into one of the 10 canonical ``INDUSTRY_OPTIONS`` (or ``""``)."""
+    company_ctx = " ".join(p for p in (company, company_summary) if p).strip()
+    if company_ctx:
+        for name, pattern in _INDUSTRY_RULES:
+            if pattern.search(company_ctx):
+                return name
+    haystack = " ".join(p for p in (title, (description or "")[:800]) if p).strip()
+    if not haystack:
+        return ""
+    for name, pattern in _INDUSTRY_RULES:
+        if pattern.search(haystack):
+            return name
+    return ""
 
 
 # --------------------------------------------------------------------------- HR email & subject

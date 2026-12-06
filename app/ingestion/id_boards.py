@@ -22,7 +22,11 @@ from typing import Any, Iterable, Optional
 
 import httpx
 
-from app.ai.id_extract import format_salary_range as _format_salary_range
+from app.ai.id_extract import (
+    classify_industry,
+    extract_work_mode,
+    format_salary_range as _format_salary_range,
+)
 from app.ingestion.ats import _detect_country, _is_sea_relevant, _strip_html
 from app.models import Job
 
@@ -58,13 +62,27 @@ DEFAULT_KALIBRR_QUERIES: tuple[str, ...] = (
     "junior staff",
     "data analyst",
     "software engineer",
+    "ui ux designer",
     "process engineer",
+    "mechanical electrical",
+    "civil engineer",
     "supply chain",
     "production engineer",
     "finance accounting staff",
+    "banking analyst",
+    "hr recruitment",
+    "payroll hris",
+    "legal compliance",
     "marketing admin",
+    "apoteker farmasi",
+    "bandung",
+    "surabaya",
+    "semarang",
     "yogyakarta",
     "solo",
+    "medan",
+    "bali",
+    "makassar",
 )
 
 
@@ -197,6 +215,8 @@ def kalibrr_item_to_job(item: dict[str, Any]) -> Optional[Job]:
         location=location,
         country=_detect_country(location) or "Indonesia",
         is_remote=is_remote,
+        work_mode=extract_work_mode(description, is_remote=is_remote),
+        industry=classify_industry(title, company_name, company_summary, description),
         min_yoe=0,
         max_yoe=1 if fresh_grad_hint else 2,
         fresh_grad_hint=fresh_grad_hint,
@@ -330,15 +350,23 @@ def dealls_item_to_job(item: dict[str, Any]) -> Optional[Job]:
 
     workplace = str(item.get("workplaceType") or "").lower()
     is_remote = workplace == "remote"
+    work_mode = "remote" if is_remote else ("hybrid" if "hybrid" in workplace else "onsite")
     if not _is_sea_relevant(location, is_remote):
         return None
 
     apply_url = (item.get("externalPlatformApplyUrl") or "").strip()
+    if apply_url and not apply_url.startswith(("http://", "https://")):
+        apply_url = f"https://{apply_url.lstrip('/')}"
     if not apply_url:
         slug = (item.get("slug") or "").strip()
         if not slug:
             return None
-        apply_url = f"https://dealls.com/loker/{slug}"
+        comp_slug = (company.get("slug") or "").strip()
+        apply_url = (
+            f"https://dealls.com/loker/{slug}~{comp_slug}"
+            if comp_slug
+            else f"https://dealls.com/loker/{slug}"
+        )
 
     skills = [
         (s.get("name") or "").strip()
@@ -370,6 +398,7 @@ def dealls_item_to_job(item: dict[str, Any]) -> Optional[Job]:
         description_parts.append(f"Benefits: {', '.join(benefits[:6])}.")
     description_parts.append("Full posting details are available on the Dealls listing page.")
 
+    desc_text = " ".join(description_parts)[:6000]
     return Job(
         external_id=str(job_id),
         source="dealls:id",
@@ -379,10 +408,12 @@ def dealls_item_to_job(item: dict[str, Any]) -> Optional[Job]:
         location=location,
         country=_detect_country(location) or "Indonesia",
         is_remote=is_remote,
+        work_mode=work_mode,
+        industry=classify_industry(title, company_name, sector, desc_text),
         salary_text=salary_text,
         posted_at=_parse_iso_datetime(item.get("publishedAt") or item.get("createdAt")),
         apply_url=apply_url,
-        description_text=" ".join(description_parts)[:6000],
+        description_text=desc_text,
         skills_required=skills,
     )
 

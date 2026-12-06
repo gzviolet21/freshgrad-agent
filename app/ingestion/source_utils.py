@@ -18,10 +18,15 @@ FRESH_GRAD_MAX_YOE = 2
 
 _ID_LOC_RE = re.compile(
     r"\b(indonesia|idn|jakarta|jabodetabek|bogor|depok|tangerang|tangsel|bekasi|bsd|serpong|cikarang|"
-    r"karawaci|karawang|cilegon|serang|purwakarta|bandung|surabaya|sidoarjo|gresik|semarang|jawa\s+tengah|"
+    r"karawaci|karawang|cilegon|serang|purwakarta|bandung|cimahi|cirebon|subang|garut|tasikmalaya|"
+    r"sukabumi|sumedang|jawa\s+barat|west\s+java|surabaya|sidoarjo|gresik|pasuruan|mojokerto|kediri|"
+    r"jember|banyuwangi|malang|jawa\s+timur|east\s+java|semarang|salatiga|kudus|pekalongan|tegal|"
+    r"purwokerto|magelang|cilacap|jawa\s+tengah|central\s+java|"
     r"yogyakarta|jogja|yogya|diy|sleman|bantul|kulon\s+progo|gunungkidul|"
     r"solo|surakarta|soloraya|sukoharjo|karanganyar|boyolali|klaten|sragen|wonogiri|"
-    r"malang|medan|makassar|balikpapan|palembang|batam|bali|denpasar)\b",
+    r"medan|pekanbaru|riau|padang|palembang|lampung|jambi|bengkulu|aceh|batam|sumatera|sumatra|"
+    r"makassar|manado|kendari|palu|morowali|sulawesi|balikpapan|samarinda|banjarmasin|pontianak|"
+    r"kalimantan|bali|denpasar|kuta|ubud|gianyar|lombok|mataram|kupang|ntb|ntt)\b",
     re.IGNORECASE,
 )
 _MT_TITLE_RE = re.compile(r"management\s+trainee", re.IGNORECASE)

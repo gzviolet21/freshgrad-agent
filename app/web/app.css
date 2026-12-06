@@ -277,6 +277,110 @@ html, body {
 
 .meta-pill svg { flex-shrink: 0; opacity: 0.85; }
 .meta-pill.fresh { background: var(--amber-soft); color: var(--amber); }
+.meta-pill.salary-yes { background: var(--accent-soft); color: var(--accent); }
+.meta-pill.salary-no { background: var(--surface-subtle); color: var(--muted); opacity: 0.85; }
+.meta-pill.mode-remote { background: #ECFDF5; color: #047857; }
+.meta-pill.mode-hybrid { background: #EFF6FF; color: #1D4ED8; }
+.meta-pill.mode-onsite { background: var(--surface-subtle); color: var(--text); }
+
+/* Dating-style Swipe Deck */
+.deck-stage {
+  position: relative;
+  padding-bottom: 10px;
+}
+
+.deck-peek {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 2px;
+  height: 32px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0 0 var(--radius) var(--radius);
+  box-shadow: 0 4px 12px rgba(20, 20, 19, 0.04);
+  z-index: 1;
+  pointer-events: none;
+}
+
+.swipe-card {
+  position: relative;
+  z-index: 2;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  will-change: transform;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  cursor: grab;
+  overflow: hidden;
+}
+
+.swipe-card.dragging {
+  transition: none;
+  cursor: grabbing;
+}
+
+.swipe-stamp {
+  position: absolute;
+  top: 14px;
+  padding: 4px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 5;
+  border: 2px solid currentColor;
+  background: rgba(255, 255, 255, 0.94);
+}
+
+.swipe-stamp.stamp-save {
+  left: 14px;
+  color: var(--accent);
+  transform: rotate(-8deg);
+}
+
+.swipe-stamp.stamp-skip {
+  right: 14px;
+  color: var(--danger);
+  transform: rotate(8deg);
+}
+
+.swipe-hint-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.btn-undo {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-undo:hover { border-color: var(--accent); color: var(--accent); }
+
+.btn-gmail {
+  background: #FFFFFF;
+  color: #141413;
+  border: 1px solid var(--border-strong);
+}
+
+.btn-gmail:hover { background: var(--surface-subtle); }
 
 .reasons-box {
   background: var(--surface-callout);

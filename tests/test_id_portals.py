@@ -137,7 +137,19 @@ def test_wp_post_to_job_parses_disnakerja_and_skips_editorial() -> None:
 
 
 def test_default_loker_id_cities_cover_jabodetabek_and_solo_jogja() -> None:
-    for city in ("jakarta", "bekasi", "tangerang", "yogyakarta", "surakarta"):
+    for city in (
+        "jakarta",
+        "bekasi",
+        "tangerang",
+        "yogyakarta",
+        "surakarta",
+        "surabaya",
+        "medan",
+        "denpasar",
+        "makassar",
+        "balikpapan",
+        "batam",
+    ):
         assert city in DEFAULT_LOKER_ID_CITIES
 
 
@@ -167,6 +179,19 @@ def test_async_fetchers_with_mock_transport() -> None:
             )
         if "lokerbumn.com/wp-json" in url:
             return httpx.Response(200, json=[])
+        if "bursakerjadepnaker.com/wp-json" in url:
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": 2,
+                        "date_gmt": "2026-12-05T10:00:00",
+                        "link": "https://bursakerjadepnaker.com/pt-pelindo/",
+                        "title": {"rendered": "Lowongan Kerja PT Pelindo Indonesia"},
+                        "content": {"rendered": "<p>Fresh graduate S1 Akuntansi penempatan Surabaya dan Makassar.</p>"},
+                    }
+                ],
+            )
         return httpx.Response(404)
 
     transport = httpx.MockTransport(handler)
@@ -176,7 +201,7 @@ def test_async_fetchers_with_mock_transport() -> None:
 
     assert len(loker_jobs) == 1 and loker_jobs[0].source == "lokerid:surakarta"
     assert len(lj_jobs) == 1 and lj_jobs[0].source == "lokerjogja:id"
-    assert len(wp_jobs) == 1 and wp_jobs[0].source == "disnakerja:id"
+    assert {j.source for j in wp_jobs} == {"disnakerja:id", "bursakerja:id"}
 
 
 # ── Multi-region & multi-industry expansion ──────────────────────────────
@@ -196,7 +221,7 @@ def test_default_coverage_spans_regions_and_industries() -> None:
     for cat in ("human-resources", "akuntansi-keuangan", "hukum-keamanan", "transportation-logistics",
                 "teknik", "konstruksi-dan-bangunan", "pabrik-dan-manufaktur", "kesehatan-dan-kedokteran"):
         assert cat in DEFAULT_LOKER_ID_CATEGORIES
-    assert {p.source for p in DEFAULT_WP_PORTALS} == {"disnakerja:id", "lokerbumn:id"}
+    assert {p.source for p in DEFAULT_WP_PORTALS} == {"disnakerja:id", "lokerbumn:id", "bursakerja:id"}
 
 
 @pytest.mark.parametrize(

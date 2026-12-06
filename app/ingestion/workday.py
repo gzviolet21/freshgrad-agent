@@ -30,7 +30,10 @@ _WORKDAY_HEADERS = {
 
 _POSTED_DAYS_RE = re.compile(r"posted\s+(\d+)\+?\s+days?\s+ago", re.IGNORECASE)
 _ID_LOC_RE = re.compile(
-    r"\b(indonesia|idn|jakarta|jabodetabek|cikarang|karawang|cilegon|serang|tangerang|bekasi|bogor|depok|bsd|serpong|bandung|surabaya|semarang|gresik|medan|makassar|balikpapan|palembang|batam|bali)\b",
+    r"\b(indonesia|idn|jakarta|jabodetabek|cikarang|karawang|cilegon|serang|tangerang|bekasi|bogor|depok|bsd|serpong|"
+    r"bandung|cimahi|cirebon|surabaya|sidoarjo|gresik|malang|semarang|yogyakarta|jogja|surakarta|solo|"
+    r"medan|pekanbaru|padang|palembang|lampung|batam|makassar|manado|balikpapan|samarinda|banjarmasin|pontianak|"
+    r"bali|denpasar|lombok)\b",
     re.IGNORECASE,
 )
 
@@ -69,6 +72,12 @@ DEFAULT_WORKDAY_BOARDS: tuple[WorkdayBoard, ...] = (
     WorkdayBoard("shell", "Shell", "wd3", "shell", "ShellCareers", "Global energy & petrochemicals"),
     WorkdayBoard("chevron", "Chevron", "wd5", "chevron", "jobs", "Global energy & chemical engineering"),
     WorkdayBoard("sanofi", "Sanofi", "wd3", "sanofi", "SanofiCareers", "Global healthcare & pharma manufacturing"),
+    WorkdayBoard("citi", "Citi Indonesia", "wd5", "citi", "2", "Global banking & financial services · Jakarta"),
+    WorkdayBoard("pwc", "PwC Indonesia", "wd3", "pwc", "Global_Experienced_Careers", "Big 4 audit, tax & advisory · Jakarta & Surabaya"),
+    WorkdayBoard("novartis", "Novartis", "wd3", "novartis", "Novartis_Careers", "Global healthcare & pharma · Indonesia"),
+    WorkdayBoard("astrazeneca", "AstraZeneca", "wd3", "astrazeneca", "Careers", "Global biopharmaceuticals & healthcare · Indonesia"),
+    WorkdayBoard("roche", "Roche", "wd3", "roche", "roche-ext", "Global diagnostics & pharma · Indonesia"),
+    WorkdayBoard("maersk", "Maersk", "wd3", "maersk", "Maersk_Careers", "Global container logistics & supply chain · Indonesia"),
 )
 
 

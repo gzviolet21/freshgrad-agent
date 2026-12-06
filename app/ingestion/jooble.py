@@ -42,17 +42,19 @@ DEFAULT_JOOBLE_LOCATIONS: tuple[str, ...] = (
     "Jakarta",
     "Bekasi",
     "Tangerang",
-    "Karawang",
-    "Surabaya",
     "Bandung",
+    "Surabaya",
+    "Semarang",
     "Yogyakarta",
     "Surakarta",
+    "Medan",
+    "Makassar",
 )
 DEFAULT_JOOBLE_KEYWORDS: tuple[str, ...] = (
     "fresh graduate",
     "management trainee",
-    "engineer fresh graduate manufacturing",
-    "analyst fresh graduate",
+    "engineer supply chain fresh graduate",
+    "hr finance analyst fresh graduate",
 )
 # Always queried (most users are in Jabodetabek).
 JOOBLE_CORE_PAIRS: tuple[tuple[str, str], ...] = (

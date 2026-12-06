@@ -75,15 +75,16 @@ _MAX_YOE = 2
 # Karirhub city names look like "KOTA ADM. JAKARTA TIMUR", "KAB. BEKASI", "KOTA DEPOK".
 _JABODETABEK_CITIES = ("JAKARTA", "BOGOR", "DEPOK", "TANGERANG", "BEKASI")
 _MAJOR_ID_CITIES = (
-    "BANDUNG", "CIMAHI", "KARAWANG", "PURWAKARTA", "SERANG", "CILEGON",
-    "SURABAYA", "SIDOARJO", "GRESIK", "MALANG", "SEMARANG",
+    "BANDUNG", "CIMAHI", "CIREBON", "KARAWANG", "PURWAKARTA", "SERANG", "CILEGON",
+    "SURABAYA", "SIDOARJO", "GRESIK", "PASURUAN", "KEDIRI", "JEMBER", "MALANG",
+    "SEMARANG", "SALATIGA", "KUDUS", "TEGAL", "PURWOKERTO",
     "YOGYAKARTA", "SLEMAN", "BANTUL", "KULON PROGO", "GUNUNGKIDUL",
     "SURAKARTA", "SOLO", "SUKOHARJO", "KARANGANYAR", "BOYOLALI", "KLATEN", "SRAGEN", "WONOGIRI",
     "MEDAN", "MAKASSAR", "DENPASAR", "BADUNG", "BATAM", "PALEMBANG", "BALIKPAPAN",
     # Other provincial capitals / industrial hubs (regional coverage beyond Java).
     "PEKANBARU", "PADANG", "JAMBI", "BANDAR LAMPUNG", "PONTIANAK", "SAMARINDA", "BANJARMASIN",
     "MANADO", "KENDARI", "MATARAM", "CIREBON", "KUDUS", "KENDAL", "PASURUAN", "MOJOKERTO",
-    "KEDIRI", "DELI SERDANG", "BINJAI", "DUMAI", "MOROWALI",
+    "KEDIRI", "JEMBER", "SALATIGA", "TEGAL", "PURWOKERTO", "LAMPUNG", "LOMBOK", "DELI SERDANG", "BINJAI", "DUMAI", "MOROWALI",
 )
 DEFAULT_KARIRHUB_REGION_KEYWORDS: tuple[str, ...] = (
     "Yogyakarta",
@@ -91,6 +92,14 @@ DEFAULT_KARIRHUB_REGION_KEYWORDS: tuple[str, ...] = (
     "Solo",
     "Sleman",
     "Sukoharjo",
+    "Bandung",
+    "Surabaya",
+    "Semarang",
+    "Medan",
+    "Makassar",
+    "Balikpapan",
+    "Denpasar",
+    "Batam",
 )
 # Karirhub's list ignores filters except ``keyword``, so industries other than the
 # sales/admin bulk are reached with one keyword sweep each (quota-free public API).

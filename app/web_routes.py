@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from app.ai.client import AIClient
 from app.ai.cv_parser import MAX_CV_BYTES, SUPPORTED_EXTS, CVValidationError, embed_cv, parse_cv_upload
 from app.ai.cv_score import compute_cv_ats_score
-from app.ai.id_extract import extract_hr_email
+from app.ai.id_extract import classify_industry, extract_hr_email, extract_work_mode
 from app.ai.matcher import (
     merge_negative_keywords,
     negative_keyword_from_title,
@@ -33,6 +33,7 @@ from app.channels.base import (
     _compact_company_summary,
     format_deadline,
     format_freshness_badge,
+    format_posted_date,
     resolve_apply_link,
 )
 from app.channels.core import AgentCore
@@ -49,7 +50,19 @@ _STATIC_ALLOWLIST: dict[str, str] = {
 }
 _SESSION_COOKIE = "sharelok_sid"
 _SESSION_MAX_AGE = 60 * 60 * 24 * 90  # 90 days
-_NO_VISA_LOCATIONS = {"jabodetabek", "solo/jogja", "solo_jogja", "indonesia", "remote"}
+_NO_VISA_LOCATIONS = {
+    "jabodetabek",
+    "bandung/jabar",
+    "solo/jogja",
+    "solo_jogja",
+    "semarang/jateng",
+    "surabaya/jatim",
+    "bali/nusra",
+    "sumatera",
+    "kalimantan/sulawesi",
+    "indonesia",
+    "remote",
+}
 _TAG_STRIP_RE = re.compile(r"<[^>]+>")
 
 
@@ -82,13 +95,24 @@ class WebPreferencesPatch(BaseModel):
     target_locations: Optional[list[str]] = None
     inferred_roles: Optional[list[str]] = None
     negative_keywords: Optional[list[str]] = None
+    preferred_industries: Optional[list[str]] = None
+    min_salary_idr: Optional[int] = None
+    salary_only: Optional[bool] = None
     language: Optional[Literal["en", "id"]] = None
     needs_visa: Optional[bool] = None
 
 
 class WebMatchAction(BaseModel):
-    action: Literal["save", "saved", "applied", "interviewing", "dismiss"]
+    action: Literal["save", "saved", "applied", "interviewing", "dismiss", "undo"]
     reason: Optional[Literal["domain", "senior", "location"]] = None
+    score: Optional[float] = None
+    fit_reasons: Optional[list[str]] = None
+
+
+class WebMatchBatchRequest(BaseModel):
+    limit: int = 3
+    exclude_ids: list[int] = []
+    mark_first_sent: bool = True
 
 
 _ACTION_STATUS_MAP: dict[str, MatchStatus] = {
@@ -97,6 +121,7 @@ _ACTION_STATUS_MAP: dict[str, MatchStatus] = {
     "applied": "applied",
     "interviewing": "interviewing",
     "dismiss": "dismissed",
+    "undo": "sent",
 }
 
 
@@ -175,6 +200,9 @@ def _serialize_user(user: User) -> dict[str, object]:
         "target_locations": user.target_locations,
         "needs_visa": user.needs_visa,
         "negative_keywords": user.negative_keywords,
+        "preferred_industries": user.preferred_industries,
+        "min_salary_idr": user.min_salary_idr,
+        "salary_only": user.salary_only,
         "language": user.language,
         "onboarding_step": user.onboarding_step,
     }
@@ -196,6 +224,10 @@ def _serialize_job(
         else extract_hr_email(job.description_text)
     )
     apply_url = resolve_apply_link(job, user.id, cfg.public_base_url, track_clicks=cfg.track_apply_links)
+    work_mode = job.work_mode or extract_work_mode(job.description_text, is_remote=job.is_remote)
+    industry = job.industry or classify_industry(
+        job.title, job.company, job.company_summary, job.description_text
+    )
     return {
         "id": job.id,
         "title": job.title,
@@ -203,9 +235,13 @@ def _serialize_job(
         "company_summary": _compact_company_summary(job.company, job.company_summary, max_len=110),
         "location": job.location,
         "is_remote": job.is_remote,
+        "work_mode": work_mode,
+        "industry": industry,
         "min_yoe": job.min_yoe,
         "max_yoe": job.max_yoe,
         "salary_text": job.salary_text,
+        "has_salary": bool((job.salary_text or "").strip()),
+        "posted_date_text": format_posted_date(job.posted_at, job.created_at, lang),
         "freshness_badge": format_freshness_badge(job.posted_at, lang),
         "deadline_text": format_deadline(job.deadline_at, lang),
         "apply_url": apply_url,
@@ -388,6 +424,9 @@ def register_web_routes(
             target_locations=new_locs,
             needs_visa=needs_visa,
             negative_keywords=body.negative_keywords,
+            preferred_industries=body.preferred_industries,
+            min_salary_idr=body.min_salary_idr,
+            salary_only=body.salary_only,
             language=body.language,
             onboarding_step=next_step,
         )
@@ -427,6 +466,49 @@ def register_web_routes(
         _attach_cookie(resp, cookie_val, is_new)
         return resp
 
+    @app.post("/api/web/match/batch")
+    async def web_match_batch(
+        request: Request,
+        body: Optional[WebMatchBatchRequest] = None,
+    ) -> JSONResponse:
+        user, is_new, cookie_val = _get_or_init_session(request)
+        limiter.check(f"ai:{user.id}")
+        lang = lang_of(user)
+        cv_obj = db.get_user_cv(user.id)
+        if cv_obj is None:
+            resp = JSONResponse({"jobs": [], "message": t(lang, "need_cv_first")})
+            _attach_cookie(resp, cookie_val, is_new)
+            return resp
+
+        req = body or WebMatchBatchRequest()
+        limit = max(1, min(5, req.limit))
+        excluded = set(req.exclude_ids or [])
+        candidates = [
+            j
+            for j in db.list_unmatched_fresh_grad_jobs(user.id)
+            if j.id is not None and j.id not in excluded
+        ]
+        ranked = await asyncio.to_thread(rank_jobs_for_user, user, cv_obj, candidates, ai, limit)
+        if not ranked:
+            resp = JSONResponse({"jobs": [], "message": t(lang, "caught_up")})
+            _attach_cookie(resp, cookie_val, is_new)
+            return resp
+
+        serialized: list[dict[str, object]] = []
+        for idx, (job, score, reasons) in enumerate(ranked):
+            assert job.id is not None
+            status_val: Optional[MatchStatus] = None
+            if idx == 0 and req.mark_first_sent:
+                db.create_match(user.id, job.id, score, reasons)
+                status_val = "sent"
+            item = _serialize_job(user, job, cfg, score=score, reasons=reasons, status=status_val)
+            item["raw_score"] = score
+            serialized.append(item)
+
+        resp = JSONResponse({"jobs": serialized, "message": None})
+        _attach_cookie(resp, cookie_val, is_new)
+        return resp
+
     @app.post("/api/web/matches/{job_id}/action")
     async def web_match_action(request: Request, job_id: int, body: WebMatchAction) -> JSONResponse:
         user, is_new, cookie_val = _get_or_init_session(request)
@@ -435,7 +517,11 @@ def register_web_routes(
             raise HTTPException(status_code=404, detail="Job not found")
 
         status: MatchStatus = _ACTION_STATUS_MAP[body.action]
-        db.update_match_status(user.id, job_id, status)
+        updated = db.update_match_status(user.id, job_id, status)
+        if updated is None:
+            raw_score = body.score if body.score is not None else 0.75
+            db.create_match(user.id, job_id, raw_score, body.fit_reasons or [])
+            db.update_match_status(user.id, job_id, status)
 
         learned_keyword = ""
         if body.action == "dismiss" and body.reason == "domain":

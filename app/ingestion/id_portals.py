@@ -48,6 +48,7 @@ LOKER_ID_BASE = "https://www.loker.id"
 LOKERJOGJA_BASE = "https://www.lokerjogja.id"
 DISNAKERJA_WP_URL = "https://www.disnakerja.com/wp-json/wp/v2/posts"
 LOKERBUMN_WP_URL = "https://www.lokerbumn.com/wp-json/wp/v2/posts"
+BURSAKERJA_WP_URL = "https://bursakerjadepnaker.com/wp-json/wp/v2/posts"
 
 # Jabodetabek first (most users), then Solo/Jogja, then the other big regional job markets.
 # Every slug below was live-checked (HTTP 200 with job links) on 2026-12-06; note Loker.id
@@ -142,12 +143,13 @@ _NON_JOB_WP_RE = re.compile(
 )
 _KNOWN_ID_CITIES_RE = re.compile(
     r"\b(jakarta(?:\s+(?:selatan|pusat|barat|timur|utara))?|jabodetabek|bogor|depok|tangerang|bekasi|"
-    r"cikarang|karawang|cilegon|serang|bandung|surabaya|sidoarjo|gresik|semarang|"
+    r"cikarang|karawang|cilegon|serang|bandung|cimahi|cirebon|surabaya|sidoarjo|gresik|pasuruan|kediri|jember|"
+    r"semarang|salatiga|kudus|purwokerto|tegal|"
     r"yogyakarta|jogja|sleman|bantul|surakarta|solo|sukoharjo|karanganyar|boyolali|klaten|"
     r"malang|medan|makassar|balikpapan|palembang|batam|bali|denpasar|"
     r"pekanbaru|padang|jambi|lampung|bandar\s+lampung|pontianak|samarinda|banjarmasin|"
     r"manado|kendari|palu|ambon|jayapura|kupang|mataram|cirebon|tegal|kudus|purwokerto|"
-    r"kediri|pasuruan|mojokerto|jember|morowali|weda|halmahera)\b",
+    r"kediri|pasuruan|mojokerto|jember|morowali|weda|halmahera|lombok|salatiga)\b",
     re.I,
 )
 
@@ -684,7 +686,9 @@ LOKERBUMN = WPPortal(
     fresh_grad_category_ids=(483, 1490, 2648),
     excluded_category_ids=(1457,),  # loker-magang
 )
-DEFAULT_WP_PORTALS: tuple[WPPortal, ...] = (DISNAKERJA, LOKERBUMN)
+# Added by Track 1 (205f23e); category ids not mapped yet, so only the latest-posts feed.
+BURSAKERJA = WPPortal(source="bursakerja:id", url=BURSAKERJA_WP_URL)
+DEFAULT_WP_PORTALS: tuple[WPPortal, ...] = (DISNAKERJA, LOKERBUMN, BURSAKERJA)
 
 
 async def fetch_wp_id_portal_jobs(
@@ -696,7 +700,7 @@ async def fetch_wp_id_portal_jobs(
     timeout: float = 12.0,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> list[Job]:
-    """Fetch fresh corporate/BUMN Indonesian vacancies from Disnakerja.com and LokerBUMN.com.
+    """Fetch fresh corporate/BUMN Indonesian vacancies from Disnakerja, LokerBUMN and BursaKerjaDepnaker.
 
     Each portal: ``latest_pages`` pages of the newest posts plus ``per_category`` newest
     posts from every industry / fresh-grad category in ``feed_category_ids`` (so a quiet
