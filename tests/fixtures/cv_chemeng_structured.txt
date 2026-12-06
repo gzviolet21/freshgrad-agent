@@ -1,0 +1,66 @@
+Raka Pratama Wibisono
+raka.pratama@example.com | +62 812 0000 1234 | Jakarta, Indonesia | linkedin.com/in/rakapratama | github.com/rakapw
+SUMMARY
+Chemical engineering graduate with plant time at a refinery, a hair-care factory and a food plant's utilities. At Magnum, built a camera-
+based gas meter reader that gave the site its first hourly hot water generator data; at P&G, wrote a new washout sequence into the
+SOP that cuts washout time 44% and water use 51%. Aspen HYSYS Certified User with HAZOP/LOPA, root cause analysis and
+Python/Power BI work behind energy efficiency and reliability fixes.
+EDUCATION
+Universitas Indonesia — B.Eng. Chemical Engineering
+Aug 2022 – Nov 2026
+GPA 3.51 / 4.00
+• Thesis: Natural-hydrogen ammonia techno-economics in Aspen Plus V14; 2 reactor configurations, 2 power schemes, LCOA USD
+300–309/t.
+• Blue Ammonia Plant Design: 575,000 t/y gas + CCS plant; PFD/P&ID, mass & energy balance, CAPEX/OPEX.
+EXPERIENCE
+SPX Express (Shopee) — Jakarta
+Dec 2026 – Present
+Junior Associate, Strategy & Operations, Value Chain Project, Last Mile
+• Run project-based initiatives to scale the last-mile network nationwide; track KPIs and report progress to operations leads.
+The Magnum Ice Cream Company — Cikarang
+Aug 2026 – Nov 2026
+Supply Chain Intern, Asset Reliability Engineering
+• Built a camera-based gas meter reader (ffmpeg, k-means) giving the site its first hourly data on 2 × 6 MMBTU/h hot water
+generators: 120 hours measured, 22/22 manual checks matched.
+• Corrected a ~1.9x overestimate in the site's compressor energy split using metered data from Schneider EMS SCADA.
+• Redefined factory base load as a measured Sunday non-production window and cleaned 2025–2026 meter data.
+• Analysed gas usage data for the utility Kaizen named the department's best Kaizen of the year; compiled the site's hazardous
+area equipment list.
+Procter & Gamble Operations Indonesia — Karawang
+Jan 2026 – May 2026
+Product Supply, Process Engineer Intern, Hair Care
+• Redesigned the washout sequence on a making line using ECRS and a 4M fishbone; projected 44% shorter washouts, 51% less
+water and 266 MSU extra annual capacity. Sequence approved by the Line and Hair Care Managers and written into the SOP.
+• Timed operations on 7 production lines, found 30% time loss and traced causes with fishbone and 5-Why analysis.
+• Built a SharePoint system for batch records and QA documents, cutting retrieval effort 90% (~2,200 to ~220 hours a year).
+Kilang Pertamina Internasional — Refinery Unit VI Balongan
+Jun 2025 – Aug 2025
+Production Engineering Intern
+• Simulated 3 alternative process configurations in Aspen HYSYS with heat integration analysis, projecting a 15% efficiency gain;
+presented recommendations to senior engineers.
+• Reviewed 6 months of plant performance data to flag deviations and wrote root cause reports with improvement actions.
+LEADERSHIP & TEACHING
+Head of Division, Academics & Professionalism — IMTK FT UI
+Jan 2024 – Jan 2025
+• Led a team of ~20 and ran academic and career programmes for 200+ chemical engineering students.
+Teaching Assistant — Organic Chemistry, Chemical Process Simulation, Engineering Economics, ChE UI
+2024 – 2026
+President — Kerukunan UI (regional student association, 40+ members)
+Mar 2023 – Dec 2023
+SKILLS
+Process & safety: Aspen HYSYS, Aspen Plus V14, Aspen Energy Analyzer, UniSim, heat integration, PFD/P&ID, HAZOP, LOPA
+Reliability & improvement: Root cause analysis (5-Why, 4M fishbone), OEE, SPC, ECRS, Kaizen, SOP writing, GMP
+Data & digital: Python (pandas, scikit-learn predictive downtime model), Power BI, KNIME, SQL, Excel VBA, Schneider EMS SCADA,
+SAP, SharePoint
+Languages: Indonesian (native), English (C2, EF SET 83/100)
+CERTIFICATIONS
+• Aspen HYSYS Certified User — AspenTech
+• Six Sigma Black Belt — LinkedIn Learning (PMI-accredited)
+• EF SET English Certificate — 83/100, C2 Proficient
+ACHIEVEMENTS
+• Tenaris Scholarship, 2025
+• Travel Award — Australia–Indonesia Sustainable Fuels Symposium, 2026
+• National Research Grant — PKM-Riset Eksakta, Kemendikbudristek RI, 2024
+• 1st Place — UI Product Design Fair (SINARÉ, NPV IDR 5.5B, IRR 84%)
+• 2nd Winner — Case Study Competition, Bioleague SBE UI SC, 2024
+• 2nd Winner — Case Study Competition, Bioleague SBE UI SC, 2023

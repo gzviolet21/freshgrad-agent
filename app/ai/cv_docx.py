@@ -35,6 +35,17 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Mm, Pt, RGBColor
 
+from app.ai.cv_structure import (
+    CVEntry,
+    ParsedCV,
+    check_rewrite,
+    detect_language,
+    job_terms,
+    keyword_in_cv,
+    parse_cv_sections,
+    relevance,
+    split_top_level_commas,
+)
 from app.i18n import lang_of
 from app.models import Job, TailoringResult, User, UserCV
 
@@ -57,7 +68,7 @@ A4_HEIGHT_MM = 297
 # ── contact extraction ──────────────────────────────────────────────────
 
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-_PHONE_RE = re.compile(r"(?<!\d)(?:\+62|62|0)8[0-9][0-9\s\-.]{6,14}[0-9](?!\d)")
+_PHONE_RE = re.compile(r"(?<![\d+])(?:\+62|62|0)[\s\-.]?8[0-9][0-9\s\-.]{6,14}[0-9](?!\d)")
 _LINKEDIN_RE = re.compile(r"(?:https?://)?(?:[a-z]{2,3}\.)?linkedin\.com/in/[A-Za-z0-9\-_%]+/?", re.I)
 _URL_RE = re.compile(
     r"(?:https?://)?(?:www\.)?"
@@ -139,6 +150,8 @@ class EntryBlock:
     heading: str = ""
     date: str = ""
     bullets: list[str] = field(default_factory=list)
+    sub: str = ""  # second header line as written in the CV (role, GPA...), shown in italics
+    scores: list[float] = field(default_factory=list)  # job relevance per bullet (for page fitting)
 
 
 @dataclass
@@ -149,15 +162,19 @@ class CVContent:
     contact: list[str]
     labels: dict[str, str]
     profile: str
-    education_line: str
-    education_meta: str
-    education_details: list[str]
+    education: list[EntryBlock]
     tailored_bullets: list[str]
     experience: list[EntryBlock]
     leadership: list[EntryBlock]
     projects: list[EntryBlock]
-    skills: list[tuple[str, str]]  # (category label, comma-separated values)
+    skills: list[tuple[str, str]]  # (category label, comma-separated values); "" label = plain line
     company: str = ""
+    achievements: list[str] = field(default_factory=list)
+    # How the content was built: "structured" (sections rebuilt from the CV text) or "summary".
+    source: str = "summary"
+    # Tailored bullets / job-ad keywords dropped because the CV doesn't back them up.
+    rejected_rewrites: list[str] = field(default_factory=list)
+    unbacked_keywords: list[str] = field(default_factory=list)
 
 
 LABELS = {
@@ -165,6 +182,7 @@ LABELS = {
         "profile": "PROFILE",
         "education": "EDUCATION",
         "experience": "WORK EXPERIENCE",
+        "achievements": "ACHIEVEMENTS",
         "experience_tailored": "RELEVANT EXPERIENCE & TAILORED HIGHLIGHTS",
         "leadership": "LEADERSHIP & ORGANIZATIONS",
         "projects": "PROJECTS",
@@ -180,6 +198,7 @@ LABELS = {
         "profile": "PROFIL",
         "education": "PENDIDIKAN",
         "experience": "PENGALAMAN KERJA",
+        "achievements": "PRESTASI",
         "experience_tailored": "PENGALAMAN RELEVAN & POIN UNGGULAN",
         "leadership": "KEPEMIMPINAN & ORGANISASI",
         "projects": "PROYEK",
@@ -227,7 +246,8 @@ _TOOL_RE = re.compile(
     r"php|html|css|react|node|git|figma|canva|adobe|photoshop|illustrator|premiere|autocad|solidworks|"
     r"catia|ansys|matlab|minitab|spss|stata|etabs|sap2000|revit|sketchup|arcgis|qgis|hris|talenta|"
     r"linkedin\s+recruiter|jira|trello|notion|salesforce|hubspot|google\s+analytics|seo|sem|meta\s+ads|"
-    r"plc|scada|hysys|aspen|labview|arduino|lims|brevet|pajak|e-?faktur|e-?spt|coretax)",
+    r"plc|scada|hysys|aspen|unisim|labview|arduino|lims|brevet|pajak|e-?faktur|e-?spt|coretax|knime|"
+    r"sharepoint|scikit|pandas|numpy|tensorflow|pytorch|ffmpeg|alteryx|qlik|dax|vba|power\s*automate)",
     re.I,
 )
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -296,16 +316,6 @@ def classify_entry(text: str) -> str:
     return "experience"
 
 
-def _job_terms(job: Job, tailoring: TailoringResult) -> set[str]:
-    return _tokens(" ".join([job.title, *job.skills_required, *tailoring.ats_keywords]))
-
-
-def _rank_by_job(items: list[str], terms: set[str]) -> list[str]:
-    """Closest-to-job first (stable for ties)."""
-    scored = [(-len(_tokens(it) & terms), i, it) for i, it in enumerate(items)]
-    return [it for _, _, it in sorted(scored)]
-
-
 _LEVEL_RE = re.compile(r"^\s*(S-?[123]|D-?[34]|Sarjana(?:\s+Terapan)?|Bachelor(?:'s)?(?:\s+(?:of|in)\s+\w+)?|"
                        r"Diploma(?:\s+[34])?|Master(?:'s)?|B\.?\s?(?:Sc|Eng|A)\.?)\b\.?\s*", re.I)
 
@@ -356,6 +366,79 @@ def university_city(university: str) -> str:
     return ""
 
 
+def _phrase_case(skill: str) -> str:
+    """"Root cause analysis" → "root cause analysis" mid-sentence; keep "SAP", "Power BI"."""
+    words = skill.split()
+    if len(words) > 1 and words[0][:1].isupper() and words[0][1:].islower() and all(w.islower() for w in words[1:]):
+        return skill[:1].lower() + skill[1:]
+    return skill
+
+
+def _trim_summary(text: str, max_chars: int = 420) -> str:
+    text = re.sub(r"\s+", " ", text or "").strip()
+    if len(text) <= max_chars:
+        return text
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    out = ""
+    for sent in sentences:
+        if len(out) + len(sent) + 1 > max_chars:
+            break
+        out = f"{out} {sent}".strip()
+    return out or text[:max_chars].rsplit(" ", 1)[0] + "…"
+
+
+def _template_profile(lang: str, s, job: Job, focus_skills: list[str], first_role: str) -> str:
+    degree_text = _degree_text(s.degree, s.major)
+    uni = (s.university or "").strip()
+    focus = ", ".join(_phrase_case(x) for x in focus_skills) or ", ".join(s.inferred_roles[:2]) or job.title
+    if lang == "id":
+        first = f"Lulusan {degree_text or 'S1'}" + (f" dari {uni}" if uni else "")
+        first += f" ({s.graduation_year})" if s.graduation_year else ""
+        first += f" dengan IPK {s.gpa}" if s.gpa else ""
+        second = f"Berfokus pada {focus}" + (f", dengan pengalaman sebagai {first_role}" if first_role else "")
+        third = f"Melamar posisi {job.title} di {job.company}" if job.company else f"Melamar posisi {job.title}"
+    else:
+        first = f"{degree_text or 'Bachelor'} graduate" + (f" from {uni}" if uni else "")
+        first += f" ({s.graduation_year})" if s.graduation_year else ""
+        first += f" with a GPA of {s.gpa}" if s.gpa else ""
+        second = f"Focused on {focus}" + (f", with hands-on experience as {first_role}" if first_role else "")
+        third = f"Applying for the {job.title} role at {job.company}" if job.company else f"Applying for the {job.title} role"
+    return " ".join(_sentence(x) for x in (first, second, third) if x)
+
+
+def _cv_fact_text(cv: UserCV) -> str:
+    """Everything the candidate actually wrote or that was parsed from it (for fact checks)."""
+    s = cv.structured
+    return " ".join([
+        cv.raw_text or "", s.full_name, s.degree, s.major, s.university, s.summary, s.gpa or "",
+        *s.skills, *s.projects_and_experience, *s.certifications, *s.languages,
+    ])
+
+
+_KEEP_END = (".", "!", "?", ")", "%")
+
+
+def _ordered_block(entry: CVEntry, terms: dict[str, float], max_bullets: int) -> EntryBlock:
+    scored = sorted(((-relevance(b, terms), i, b) for i, b in enumerate(entry.bullets)))
+    bullets = [b for _, _, b in scored][:max_bullets]
+    scores = [-sc for sc, _, _ in scored][:max_bullets]
+    return EntryBlock(
+        heading=entry.heading,
+        date=entry.date,
+        bullets=[_sentence(b) if not b.endswith(_KEEP_END) else b for b in bullets],
+        sub=" | ".join(entry.sub),
+        scores=scores,
+    )
+
+
+
+def _ordered_items(value: str, terms: dict[str, float]) -> str:
+    items = split_top_level_commas(value.rstrip(","))
+    # Job-relevant items first, otherwise the candidate's own order.
+    ranked = sorted(((0 if relevance(it, terms) > 0 else 1, i, it) for i, it in enumerate(items)))
+    return ", ".join(it for _, _, it in ranked)
+
+
 def build_cv_content(
     user: User,
     cv: UserCV,
@@ -365,75 +448,77 @@ def build_cv_content(
     max_tailored: int = 4,
     max_entries: int = 6,
 ) -> CVContent:
-    """Everything both the DOCX and PDF renderers print, already ordered and deduplicated."""
-    lang = lang_of(user)
-    lab = LABELS["id" if lang == "id" else "en"]
-    s = cv.structured
-    name = (s.full_name or user.name or "Candidate").strip()
-    terms = _job_terms(job, tailoring)
+    """Everything both the DOCX and PDF renderers print, already ordered and fact-checked.
 
-    # Skills: CV skills that the job asks for first, then the rest.
+    When the stored CV text has recognisable sections (``cv_structure.parse_cv_sections``),
+    the CV is rebuilt from the candidate's own roles, dates and bullets and tailored by
+    *ordering* them for the job; an AI bullet rewrite only replaces the bullet it rewrites
+    and only if it adds no new numbers or job-ad terms. Otherwise it falls back to the
+    stored summary fields with the same fact checks. No AI call is made here.
+    """
+    s = cv.structured
+    raw = cv.raw_text or ""
+    fact_text = _cv_fact_text(cv)
+    parsed = parse_cv_sections(raw)
+    lang = detect_language(raw) or ("id" if lang_of(user) == "id" else "en")
+    lab = LABELS[lang]
+    name = (s.full_name or user.name or "Candidate").strip()
+
+    ats_all = _dedupe(tailoring.ats_keywords)
+    ats = [k for k in ats_all if keyword_in_cv(k, fact_text)]
+    unbacked = [k for k in ats_all if k not in ats]
+    job_text = " ".join([job.description_text or "", *job.skills_required, *ats_all])
+    terms = job_terms(job.title, job.description_text or "", [*job.skills_required, *ats])
+    rewrites = _dedupe(tailoring.bullet_rewrites)
+    rejected: list[str] = []
+
     cv_skills = _dedupe(s.skills)
-    matched = [sk for sk in cv_skills if _tokens(sk) & terms]
+    matched = [sk for sk in cv_skills if relevance(sk, terms) > 0]
     top_skills = _dedupe([*matched, *cv_skills])[:3]
 
-    # ── profile (factual, 2–3 sentences) ──
-    degree_text = _degree_text(s.degree, s.major)
-    uni = (s.university or "").strip()
-    focus = ", ".join(top_skills) or ", ".join(s.inferred_roles[:2]) or job.title
-    first_role = next(
-        (b.heading for b in (parse_entry(it) for it in _dedupe(s.projects_and_experience))
-         if b.heading and classify_entry(b.heading) == "experience"),
-        "",
-    )
-    if lang == "id":
-        first = f"Lulusan {degree_text or 'S1'}" + (f" dari {uni}" if uni else "")
-        first += f" ({s.graduation_year})" if s.graduation_year else ""
-        first += f" dengan IPK {s.gpa}" if s.gpa else ""
-        second = f"Berfokus pada {focus}" + (f", dengan pengalaman sebagai {first_role}" if first_role else "")
-        third = f"Melamar posisi {job.title} di {job.company}" if job.company else f"Melamar posisi {job.title}"
-        if tailoring.ats_keywords:
-            third += f" dengan kompetensi {', '.join(_dedupe(tailoring.ats_keywords)[:2])}"
-    else:
-        first = f"{degree_text or 'Bachelor'} graduate" + (f" from {uni}" if uni else "")
-        first += f" ({s.graduation_year})" if s.graduation_year else ""
-        first += f" with a GPA of {s.gpa}" if s.gpa else ""
-        second = f"Focused on {focus}" + (f", with hands-on experience as {first_role}" if first_role else "")
-        third = f"Applying for the {job.title} role at {job.company}" if job.company else f"Applying for the {job.title} role"
-        if tailoring.ats_keywords:
-            third += f", bringing {', '.join(_dedupe(tailoring.ats_keywords)[:2])}"
-    profile = " ".join(_sentence(x) for x in (first, second, third) if x)
+    if parsed.is_structured:
+        return _content_from_sections(
+            parsed, user, cv, job, lang, lab, name, terms, rewrites, fact_text, job_text,
+            ats, unbacked, top_skills,
+        )
 
-    # ── education ──
-    edu_line = degree_text or ("Sarjana (S1)" if lang == "id" else "Bachelor's Degree")
-    if uni:
-        edu_line = f"{edu_line} — {uni}"
-    edu_meta = " | ".join(p for p in (university_city(uni), str(s.graduation_year or "")) if p)
-    edu_details: list[str] = []
-    if s.gpa:
-        edu_details.append(f"{lab['gpa']}: {s.gpa}")
+    # ── fallback: stored one-line summaries ──
+    items = _dedupe(s.projects_and_experience)
+    tailored: list[str] = []
+    for rw in rewrites:
+        chk = check_rewrite(rw, items, fact_text, job_text)
+        if chk.ok:
+            tailored.append(rw)
+        else:
+            rejected.append(rw)
+    tailored = sorted(tailored, key=lambda b: -relevance(b, terms))[:max_tailored]
 
-    # ── tailored bullets + experience split ──
-    tailored = _rank_by_job(_dedupe(tailoring.bullet_rewrites), terms)[:max_tailored]
     experience: list[EntryBlock] = []
     leadership: list[EntryBlock] = []
     projects: list[EntryBlock] = []
-    items = _dedupe(s.projects_and_experience)
-    for it in _rank_by_job(items, terms):
+    first_role = ""
+    for it in sorted(items, key=lambda b: -relevance(b, terms)):
         block = parse_entry(it)
+        kind = classify_entry(it)
+        if kind == "experience" and block.heading and not first_role:
+            first_role = block.heading
         if any(_similar(it, t) for t in tailored):
             # The tailored bullet above already says it: keep only the role / org / date line.
             if not (block.heading or block.date):
                 continue
             block.bullets = []
-        kind = classify_entry(it)
-        target = {"experience": experience, "leadership": leadership, "project": projects}[kind]
         if len(experience) + len(leadership) + len(projects) >= max_entries:
             break
-        target.append(block)
+        {"experience": experience, "leadership": leadership, "project": projects}[kind].append(block)
 
-    # ── skills ──
-    ats = _dedupe(tailoring.ats_keywords)
+    degree_text = _degree_text(s.degree, s.major)
+    uni = (s.university or "").strip()
+    edu_line = degree_text or ("Sarjana (S1)" if lang == "id" else "Bachelor's Degree")
+    if uni:
+        edu_line = f"{edu_line} — {uni}"
+    edu_meta = " | ".join(p for p in (university_city(uni), str(s.graduation_year or "")) if p)
+    education = [EntryBlock(heading=edu_line, date=edu_meta, bullets=[f"{lab['gpa']}: {s.gpa}"] if s.gpa else [])]
+
     all_skills = _dedupe([*matched, *cv_skills, *ats])
     technical = [sk for sk in all_skills if _TOOL_RE.search(sk)]
     methods = [sk for sk in all_skills if sk not in technical]
@@ -451,18 +536,111 @@ def build_cv_content(
         lang=lang,
         full_name=name,
         target_role=job.title.strip(),
-        contact=extract_contact_parts(cv.raw_text, user),
+        contact=extract_contact_parts(raw, user),
         labels=lab,
-        profile=profile,
-        education_line=edu_line,
-        education_meta=edu_meta,
-        education_details=edu_details,
+        profile=_template_profile(lang, s, job, top_skills, first_role),
+        education=education,
         tailored_bullets=tailored,
         experience=experience,
         leadership=leadership,
         projects=projects,
         skills=skills,
         company=job.company,
+        source="summary",
+        rejected_rewrites=rejected,
+        unbacked_keywords=unbacked,
+    )
+
+
+def _content_from_sections(
+    parsed: ParsedCV,
+    user: User,
+    cv: UserCV,
+    job: Job,
+    lang: str,
+    lab: dict[str, str],
+    name: str,
+    terms: dict[str, float],
+    rewrites: list[str],
+    fact_text: str,
+    job_text: str,
+    ats: list[str],
+    unbacked: list[str],
+    top_skills: list[str],
+) -> CVContent:
+    s = cv.structured
+    sections = {k: [CVEntry(e.heading, list(e.sub), e.date, list(e.bullets)) for e in v]
+                for k, v in parsed.sections.items()}
+
+    # Apply AI rewrites only where they verifiably rewrite one of the CV's own bullets.
+    slots = [(k, ei, bi) for k in ("experience", "projects", "leadership", "education")
+             for ei, e in enumerate(sections.get(k, [])) for bi, _ in enumerate(e.bullets)]
+    sources = [sections[k][ei].bullets[bi] for k, ei, bi in slots]
+    replaced: set[int] = set()
+    rejected: list[str] = []
+    for rw in rewrites:
+        chk = check_rewrite(rw, sources, fact_text, job_text)
+        if chk.ok and chk.source_index not in replaced:
+            k, ei, bi = slots[chk.source_index]
+            sections[k][ei].bullets[bi] = rw
+            replaced.add(chk.source_index)
+        else:
+            rejected.append(rw)
+
+    caps = {"experience": 4, "projects": 3, "leadership": 2, "education": 3}
+    blocks = {k: [_ordered_block(e, terms, caps[k]) for e in sections.get(k, [])] for k in caps}
+
+    if not blocks["education"]:
+        degree_text = _degree_text(s.degree, s.major)
+        uni = (s.university or "").strip()
+        heading = " — ".join(p for p in (uni, degree_text) if p) or degree_text
+        if heading:
+            blocks["education"] = [EntryBlock(heading=heading, date=str(s.graduation_year or ""),
+                                              sub=f"{lab['gpa']} {s.gpa}" if s.gpa else "")]
+
+    first_role = next((b.sub or b.heading for b in blocks["experience"] if b.heading), "")
+    profile = _trim_summary(parsed.summary) if parsed.summary else _template_profile(lang, s, job, top_skills, first_role)
+
+    skills: list[tuple[str, str]] = []
+    langs_written = False
+    for label, value in parsed.skill_groups:
+        if label.lower() in ("languages", "language", "bahasa"):
+            skills.append((lab["languages"], value))
+            langs_written = True
+            continue
+        skills.append((label, _ordered_items(value, terms)))
+    if not parsed.skill_groups and s.skills:
+        cv_skills = _dedupe(s.skills)
+        technical = [sk for sk in cv_skills if _TOOL_RE.search(sk)]
+        methods = [sk for sk in cv_skills if sk not in technical]
+        if technical:
+            skills.append((lab["technical"], _ordered_items(", ".join(technical[:14]), terms)))
+        if methods:
+            skills.append((lab["methods"].split(" /")[0], _ordered_items(", ".join(methods[:14]), terms)))
+    certs = parsed.certifications or _dedupe(s.certifications)
+    if certs:
+        skills.append((lab["certifications"], "; ".join(certs[:6])))
+    if not langs_written and (parsed.languages or s.languages):
+        skills.append((lab["languages"], ", ".join(_dedupe(parsed.languages or s.languages)[:5])))
+
+    return CVContent(
+        lang=lang,
+        full_name=name,
+        target_role=job.title.strip(),
+        contact=extract_contact_parts(cv.raw_text, user),
+        labels=lab,
+        profile=profile,
+        education=blocks["education"],
+        tailored_bullets=[],
+        experience=blocks["experience"],
+        leadership=blocks["leadership"],
+        projects=blocks["projects"],
+        skills=skills,
+        company=job.company,
+        achievements=list(parsed.achievements),
+        source="structured",
+        rejected_rewrites=rejected,
+        unbacked_keywords=unbacked,
     )
 
 
@@ -567,7 +745,8 @@ def _bullet(doc, text: str) -> None:
 
 def _label_value(doc, label: str, value: str) -> None:
     p = _para(doc, after=1.5)
-    _set_run_font(p.add_run(f"{label}: "), bold=True)
+    if label:
+        _set_run_font(p.add_run(f"{label}: "), bold=True)
     _set_run_font(p.add_run(value))
 
 
@@ -575,6 +754,9 @@ def _entries(doc, blocks: list[EntryBlock]) -> None:
     for block in blocks:
         if block.heading or block.date:
             _line_with_right(doc, block.heading or "", block.date)
+        if block.sub:
+            p = _para(doc, block.sub, italic=True, color=MUTED)
+            p.paragraph_format.keep_with_next = True
         for b in block.bullets:
             _bullet(doc, b)
 
@@ -595,10 +777,9 @@ def render_cv_docx(content: CVContent) -> bytes:
     _heading(doc, lab["profile"])
     _para(doc, content.profile, after=1)
 
-    _heading(doc, lab["education"])
-    _line_with_right(doc, content.education_line, content.education_meta, before=0)
-    for d in content.education_details:
-        _bullet(doc, d)
+    if content.education:
+        _heading(doc, lab["education"])
+        _entries(doc, content.education)
 
     if content.tailored_bullets or content.experience:
         _heading(doc, lab["experience_tailored"] if content.tailored_bullets else lab["experience"])
@@ -619,6 +800,11 @@ def render_cv_docx(content: CVContent) -> bytes:
         for label, value in content.skills:
             _label_value(doc, label, value)
 
+    if content.achievements:
+        _heading(doc, lab["achievements"])
+        for a in content.achievements:
+            _bullet(doc, a)
+
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -631,7 +817,9 @@ def build_tailored_cv_docx(
     tailoring: TailoringResult,
 ) -> tuple[str, bytes]:
     """Render the tailored single-column ATS CV as an editable ``.docx``: ``(filename, bytes)``."""
-    content = build_cv_content(user, cv, job, tailoring)
+    from app.ai.cv_pdf import fit_cv_content  # local import: cv_pdf imports this module
+
+    content = fit_cv_content(build_cv_content(user, cv, job, tailoring))
     filename = cv_filename(content.full_name, job.company, job.title, "docx")
     return filename, render_cv_docx(content)
 

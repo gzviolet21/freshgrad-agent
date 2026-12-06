@@ -151,22 +151,34 @@ def test_classify_entry(text: str, kind: str) -> None:
     assert classify_entry(text) == kind
 
 
-def test_content_orders_tailored_first_and_drops_duplicate_bullets() -> None:
+def test_summary_fallback_drops_unbacked_rewrites_and_keywords() -> None:
     c = build_cv_content(_user(), _cv(), JOB, TAILORING)
-    # Closest to the job (SAP / Accounts Payable / closing) first.
-    assert c.tailored_bullets[0].startswith("Reconciled 300+ vendor invoices")
+    assert c.source == "summary"  # short raw text: no sections to rebuild
+    # Both AI rewrites add facts the CV doesn't have (PPh 23 / 20 clients; "month-end closing").
+    assert c.tailored_bullets == []
+    assert len(c.rejected_rewrites) == 2
+    assert c.unbacked_keywords == ["Month-end Closing", "PSAK"]
     astra = c.experience[0]
     assert astra.heading == "Finance Intern at PT Astra International Tbk"
     assert astra.date == "Jun 2024 - Aug 2024"
-    assert astra.bullets == []  # same achievement as the tailored bullet → not repeated
+    assert astra.bullets == ["Reconciled 300+ vendor invoices in SAP and flagged 12 duplicate payments."]
     assert [b.heading for b in c.leadership] == ["Ketua Divisi Acara, Himpunan Mahasiswa Akuntansi"]
     assert c.projects and c.projects[0].heading == "Skripsi"
-    assert c.education_meta == "Yogyakarta | 2025"
+    assert c.education[0].date == "Yogyakarta | 2025"
     assert "Applying for the Accounting Staff role at PT Unilever Indonesia Tbk" in c.profile
     skills = dict(c.skills)
     assert "SAP" in skills["Technical"] and "Excel" in skills["Technical"]
     methods = skills["Methods / ATS Keywords"].split(", ")
-    assert "Month-end Closing" in methods and methods.count("Accounts Payable") == 1
+    assert "Month-end Closing" not in methods and methods.count("Accounts Payable") == 1
+
+
+def test_summary_fallback_keeps_a_verified_rewrite() -> None:
+    honest = TailoringResult(bullet_rewrites=[
+        "Reconciled 300+ vendor invoices in SAP and flagged 12 duplicate payments as a Finance Intern at Astra.",
+    ])
+    c = build_cv_content(_user(), _cv(), JOB, honest)
+    assert c.tailored_bullets == honest.bullet_rewrites
+    assert c.experience[0].bullets == []  # not printed twice
 
 
 def test_empty_sections_are_omitted_not_placeholdered() -> None:
@@ -207,7 +219,7 @@ def test_tailored_docx_layout_and_content() -> None:
     assert role_p.runs[0].font.size == Pt(10.5)
     assert contact_p.text.count(" | ") == 4
 
-    headings = ["PROFILE", "EDUCATION", "RELEVANT EXPERIENCE & TAILORED HIGHLIGHTS",
+    headings = ["PROFILE", "EDUCATION", "WORK EXPERIENCE",
                 "LEADERSHIP & ORGANIZATIONS", "PROJECTS", "SKILLS & CERTIFICATIONS"]
     positions = [text.index(h) for h in headings]
     assert positions == sorted(positions)
@@ -221,9 +233,9 @@ def test_tailored_docx_layout_and_content() -> None:
     assert "\tYogyakarta | 2025" in edu.text
     assert edu.paragraph_format.tab_stops[0].alignment == WD_TAB_ALIGNMENT.RIGHT
 
-    assert "Reconciled 300+ vendor invoices" in text
+    assert "Reconciled 300+ vendor invoices in SAP" in text
     assert "Brevet A & B" in text and "Certifications:" in text
-    assert text.count("reconciled 300+ vendor invoices in SAP") == 0  # duplicate dropped
+    assert "PSAK" not in text and "Month-end Closing" not in text  # job-ad keywords the CV lacks
 
 
 def test_tailored_docx_bahasa_labels() -> None:
@@ -277,8 +289,9 @@ def test_pdf_shares_layout_naming_and_content() -> None:
     pages, text = _pdf_text(data)
     assert pages == 1
     for needle in ("Rina Wijaya", "PROFILE", "EDUCATION", "LEADERSHIP & ORGANIZATIONS", "Yogyakarta | 2025",
-                   "Jun 2024 - Aug 2024", "rina.wijaya@gmail.com | linkedin.com/in/rinawijaya", "Month-end Closing"):
+                   "Jun 2024 - Aug 2024", "rina.wijaya@gmail.com | linkedin.com/in/rinawijaya", "Accounts Payable"):
         assert needle in text
+    assert "Month-end Closing" not in text
 
 
 def test_pdf_stays_one_page_for_a_long_cv() -> None:
