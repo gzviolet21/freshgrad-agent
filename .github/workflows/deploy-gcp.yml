@@ -42,7 +42,7 @@ jobs:
             -o StrictHostKeyChecking=accept-new \
             -o ConnectTimeout=15 \
             "${TARGET_USER}@${GCP_VM_HOST}" \
-            "cd ~/freshgrad-agent && git fetch -q origin main && SHARELOK_WAIT_LOCK=1 SHARELOK_RUN_TESTS=0 SHARELOK_FORCE_RETRY=1 SHARELOK_ECHO_LOG=1 bash deploy/gcp/auto_deploy.sh"
+            "cd ~/freshgrad-agent && SHARELOK_WAIT_LOCK=1 SHARELOK_RUN_TESTS=0 SHARELOK_FORCE_RETRY=1 SHARELOK_ECHO_LOG=1 bash deploy/gcp/auto_deploy.sh"
 
       - name: Verify live HTTPS health & assets
         if: steps.ssh_deploy.outputs.configured == 'true'
