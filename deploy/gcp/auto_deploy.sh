@@ -23,7 +23,8 @@ CONTAINER="${SHARELOK_CONTAINER:-sharelok-app}"
 RETRY_AFTER_MINUTES="${SHARELOK_RETRY_AFTER_MINUTES:-30}"
 WAIT_TIMEOUT="${SHARELOK_WAIT_TIMEOUT:-240}"
 KEEP_IMAGES="${SHARELOK_KEEP_IMAGES:-3}"
-RUN_TESTS="${SHARELOK_RUN_TESTS:-1}"
+# GitHub Actions `Tests` gates deploys; running 1,000+ pytest tests on 1 GB e2-micro alongside live containers thrashes swap, so opt-in with SHARELOK_RUN_TESTS=1.
+RUN_TESTS="${SHARELOK_RUN_TESTS:-0}"
 FORCE_RETRY="${SHARELOK_FORCE_RETRY:-0}"
 ECHO_LOG="${SHARELOK_ECHO_LOG:-0}"
 WAIT_LOCK="${SHARELOK_WAIT_LOCK:-0}"
@@ -117,13 +118,13 @@ fi
 
 # 1. Build the new commit from a clean export, without touching the checkout.
 git archive "$REMOTE_SHA" | tar -x -C "$BUILD_DIR"
-if ! nice -n 10 docker build -q -t "$IMAGE_REPO:$NEW_TAG" "$BUILD_DIR" >>"$LOG_FILE" 2>&1; then
+if ! timeout 300 nice -n 10 docker build -q -t "$IMAGE_REPO:$NEW_TAG" "$BUILD_DIR" >>"$LOG_FILE" 2>&1; then
   fail "docker build failed"
 fi
 
 # 2. Run the tests inside the new image (offline, no secrets).
 if [ "$RUN_TESTS" = "1" ] && [ -d "$BUILD_DIR/tests" ]; then
-  if ! nice -n 10 docker run --rm --network none -e DATABASE_PATH=/tmp/test.db \
+  if ! timeout 180 nice -n 10 docker run --rm --network none -e DATABASE_PATH=/tmp/test.db \
       -v "$BUILD_DIR/tests:/app/tests:ro" "$IMAGE_REPO:$NEW_TAG" \
       python -m pytest -q -p no:cacheprovider tests >>"$LOG_FILE" 2>&1; then
     docker rmi "$IMAGE_REPO:$NEW_TAG" >/dev/null 2>&1 || true
