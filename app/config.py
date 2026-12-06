@@ -18,6 +18,13 @@ class Settings(BaseSettings):
     gemini_fast_model: str = "gemini-3.5-flash-lite"
     gemini_embed_model: str = "gemini-embedding-001"
 
+    # Optional Official Meta WhatsApp Cloud API (side-by-side with Telegram)
+    whatsapp_access_token: str = ""
+    whatsapp_phone_number_id: str = ""
+    whatsapp_verify_token: str = ""
+    whatsapp_app_secret: str = ""
+    whatsapp_api_version: str = "v21.0"
+
     # Optional local SEA job-board APIs
     adzuna_app_id: str = ""
     adzuna_app_key: str = ""
@@ -75,6 +82,17 @@ class Settings(BaseSettings):
     @property
     def has_telegram(self) -> bool:
         return bool(self.telegram_bot_token and not self.telegram_bot_token.startswith("your_"))
+
+    @property
+    def has_whatsapp(self) -> bool:
+        token = self.whatsapp_access_token.strip()
+        phone_id = self.whatsapp_phone_number_id.strip()
+        return bool(
+            token
+            and phone_id
+            and not token.lower().startswith("your_")
+            and not phone_id.lower().startswith("your_")
+        )
 
 
 @lru_cache

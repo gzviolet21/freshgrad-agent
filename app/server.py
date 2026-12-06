@@ -3,10 +3,11 @@ from __future__ import annotations
 import secrets
 from typing import Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from fastapi.responses import RedirectResponse
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import PlainTextResponse, RedirectResponse
 
 from app.ai.client import AIClient
+from app.channels.whatsapp_bot import WhatsAppBotService, verify_meta_signature
 from app.config import Settings, get_settings
 from app.db import Database
 from app.ingestion.pipeline import run_ingestion
@@ -22,9 +23,11 @@ def create_app(
     ai_client = ai or AIClient(cfg)
 
     app = FastAPI(title="Fresh-Grad Job Agent API", version="0.1.0")
+    wa_service = WhatsAppBotService(db=database, ai=ai_client, settings=cfg)
     app.state.db = database
     app.state.ai = ai_client
     app.state.settings = cfg
+    app.state.wa_service = wa_service
 
     async def require_admin(
         authorization: Optional[str] = Header(default=None),
@@ -58,6 +61,7 @@ def create_app(
             "gemini_fast_model": cfg.gemini_fast_model,
             "gemini_embed_model": cfg.gemini_embed_model,
             "telegram_configured": cfg.has_telegram,
+            "whatsapp_configured": cfg.has_whatsapp,
         }
 
     @app.get("/health/ai", dependencies=[Depends(require_admin)])
@@ -141,5 +145,46 @@ def create_app(
             "inserted": summary.inserted,
             "updated": summary.updated,
         }
+
+    @app.get("/webhook/whatsapp")
+    async def whatsapp_verify(
+        hub_mode: Optional[str] = Query(default=None, alias="hub.mode"),
+        hub_verify_token: Optional[str] = Query(default=None, alias="hub.verify_token"),
+        hub_challenge: Optional[str] = Query(default=None, alias="hub.challenge"),
+    ) -> PlainTextResponse:
+        expected = cfg.whatsapp_verify_token.strip()
+        if not expected:
+            raise HTTPException(
+                status_code=503,
+                detail="WhatsApp webhook disabled: set WHATSAPP_VERIFY_TOKEN to enable it",
+            )
+        if (
+            hub_mode == "subscribe"
+            and hub_verify_token is not None
+            and secrets.compare_digest(hub_verify_token.strip(), expected)
+        ):
+            return PlainTextResponse(hub_challenge or "")
+        raise HTTPException(status_code=403, detail="Invalid WhatsApp verify token")
+
+    @app.post("/webhook/whatsapp")
+    async def whatsapp_webhook(
+        request: Request,
+        background_tasks: BackgroundTasks,
+        x_hub_signature_256: Optional[str] = Header(default=None),
+    ) -> dict[str, object]:
+        raw_body = await request.body()
+        if not verify_meta_signature(raw_body, x_hub_signature_256, cfg.whatsapp_app_secret):
+            raise HTTPException(status_code=401, detail="Invalid X-Hub-Signature-256")
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Expected JSON object payload")
+        if not cfg.has_whatsapp:
+            return {"status": "ignored", "reason": "whatsapp_not_configured"}
+
+        background_tasks.add_task(wa_service.process_webhook_payload, payload)
+        return {"status": "ok"}
 
     return app
