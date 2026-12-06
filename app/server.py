@@ -125,14 +125,15 @@ def create_app(
 
     @app.post("/api/ingest", dependencies=[Depends(require_admin)])
     async def trigger_ingest(
-        include_seed: bool = True,
-        include_live_ats: bool = False,
+        include_seed: bool = False,
+        include_live_ats: bool = True,
     ) -> dict[str, int]:
         summary = await run_ingestion(
             database,
             ai_client,
             include_seed=include_seed,
             include_live_ats=include_live_ats,
+            clear_seed_on_live=True,
         )
         return {
             "fetched": summary.fetched,

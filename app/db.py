@@ -59,6 +59,7 @@ class Database:
         conn = sqlite3.connect(str(self.db_path), timeout=30)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON;")
+        conn.execute("PRAGMA busy_timeout=10000;")
         try:
             yield conn
             conn.commit()
@@ -899,12 +900,38 @@ class Database:
             )
             return int(cur.rowcount or 0)
 
-    def get_stats(self) -> dict[str, object]:
+    def prune_stale_jobs(self, max_stale_days: int = 30) -> int:
+        """Delete unmatched non-seed jobs not seen within ``max_stale_days``."""
+        cutoff = _to_iso(_utcnow() - timedelta(days=max_stale_days))
+        with self._conn() as conn:
+            cur = conn.execute(
+                """
+                DELETE FROM jobs
+                WHERE source != ?
+                  AND last_seen_at IS NOT NULL
+                  AND last_seen_at < ?
+                  AND id NOT IN (SELECT DISTINCT job_id FROM matches)
+                """,
+                (SEED_SOURCE, cutoff),
+            )
+            return int(cur.rowcount or 0)
+
+    def get_stats(self, max_stale_days: int = 7) -> dict[str, object]:
+        now_dt = _utcnow()
+        now_iso = _to_iso(now_dt)
+        stale_cutoff = _to_iso(now_dt - timedelta(days=max_stale_days))
         with self._conn() as conn:
             users_total = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
             cvs_uploaded = conn.execute("SELECT COUNT(*) FROM user_cvs").fetchone()[0]
             jobs_active = conn.execute(
-                "SELECT COUNT(*) FROM jobs WHERE is_fresh_grad = 1 AND max_yoe <= 2"
+                """
+                SELECT COUNT(*) FROM jobs
+                WHERE is_fresh_grad = 1
+                  AND max_yoe <= 2
+                  AND (deadline_at IS NULL OR deadline_at > ?)
+                  AND (source = ? OR last_seen_at IS NULL OR last_seen_at >= ?)
+                """,
+                (now_iso, SEED_SOURCE, stale_cutoff),
             ).fetchone()[0]
             matches_sent = conn.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
             matches_saved = conn.execute(
@@ -925,19 +952,26 @@ class Database:
             "click_through_rate_pct": ctr,
         }
 
-    def get_match_metrics(self, days: int = 30) -> dict[str, object]:
+    def get_match_metrics(self, days: int = 30, max_stale_days: int = 7) -> dict[str, object]:
         """Match quality telemetry: save/apply vs dismiss rates per source family, blocked keywords, cooldowns."""
         from collections import Counter
 
-        cutoff = _to_iso(_utcnow() - timedelta(days=max(1, days)))
+        now_dt = _utcnow()
+        now_iso = _to_iso(now_dt)
+        stale_cutoff = _to_iso(now_dt - timedelta(days=max_stale_days))
+        cutoff = _to_iso(now_dt - timedelta(days=max(1, days)))
         with self._conn() as conn:
             active_rows = conn.execute(
                 """
                 SELECT source, COUNT(*) AS cnt
                 FROM jobs
-                WHERE is_fresh_grad = 1 AND max_yoe <= 2
+                WHERE is_fresh_grad = 1
+                  AND max_yoe <= 2
+                  AND (deadline_at IS NULL OR deadline_at > ?)
+                  AND (source = ? OR last_seen_at IS NULL OR last_seen_at >= ?)
                 GROUP BY source
-                """
+                """,
+                (now_iso, SEED_SOURCE, stale_cutoff),
             ).fetchall()
 
             match_rows = conn.execute(

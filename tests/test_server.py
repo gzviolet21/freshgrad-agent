@@ -201,3 +201,84 @@ def test_api_metrics_reports_source_conversion_blocked_keywords_and_cooldowns(tm
     blocked = {row["keyword"]: row["users"] for row in body["top_blocked_keywords"]}
     assert blocked == {"sales executive": 1, "canvassing": 1}
     assert "fantastic:" in body["quota_source_last_runs"]
+
+
+def test_trigger_ingest_defaults_to_live_ats(tmp_path, monkeypatch) -> None:
+    import app.server as srv
+    from app.ingestion.pipeline import IngestSummary
+
+    called: dict[str, object] = {}
+
+    async def fake_run_ingestion(db, ai, *, include_seed=True, include_live_ats=False, clear_seed_on_live=True, settings=None):
+        called["include_seed"] = include_seed
+        called["include_live_ats"] = include_live_ats
+        called["clear_seed_on_live"] = clear_seed_on_live
+        return IngestSummary(fetched=5, accepted_fresh_grad=5, inserted=5, updated=0)
+
+    monkeypatch.setattr(srv, "run_ingestion", fake_run_ingestion)
+    client, _ = _client(tmp_path)
+    res = client.post("/api/ingest", headers=AUTH)
+    assert res.status_code == 200
+    assert called == {"include_seed": False, "include_live_ats": True, "clear_seed_on_live": True}
+
+
+def test_stats_and_metrics_filter_stale_jobs_and_prune_preserves_matched(tmp_path) -> None:
+    from datetime import datetime, timedelta, timezone
+    from app.models import Job
+
+    client, db = _client(tmp_path)
+    user, _ = db.get_or_create_user("202", name="Sari")
+
+    fresh, _ = db.upsert_job(
+        Job(
+            external_id="f-1",
+            source="kalibrr:id",
+            title="Fresh Role",
+            company="PT Baru",
+            location="Jakarta",
+            country="Indonesia",
+            apply_url="https://example.com/fresh",
+        )
+    )
+    stale_unmatched, _ = db.upsert_job(
+        Job(
+            external_id="s-1",
+            source="kalibrr:id",
+            title="Old Unmatched",
+            company="PT Lama",
+            location="Jakarta",
+            country="Indonesia",
+            apply_url="https://example.com/old1",
+        )
+    )
+    stale_matched, _ = db.upsert_job(
+        Job(
+            external_id="s-2",
+            source="kalibrr:id",
+            title="Old Saved",
+            company="PT Saved",
+            location="Jakarta",
+            country="Indonesia",
+            apply_url="https://example.com/old2",
+        )
+    )
+    assert fresh.id and stale_unmatched.id and stale_matched.id
+    db.create_match(user.id, stale_matched.id, 0.85, ["fit"])
+
+    old_40d = (datetime.now(timezone.utc) - timedelta(days=40)).isoformat()
+    with db._conn() as conn:
+        conn.execute(
+            "UPDATE jobs SET last_seen_at = ? WHERE id IN (?, ?)",
+            (old_40d, stale_unmatched.id, stale_matched.id),
+        )
+
+    assert client.get("/api/stats", headers=AUTH).json()["jobs_active_fresh_grad"] == 1
+    metrics = client.get("/api/metrics", headers=AUTH).json()
+    by_fam = {r["source_family"]: r for r in metrics["by_source_family"]}
+    assert by_fam["kalibrr"]["active_jobs"] == 1
+
+    pruned = db.prune_stale_jobs(max_stale_days=30)
+    assert pruned == 1
+    assert db.get_job(stale_unmatched.id) is None
+    assert db.get_job(stale_matched.id) is not None
+    assert db.get_job(fresh.id) is not None

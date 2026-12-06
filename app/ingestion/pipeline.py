@@ -193,13 +193,18 @@ async def run_ingestion(
                 db.mark_source_run(prefix)
         raw_jobs.extend(live)
 
-    summary = ingest_jobs(db, ai, raw_jobs)
+    summary = await asyncio.to_thread(ingest_jobs, db, ai, raw_jobs)
 
     if include_live_ats and clear_seed_on_live and summary.accepted_fresh_grad > 0 and not include_seed:
         cleared = db.delete_jobs_by_source("curated_sea")
         summary.seed_cleared = cleared
         if cleared:
             logger.info("Cleared %d demo seed jobs after live ingestion.", cleared)
+
+    if include_live_ats and summary.accepted_fresh_grad > 0:
+        pruned = await asyncio.to_thread(db.prune_stale_jobs, 30)
+        if pruned:
+            logger.info("Pruned %d stale unmatched jobs older than 30 days.", pruned)
 
     return summary
 

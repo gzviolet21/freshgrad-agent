@@ -180,6 +180,7 @@ class TelegramBotService:
         self.settings = settings
         self.app: Application = Application.builder().token(settings.telegram_bot_token).build()
         self._matching_users: set[int] = set()
+        self._tailoring_users: set[int] = set()
         self._register_handlers()
 
     def _register_handlers(self) -> None:
@@ -202,6 +203,7 @@ class TelegramBotService:
         user: User,
         count: int = 1,
         show_loading: bool = False,
+        notify_if_empty: bool = True,
     ) -> int:
         matching_users: set[int] = getattr(self, "_matching_users", None)
         if matching_users is None:
@@ -228,7 +230,7 @@ class TelegramBotService:
             if not ranked:
                 if wait_msg is not None and hasattr(wait_msg, "edit_text"):
                     await wait_msg.edit_text(t(lang, "caught_up"))
-                else:
+                elif notify_if_empty:
                     await self.app.bot.send_message(chat_id=chat_id, text=t(lang, "caught_up"))
                 return 0
 
@@ -625,12 +627,22 @@ class TelegramBotService:
                 if not cv:
                     await query.message.reply_text(t(lang, "upload_cv_first"))
                     return
-                wait_msg = await query.message.reply_text(t(lang, "tailoring_wait"))
-                result = tailor_cv_and_dm(user, cv, job, self.ai)
-                await wait_msg.edit_text(
-                    format_tailoring_html(job, result, lang),
-                    parse_mode=ParseMode.HTML,
-                )
+                tailoring_users: set[int] = getattr(self, "_tailoring_users", None)
+                if tailoring_users is None:
+                    tailoring_users = set()
+                    self._tailoring_users = tailoring_users
+                if user.id in tailoring_users:
+                    return
+                tailoring_users.add(user.id)
+                try:
+                    wait_msg = await query.message.reply_text(t(lang, "tailoring_wait"))
+                    result = await asyncio.to_thread(tailor_cv_and_dm, user, cv, job, self.ai)
+                    await wait_msg.edit_text(
+                        format_tailoring_html(job, result, lang),
+                        parse_mode=ParseMode.HTML,
+                    )
+                finally:
+                    tailoring_users.discard(user.id)
             elif action == "more":
                 await self._send_top_matches(query.message.chat_id, user, count=1, show_loading=True)
             elif action == "skip":
@@ -716,7 +728,9 @@ class TelegramBotService:
         sent_total = 0
         for user in self.db.list_ready_users():
             try:
-                sent_total += await self._send_top_matches(user.channel_user_id, user, count=1)
+                sent_total += await self._send_top_matches(
+                    user.channel_user_id, user, count=1, notify_if_empty=False
+                )
             except Exception as exc:
                 logger.warning("Failed daily digest for user %s: %s", user.id, exc)
         return sent_total

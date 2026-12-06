@@ -523,3 +523,25 @@ def test_more_match_ignores_double_click_while_in_flight(tmp_path) -> None:
     sent_count = asyncio.run(svc._send_top_matches(777, user, count=1, show_loading=True))
     assert sent_count == 0
     assert bot.sent == []
+
+
+def test_daily_digest_skips_caught_up_spam_when_no_matches(tmp_path) -> None:
+    svc, bot, uid = _service(tmp_path, lang="id")
+    sales, swe = _ready_user_with_jobs(svc, uid)
+    # Mark both available jobs as already seen/dismissed so 0 unmatched remain.
+    svc.db.create_match(uid, sales.id, 0.7, ["ok"])
+    svc.db.create_match(uid, swe.id, 0.9, ["ok"])
+
+    sent = asyncio.run(svc.send_daily_digests())
+    assert sent == 0
+    assert bot.sent == []
+
+
+def test_tailor_ignores_double_click_while_in_flight(tmp_path) -> None:
+    svc, bot, uid = _service(tmp_path, lang="id")
+    sales, _ = _ready_user_with_jobs(svc, uid)
+
+    svc._tailoring_users = {uid}
+    q = _press(svc, f"tailor:{sales.id}")
+    assert q.message.replies == []
+    assert bot.sent == []
