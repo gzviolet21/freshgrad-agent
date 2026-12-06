@@ -611,11 +611,15 @@ def test_fetch_all_live_isolates_new_source_errors(monkeypatch) -> None:
     ):
         monkeypatch.setattr(ats, name, empty)
     import app.ingestion.id_boards as idb
+    import app.ingestion.id_portals as idp
     import app.ingestion.karirhub as kh
     import app.ingestion.workday as wd
 
     monkeypatch.setattr(idb, "fetch_kalibrr_id_jobs", empty)
     monkeypatch.setattr(idb, "fetch_dealls_id_jobs", empty)
+    monkeypatch.setattr(idp, "fetch_loker_id_jobs", empty)
+    monkeypatch.setattr(idp, "fetch_lokerjogja_jobs", empty)
+    monkeypatch.setattr(idp, "fetch_wp_id_portal_jobs", empty)
     monkeypatch.setattr(kh, "fetch_karirhub_id_jobs", empty)
     monkeypatch.setattr(wd, "fetch_workday_id_jobs", empty)
     monkeypatch.setattr(sr, "fetch_smartrecruiters_id_jobs", boom)

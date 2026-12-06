@@ -536,6 +536,11 @@ async def fetch_all_live_ats_jobs(
     )
     from app.ingestion.active_jobs import fetch_active_jobs_id
     from app.ingestion.fantastic_jobs import fetch_fantastic_jobs_id
+    from app.ingestion.id_portals import (
+        fetch_loker_id_jobs,
+        fetch_lokerjogja_jobs,
+        fetch_wp_id_portal_jobs,
+    )
     from app.ingestion.jooble import fetch_jooble_id_jobs
     from app.ingestion.karirhub import fetch_karirhub_id_jobs
     from app.ingestion.smartrecruiters import fetch_smartrecruiters_id_jobs
@@ -554,6 +559,9 @@ async def fetch_all_live_ats_jobs(
         fetch_kalibrr_id_jobs(queries=kalibrr_queries),
         fetch_dealls_id_jobs(queries=dealls_queries),
         fetch_karirhub_id_jobs(),
+        fetch_loker_id_jobs(),
+        fetch_lokerjogja_jobs(),
+        fetch_wp_id_portal_jobs(),
         fetch_workday_id_jobs(),
         fetch_smartrecruiters_id_jobs(),
     ]
