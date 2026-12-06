@@ -1,0 +1,574 @@
+"""Mobile-first Web UI routes & signed anonymous sessions on top of FastAPI + AgentCore."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import re
+import secrets
+import time
+import uuid
+from collections import defaultdict, deque
+from pathlib import Path
+from typing import Literal, Optional
+from urllib.parse import unquote
+
+from fastapi import FastAPI, Header, HTTPException, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from pydantic import BaseModel
+
+from app.ai.client import AIClient
+from app.ai.cv_parser import MAX_CV_BYTES, SUPPORTED_EXTS, CVValidationError, embed_cv, parse_cv_upload
+from app.ai.cv_score import compute_cv_ats_score
+from app.ai.id_extract import extract_hr_email
+from app.ai.matcher import (
+    merge_negative_keywords,
+    negative_keyword_from_title,
+    rank_jobs_for_user,
+    tailor_cv_and_dm,
+)
+from app.ai.cv_pdf import build_tailored_cv_pdf
+from app.channels.base import (
+    _compact_company_summary,
+    format_deadline,
+    format_freshness_badge,
+    resolve_apply_link,
+)
+from app.channels.core import AgentCore
+from app.config import Settings
+from app.db import Database
+from app.i18n import SUPPORTED_LANGS, Lang, lang_of, t
+from app.models import Job, MatchStatus, User, UserCV
+
+WEB_DIR = Path(__file__).resolve().parent / "web"
+_STATIC_ALLOWLIST: dict[str, str] = {
+    "app.css": "text/css; charset=utf-8",
+    "app.js": "application/javascript; charset=utf-8",
+}
+_SESSION_COOKIE = "sharelok_sid"
+_SESSION_MAX_AGE = 60 * 60 * 24 * 90  # 90 days
+_NO_VISA_LOCATIONS = {"jabodetabek", "solo/jogja", "solo_jogja", "indonesia", "remote"}
+_TAG_STRIP_RE = re.compile(r"<[^>]+>")
+
+
+class _RateLimiter:
+    """Sliding-window per-session rate limiter for AI-backed web endpoints."""
+
+    def __init__(self, max_requests: int = 20, window_seconds: int = 60) -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+
+    def check(self, key: str) -> None:
+        if self.max_requests <= 0:
+            return
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        bucket = self._hits[key]
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+        if len(bucket) >= self.max_requests:
+            raise HTTPException(
+                status_code=429,
+                detail="Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi ya.",
+            )
+        bucket.append(now)
+
+
+class WebPreferencesPatch(BaseModel):
+    name: Optional[str] = None
+    target_locations: Optional[list[str]] = None
+    inferred_roles: Optional[list[str]] = None
+    negative_keywords: Optional[list[str]] = None
+    language: Optional[Literal["en", "id"]] = None
+    needs_visa: Optional[bool] = None
+
+
+class WebMatchAction(BaseModel):
+    action: Literal["save", "saved", "applied", "interviewing", "dismiss"]
+    reason: Optional[Literal["domain", "senior", "location"]] = None
+
+
+_ACTION_STATUS_MAP: dict[str, MatchStatus] = {
+    "save": "saved",
+    "saved": "saved",
+    "applied": "applied",
+    "interviewing": "interviewing",
+    "dismiss": "dismissed",
+}
+
+
+class WebChatRequest(BaseModel):
+    message: str
+
+
+def _resolve_signing_secret(cfg: Settings, db: Database) -> str:
+    for candidate in (cfg.web_session_secret, cfg.admin_api_token):
+        clean = (candidate or "").strip()
+        if clean and not clean.lower().startswith("your_"):
+            return clean
+    secret_file = db.db_path.parent / ".web_session_secret"
+    try:
+        if secret_file.exists():
+            stored = secret_file.read_text(encoding="utf-8").strip()
+            if stored:
+                return stored
+        generated = secrets.token_hex(32)
+        secret_file.write_text(generated, encoding="utf-8")
+        return generated
+    except Exception:
+        return secrets.token_hex(32)
+
+
+def _sign_sid(sid: str, secret: str) -> str:
+    sig = hmac.new(secret.encode("utf-8"), sid.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+    return f"{sid}.{sig}"
+
+
+def _verify_sid(cookie_val: Optional[str], secret: str) -> Optional[str]:
+    if not cookie_val or "." not in cookie_val:
+        return None
+    sid, _, supplied = cookie_val.partition(".")
+    if not sid or len(supplied) != 32:
+        return None
+    expected = hmac.new(secret.encode("utf-8"), sid.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+    if secrets.compare_digest(supplied, expected):
+        return sid
+    return None
+
+
+def _plain(html_text: str) -> str:
+    return _TAG_STRIP_RE.sub("", html_text or "").strip()
+
+
+def _serialize_cv(cv: Optional[UserCV], lang: Lang) -> tuple[Optional[dict], Optional[dict]]:
+    if cv is None:
+        return None, None
+    s = cv.structured
+    return (
+        {
+            "filename": cv.filename,
+            "full_name": s.full_name,
+            "degree": s.degree,
+            "major": s.major,
+            "university": s.university,
+            "graduation_year": s.graduation_year,
+            "gpa": s.gpa,
+            "skills": s.skills[:15],
+            "inferred_roles": s.inferred_roles,
+            "role_options": s.role_options or s.inferred_roles,
+            "certifications": s.certifications[:6],
+            "projects_and_experience": s.projects_and_experience[:5],
+            "parse_method": s.parse_method,
+        },
+        compute_cv_ats_score(cv, lang=lang),
+    )
+
+
+def _serialize_user(user: User) -> dict[str, object]:
+    return {
+        "id": user.id,
+        "name": user.name,
+        "channel": user.channel,
+        "target_locations": user.target_locations,
+        "needs_visa": user.needs_visa,
+        "negative_keywords": user.negative_keywords,
+        "language": user.language,
+        "onboarding_step": user.onboarding_step,
+    }
+
+
+def _serialize_job(
+    user: User,
+    job: Job,
+    cfg: Settings,
+    *,
+    score: Optional[float] = None,
+    reasons: Optional[list[str]] = None,
+    status: Optional[MatchStatus] = None,
+) -> dict[str, object]:
+    lang = lang_of(user)
+    hr_email = (
+        job.recruiter_contact.strip()
+        if "@" in (job.recruiter_contact or "")
+        else extract_hr_email(job.description_text)
+    )
+    apply_url = resolve_apply_link(job, user.id, cfg.public_base_url, track_clicks=cfg.track_apply_links)
+    return {
+        "id": job.id,
+        "title": job.title,
+        "company": job.company,
+        "company_summary": _compact_company_summary(job.company, job.company_summary, max_len=110),
+        "location": job.location,
+        "is_remote": job.is_remote,
+        "min_yoe": job.min_yoe,
+        "max_yoe": job.max_yoe,
+        "salary_text": job.salary_text,
+        "freshness_badge": format_freshness_badge(job.posted_at, lang),
+        "deadline_text": format_deadline(job.deadline_at, lang),
+        "apply_url": apply_url,
+        "hr_email": hr_email,
+        "fit_reasons": reasons or [],
+        "score_pct": max(0, min(99, int(round(score * 100)))) if score is not None else None,
+        "status": status,
+        "skills_required": job.skills_required[:8],
+    }
+
+
+def register_web_routes(
+    app: FastAPI,
+    db: Database,
+    ai: AIClient,
+    cfg: Settings,
+    *,
+    rate_limit: int = 20,
+    rate_window_seconds: int = 60,
+) -> None:
+    """Mount the mobile-first Web UI and `/api/web/*` JSON routes onto ``app``."""
+    secret = _resolve_signing_secret(cfg, db)
+    core = AgentCore(db=db, ai=ai, settings=cfg)
+    limiter = _RateLimiter(max_requests=rate_limit, window_seconds=rate_window_seconds)
+    app.state.web_rate_limiter = limiter
+
+    def _get_or_init_session(request: Request) -> tuple[User, bool, str]:
+        raw_cookie = request.cookies.get(_SESSION_COOKIE)
+        sid = _verify_sid(raw_cookie, secret)
+        is_new_cookie = False
+        if not sid:
+            sid = uuid.uuid4().hex
+            is_new_cookie = True
+        user, created = db.get_or_create_user(sid, name="", channel="web")
+        if created:
+            # Default Web UI users to Bahasa Indonesia on first visit.
+            user = db.update_user(user.id, language="id")
+        return user, is_new_cookie, _sign_sid(sid, secret)
+
+    def _attach_cookie(response: Response, signed_cookie: str, is_new: bool) -> None:
+        if not is_new:
+            return
+        response.set_cookie(
+            key=_SESSION_COOKIE,
+            value=signed_cookie,
+            max_age=_SESSION_MAX_AGE,
+            httponly=True,
+            samesite="lax",
+            secure=cfg.public_base_url.lower().startswith("https://"),
+            path="/",
+        )
+
+    @app.get("/", response_class=HTMLResponse)
+    async def web_index() -> HTMLResponse:
+        index_path = WEB_DIR / "index.html"
+        if not index_path.exists():
+            raise HTTPException(status_code=404, detail="Web UI not found")
+        return HTMLResponse(index_path.read_text(encoding="utf-8"))
+
+    @app.get("/static/{filename}")
+    async def web_static(filename: str) -> FileResponse:
+        media_type = _STATIC_ALLOWLIST.get(filename)
+        if not media_type:
+            raise HTTPException(status_code=404, detail="Asset not found")
+        target = WEB_DIR / filename
+        if not target.exists():
+            raise HTTPException(status_code=404, detail="Asset not found")
+        return FileResponse(target, media_type=media_type, headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/web/me")
+    async def web_me(request: Request) -> JSONResponse:
+        user, is_new, cookie_val = _get_or_init_session(request)
+        lang = lang_of(user)
+        cv_obj = db.get_user_cv(user.id)
+        cv_data, ats_score = _serialize_cv(cv_obj, lang)
+        saved = db.list_user_matches(user.id, statuses=["saved", "applied", "interviewing"], limit=50)
+
+        last_job_obj = db.get_last_shown_job(user.id)
+        last_job_data = None
+        if last_job_obj is not None and last_job_obj.id is not None:
+            recent_matches = {j.id: m for m, j in db.list_user_matches(user.id, limit=15)}
+            m = recent_matches.get(last_job_obj.id)
+            if m is None or m.status != "dismissed":
+                last_job_data = _serialize_job(
+                    user,
+                    last_job_obj,
+                    cfg,
+                    score=m.score if m else None,
+                    reasons=m.fit_reasons if m else None,
+                    status=m.status if m else None,
+                )
+
+        stats = db.get_stats()
+        resp = JSONResponse(
+            {
+                "user": _serialize_user(user),
+                "cv": cv_data,
+                "ats_score": ats_score,
+                "saved_count": len(saved),
+                "active_jobs_count": stats.get("jobs_active_fresh_grad", 0),
+                "last_job": last_job_data,
+            }
+        )
+        _attach_cookie(resp, cookie_val, is_new)
+        return resp
+
+    @app.post("/api/web/cv")
+    async def web_upload_cv(
+        request: Request,
+        x_filename: Optional[str] = Header(default="cv.pdf"),
+    ) -> JSONResponse:
+        user, is_new, cookie_val = _get_or_init_session(request)
+        limiter.check(f"ai:{user.id}")
+        lang = lang_of(user)
+
+        filename = Path(unquote(x_filename or "cv.pdf")).name or "cv.pdf"
+        if Path(filename).suffix.lower() not in SUPPORTED_EXTS:
+            raise HTTPException(status_code=400, detail=_plain(t(lang, "cv_err_unsupported_type")))
+
+        file_bytes = await request.body()
+        if not file_bytes:
+            raise HTTPException(status_code=400, detail=_plain(t(lang, "cv_err_empty_cv")))
+        if len(file_bytes) > MAX_CV_BYTES:
+            raise HTTPException(status_code=413, detail=_plain(t(lang, "cv_err_too_large")))
+
+        try:
+            structured, _ = await asyncio.to_thread(core.handle_cv_bytes, user, filename, file_bytes)
+        except CVValidationError as exc:
+            raise HTTPException(status_code=400, detail=_plain(t(lang, f"cv_err_{exc.code}"))) from exc
+
+        if structured.full_name and not user.name:
+            user = db.update_user(user.id, name=structured.full_name)
+        else:
+            user = db.get_user(user.id) or user
+
+        # Auto-ready once user has CV + locations (or preserve ready).
+        if user.target_locations:
+            user = db.update_user(user.id, onboarding_step="ready")
+
+        cv_obj = db.get_user_cv(user.id)
+        cv_data, ats_score = _serialize_cv(cv_obj, lang_of(user))
+        resp = JSONResponse({"user": _serialize_user(user), "cv": cv_data, "ats_score": ats_score})
+        _attach_cookie(resp, cookie_val, is_new)
+        return resp
+
+    @app.patch("/api/web/preferences")
+    async def web_preferences(request: Request, body: WebPreferencesPatch) -> JSONResponse:
+        user, is_new, cookie_val = _get_or_init_session(request)
+
+        new_locs = body.target_locations
+        needs_visa = body.needs_visa
+        if new_locs is not None and needs_visa is None:
+            if new_locs and all(loc.lower() in _NO_VISA_LOCATIONS for loc in new_locs):
+                needs_visa = False
+
+        if body.language is not None and body.language not in SUPPORTED_LANGS:
+            raise HTTPException(status_code=400, detail="Unsupported language")
+
+        cv_obj = db.get_user_cv(user.id)
+        if body.inferred_roles is not None and cv_obj is not None:
+            cleaned_roles = [r.strip() for r in body.inferred_roles if r.strip()][:5]
+            if cleaned_roles:
+                cv_obj.structured.inferred_roles = cleaned_roles
+                options = list(cv_obj.structured.role_options or [])
+                for r in cleaned_roles:
+                    if r not in options:
+                        options.append(r)
+                cv_obj.structured.role_options = options[:6]
+                emb = await asyncio.to_thread(embed_cv, cv_obj.structured, ai)
+                db.upsert_user_cv(user.id, cv_obj.filename, cv_obj.raw_text, cv_obj.structured, emb)
+
+        next_step = None
+        if cv_obj is not None and (new_locs if new_locs is not None else user.target_locations):
+            next_step = "ready"
+
+        user = db.update_user(
+            user.id,
+            name=body.name,
+            target_locations=new_locs,
+            needs_visa=needs_visa,
+            negative_keywords=body.negative_keywords,
+            language=body.language,
+            onboarding_step=next_step,
+        )
+        lang = lang_of(user)
+        cv_data, ats_score = _serialize_cv(db.get_user_cv(user.id), lang)
+        resp = JSONResponse({"user": _serialize_user(user), "cv": cv_data, "ats_score": ats_score})
+        _attach_cookie(resp, cookie_val, is_new)
+        return resp
+
+    @app.post("/api/web/match/next")
+    async def web_next_match(request: Request) -> JSONResponse:
+        user, is_new, cookie_val = _get_or_init_session(request)
+        limiter.check(f"ai:{user.id}")
+        lang = lang_of(user)
+        cv_obj = db.get_user_cv(user.id)
+        if cv_obj is None:
+            resp = JSONResponse({"job": None, "message": t(lang, "need_cv_first")})
+            _attach_cookie(resp, cookie_val, is_new)
+            return resp
+
+        candidates = db.list_unmatched_fresh_grad_jobs(user.id)
+        ranked = await asyncio.to_thread(rank_jobs_for_user, user, cv_obj, candidates, ai, 1)
+        if not ranked:
+            resp = JSONResponse({"job": None, "message": t(lang, "caught_up")})
+            _attach_cookie(resp, cookie_val, is_new)
+            return resp
+
+        job, score, reasons = ranked[0]
+        assert job.id is not None
+        db.create_match(user.id, job.id, score, reasons)
+        resp = JSONResponse(
+            {
+                "job": _serialize_job(user, job, cfg, score=score, reasons=reasons, status="sent"),
+                "message": None,
+            }
+        )
+        _attach_cookie(resp, cookie_val, is_new)
+        return resp
+
+    @app.post("/api/web/matches/{job_id}/action")
+    async def web_match_action(request: Request, job_id: int, body: WebMatchAction) -> JSONResponse:
+        user, is_new, cookie_val = _get_or_init_session(request)
+        job = db.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+
+        status: MatchStatus = _ACTION_STATUS_MAP[body.action]
+        db.update_match_status(user.id, job_id, status)
+
+        learned_keyword = ""
+        if body.action == "dismiss" and body.reason == "domain":
+            kw = negative_keyword_from_title(job.title)
+            if kw:
+                negs = merge_negative_keywords(user.negative_keywords, [kw])
+                user = db.update_user(user.id, negative_keywords=negs)
+                learned_keyword = kw
+
+        saved = db.list_user_matches(user.id, statuses=["saved", "applied", "interviewing"], limit=50)
+        resp = JSONResponse(
+            {
+                "ok": True,
+                "status": status,
+                "learned_keyword": learned_keyword,
+                "user": _serialize_user(user),
+                "saved_count": len(saved),
+            }
+        )
+        _attach_cookie(resp, cookie_val, is_new)
+        return resp
+
+    @app.get("/api/web/matches/{job_id}/tailor")
+    async def web_tailor_job(request: Request, job_id: int) -> JSONResponse:
+        user, is_new, cookie_val = _get_or_init_session(request)
+        limiter.check(f"ai:{user.id}")
+        lang = lang_of(user)
+        cv_obj = db.get_user_cv(user.id)
+        if cv_obj is None:
+            raise HTTPException(status_code=400, detail=t(lang, "upload_cv_first"))
+        job = db.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+
+        res = await asyncio.to_thread(tailor_cv_and_dm, user, cv_obj, job, ai)
+        hr_email = (
+            job.recruiter_contact.strip()
+            if "@" in (job.recruiter_contact or "")
+            else extract_hr_email(job.description_text)
+        )
+        resp = JSONResponse(
+            {
+                "job_id": job.id,
+                "job_title": job.title,
+                "company": job.company,
+                "ats_keywords": res.ats_keywords,
+                "bullet_rewrites": res.bullet_rewrites,
+                "recruiter_dm": res.recruiter_dm,
+                "email_subject": res.email_subject,
+                "email_body": res.email_body,
+                "hr_email": hr_email,
+            }
+        )
+        _attach_cookie(resp, cookie_val, is_new)
+        return resp
+
+    @app.get("/api/web/matches/{job_id}/cv.pdf")
+    async def web_download_tailored_pdf(request: Request, job_id: int) -> Response:
+        user, _, _ = _get_or_init_session(request)
+        limiter.check(f"ai:{user.id}")
+        lang = lang_of(user)
+        cv_obj = db.get_user_cv(user.id)
+        if cv_obj is None:
+            raise HTTPException(status_code=400, detail=t(lang, "upload_cv_first"))
+        job = db.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+
+        res = await asyncio.to_thread(tailor_cv_and_dm, user, cv_obj, job, ai)
+        filename, pdf_bytes = await asyncio.to_thread(build_tailored_cv_pdf, user, cv_obj, job, res)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    @app.get("/api/web/saved")
+    async def web_saved(request: Request) -> JSONResponse:
+        user, is_new, cookie_val = _get_or_init_session(request)
+        items = db.list_user_matches(user.id, statuses=["saved", "applied", "interviewing"], limit=25)
+        serialized = [
+            _serialize_job(user, job, cfg, score=match.score, reasons=match.fit_reasons, status=match.status)
+            for match, job in items
+        ]
+        resp = JSONResponse({"items": serialized, "saved_count": len(serialized)})
+        _attach_cookie(resp, cookie_val, is_new)
+        return resp
+
+    @app.get("/api/web/chat")
+    async def web_chat_history(request: Request) -> JSONResponse:
+        user, is_new, cookie_val = _get_or_init_session(request)
+        history = db.list_recent_chat_messages(user.id, limit=12)
+        resp = JSONResponse({"history": history})
+        _attach_cookie(resp, cookie_val, is_new)
+        return resp
+
+    @app.post("/api/web/chat")
+    async def web_chat_send(request: Request, body: WebChatRequest) -> JSONResponse:
+        user, is_new, cookie_val = _get_or_init_session(request)
+        limiter.check(f"ai:{user.id}")
+        clean_msg = (body.message or "").strip()
+        if not clean_msg:
+            raise HTTPException(status_code=400, detail="Message cannot be empty")
+
+        replies = await asyncio.to_thread(core.handle_free_text, user, clean_msg)
+        refreshed = db.get_user(user.id) or user
+        history = db.list_recent_chat_messages(user.id, limit=12)
+        resp = JSONResponse(
+            {
+                "replies": [
+                    {
+                        "text_html": r.text_html,
+                        "parse_html": r.parse_html,
+                        "buttons": [
+                            [
+                                {"label": b.label, "callback_data": b.callback_data, "url": b.url}
+                                for b in row
+                            ]
+                            for row in r.buttons
+                        ],
+                    }
+                    for r in replies
+                ],
+                "history": history,
+                "user": _serialize_user(refreshed),
+            }
+        )
+        _attach_cookie(resp, cookie_val, is_new)
+        return resp
+
+    @app.post("/api/web/reset")
+    async def web_reset(request: Request) -> JSONResponse:
+        user, is_new, cookie_val = _get_or_init_session(request)
+        cleared = db.reset_user_feed(user.id)
+        refreshed = db.get_user(user.id) or user
+        resp = JSONResponse({"cleared": cleared, "user": _serialize_user(refreshed)})
+        _attach_cookie(resp, cookie_val, is_new)
+        return resp

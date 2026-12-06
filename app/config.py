@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     # When empty, those endpoints are disabled (503) so a deploy never ships them open.
     admin_api_token: str = ""
 
+    # Optional HMAC signing key for anonymous Mobile Web UI cookies (falls back to admin_api_token).
+    web_session_secret: str = ""
+
     host: str = "0.0.0.0"
     port: int = 8000
 

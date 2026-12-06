@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0F172A" />
+  <title>ShareLok — Agen Karier AI Fresh Grad</title>
+  <link rel="stylesheet" href="/static/app.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">SL</div>
+        <div>
+          <div class="brand-name">ShareLok</div>
+          <div class="brand-sub" id="active-jobs-pill">Memuat loker...</div>
+        </div>
+      </div>
+      <button type="button" class="lang-toggle" id="lang-toggle" aria-label="Ganti Bahasa">ID / EN</button>
+    </header>
+
+    <!-- Main Scrollable Viewport -->
+    <main class="main-content">
+      <!-- TAB 1: LOKER (DISCOVERY) -->
+      <section id="tab-loker" class="tab-panel active"></section>
+
+      <!-- TAB 2: CHAT AI -->
+      <section id="tab-chat" class="tab-panel">
+        <div class="chat-wrap">
+          <div id="chat-messages" class="chat-messages"></div>
+          <div id="chat-chips" class="chat-chips"></div>
+          <form id="chat-form" class="chat-input-bar">
+            <input
+              id="chat-input"
+              type="text"
+              autocomplete="off"
+              placeholder="Tanya loker, review CV, atau latihan interview..."
+            />
+            <button type="submit" class="btn-send" id="chat-send-btn">Kirim</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- TAB 3: TERSIMPAN -->
+      <section id="tab-saved" class="tab-panel"></section>
+
+      <!-- TAB 4: PROFIL & CV -->
+      <section id="tab-profile" class="tab-panel"></section>
+    </main>
+
+    <!-- Sticky Bottom Navigation -->
+    <nav class="bottom-nav" aria-label="Navigasi Utama">
+      <button type="button" class="nav-item active" data-tab="loker">
+        <span class="nav-icon">🎯</span>
+        <span class="nav-label" data-i18n="nav_loker">Loker</span>
+      </button>
+      <button type="button" class="nav-item" data-tab="chat">
+        <span class="nav-icon">💬</span>
+        <span class="nav-label" data-i18n="nav_chat">Chat AI</span>
+      </button>
+      <button type="button" class="nav-item" data-tab="saved">
+        <span class="nav-icon">🔖<span id="saved-badge" class="badge hidden">0</span></span>
+        <span class="nav-label" data-i18n="nav_saved">Tersimpan</span>
+      </button>
+      <button type="button" class="nav-item" data-tab="profile">
+        <span class="nav-icon">👤</span>
+        <span class="nav-label" data-i18n="nav_profile">Profil</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Bottom Sheet Modal (Paket Lamaran & Alasan Skip) -->
+  <div id="sheet-backdrop" class="sheet-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h3 id="sheet-title">Detail</h3>
+        <button type="button" id="sheet-close" class="sheet-close" aria-label="Tutup">✕</button>
+      </div>
+      <div id="sheet-body" class="sheet-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,163 @@
+"""Offline tests for the ShareLok Mobile Web UI, signed sessions, ATS CV score, and rate limiter."""
+from __future__ import annotations
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.ai.client import AIClient
+from app.config import Settings
+from app.db import Database
+from app.models import Job
+from app.server import create_app
+from app.web_routes import register_web_routes
+
+
+def _make_web_client(tmp_path, *, rate_limit: int = 20) -> tuple[TestClient, Database]:
+    cfg = Settings(
+        gemini_api_key="",
+        telegram_bot_token="",
+        admin_api_token="admin-secret-123",
+        web_session_secret="web-secret-123",
+    )
+    db = Database(tmp_path / "web.db")
+    ai = AIClient(cfg)
+
+    db.upsert_job(
+        Job(
+            external_id="w-hr-1",
+            source="cdc_uns:id",
+            title="HR Generalist Fresh Graduate",
+            company="PT Solo Tekstil",
+            location="Surakarta, Indonesia",
+            country="Indonesia",
+            salary_text="Rp 5.000.000",
+            recruiter_contact="hr@solotekstil.co.id",
+            apply_url="https://example.com/hr-solo",
+            description_text="S1 Psikologi/Manajemen HRIS Recruitment Onboarding. Kirim CV ke hr@solotekstil.co.id Subjek: HR_Nama.",
+            skills_required=["Recruitment", "HRIS"],
+            embedding=ai.embed("HR Generalist Recruitment HRIS Surakarta"),
+        )
+    )
+    db.upsert_job(
+        Job(
+            external_id="w-fin-1",
+            source="kalibrr:id",
+            title="Finance Staff",
+            company="PT Jualan",
+            location="Surakarta, Indonesia",
+            country="Indonesia",
+            apply_url="https://example.com/fin",
+            description_text="Fresh graduate S1 Manajemen/Akuntansi. Finance Staff & HRIS Excel reporting.",
+            skills_required=["Excel", "HRIS", "Reporting"],
+            embedding=ai.embed("Finance Staff Excel HRIS Surakarta"),
+        )
+    )
+
+    if rate_limit == 20:
+        app = create_app(db=db, ai=ai, settings=cfg)
+    else:
+        app = FastAPI()
+        register_web_routes(app, db, ai, cfg, rate_limit=rate_limit, rate_window_seconds=60)
+    return TestClient(app), db
+
+
+def test_web_static_assets_and_traversal_block(tmp_path) -> None:
+    client, _ = _make_web_client(tmp_path)
+    idx = client.get("/")
+    assert idx.status_code == 200 and "ShareLok" in idx.text
+    assert client.get("/static/app.css").status_code == 200
+    assert client.get("/static/app.js").status_code == 200
+    assert client.get("/static/nonexistent.js").status_code == 404
+    assert client.get("/static/../config.py").status_code == 404
+
+
+def test_session_cookie_defaults_to_indo_and_rejects_tampering(tmp_path) -> None:
+    client, db = _make_web_client(tmp_path)
+    res = client.get("/api/web/me")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["user"]["channel"] == "web"
+    assert body["user"]["language"] == "id"
+    assert body["active_jobs_count"] == 2
+    first_uid = body["user"]["id"]
+
+    # Tampered cookie gets a brand new isolated session instead of reading victim's user id
+    c2 = TestClient(client.app)
+    c2.cookies.set("sharelok_sid", "forgedsid.00000000000000000000000000000000")
+    res2 = c2.get("/api/web/me")
+    assert res2.status_code == 200
+    assert res2.json()["user"]["id"] != first_uid
+
+
+def test_web_end_to_end_cv_score_match_tailor_pdf_chat_and_saved(tmp_path) -> None:
+    client, db = _make_web_client(tmp_path)
+    client.get("/api/web/me")
+
+    # 1. Upload CV (raw body + X-Filename, no python-multipart) -> returns ATS Readiness Score
+    cv_bytes = (
+        b"RINA WIJAYA\nrina@example.com | 081234567890\n"
+        b"S1 Psikologi, Universitas Sebelas Maret (2025), IPK 3.70/4.00\n"
+        b"Pengalaman: Mengelola seleksi 120+ pelamar magang dengan efisiensi waktu 30%.\n"
+        b"Target: HR Generalist\nSkills: Recruitment, HRIS, Interviewing, Onboarding, Excel\n"
+    )
+    up = client.post("/api/web/cv", content=cv_bytes, headers={"X-Filename": "cv_rina.txt"})
+    assert up.status_code == 200
+    up_body = up.json()
+    assert up_body["cv"]["full_name"] == "Rina Wijaya" or up_body["cv"]["skills"]
+    assert 60 <= up_body["ats_score"]["score"] <= 100
+    assert "ShareLok" in up_body["ats_score"]["share_text"]
+
+    # 2. Update preferences (Solo/Jogja, auto needs_visa=False)
+    pref = client.patch("/api/web/preferences", json={"target_locations": ["Solo/Jogja"], "inferred_roles": ["HR Generalist", "Finance Staff"]})
+    assert pref.status_code == 200
+    assert pref.json()["user"]["target_locations"] == ["Solo/Jogja"]
+    assert pref.json()["user"]["onboarding_step"] == "ready"
+
+    # 3. Get next match -> HR Generalist Fresh Graduate
+    nxt = client.post("/api/web/match/next")
+    assert nxt.status_code == 200
+    job = nxt.json()["job"]
+    assert job is not None and job["title"] == "HR Generalist Fresh Graduate"
+    assert job["hr_email"] == "hr@solotekstil.co.id"
+    jid = job["id"]
+
+    # 4. Tailoring JSON + Tailored 1-page ATS PDF download
+    tailor = client.get(f"/api/web/matches/{jid}/tailor")
+    assert tailor.status_code == 200
+    assert tailor.json()["hr_email"] == "hr@solotekstil.co.id"
+    assert "HR_Nama" in tailor.json()["email_subject"]
+
+    pdf = client.get(f"/api/web/matches/{jid}/cv.pdf")
+    assert pdf.status_code == 200
+    assert pdf.headers["content-type"] == "application/pdf"
+    assert pdf.content.startswith(b"%PDF")
+
+    # 5. Save -> Interviewing -> verify in /api/web/saved
+    assert client.post(f"/api/web/matches/{jid}/action", json={"action": "save"}).json()["saved_count"] == 1
+    assert client.post(f"/api/web/matches/{jid}/action", json={"action": "interviewing"}).json()["status"] == "interviewing"
+    saved = client.get("/api/web/saved").json()
+    assert saved["saved_count"] == 1 and saved["items"][0]["status"] == "interviewing"
+
+    # 6. Chat AI follow-up grounded on last job + persisted history
+    chat = client.post("/api/web/chat", json={"message": "gajinya berapa?"})
+    assert chat.status_code == 200
+    assert "5.000.000" in chat.json()["replies"][0]["text_html"]
+    assert len(client.get("/api/web/chat").json()["history"]) == 2
+
+    # 7. Next match (Finance Staff) -> dismiss with reason 'domain' learns 'finance staff'
+    nxt2 = client.post("/api/web/match/next").json()["job"]
+    assert nxt2 is not None
+    dis = client.post(f"/api/web/matches/{nxt2['id']}/action", json={"action": "dismiss", "reason": "domain"}).json()
+    assert dis["learned_keyword"] == "finance staff"
+
+    # 8. Reset clears dismissed/sent while keeping interviewing role
+    rst = client.post("/api/web/reset").json()
+    assert rst["cleared"] == 1
+    assert client.get("/api/web/saved").json()["saved_count"] == 1
+
+
+def test_web_rate_limiter_returns_429(tmp_path) -> None:
+    client, _ = _make_web_client(tmp_path, rate_limit=2)
+    assert client.post("/api/web/chat", json={"message": "halo"}).status_code == 200
+    assert client.post("/api/web/chat", json={"message": "halo lagi"}).status_code == 200
+    assert client.post("/api/web/chat", json={"message": "ketiga"}).status_code == 429

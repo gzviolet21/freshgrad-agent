@@ -13,6 +13,7 @@ from app.channels.whatsapp_bot import WhatsAppBotService, verify_meta_signature
 from app.config import Settings, get_settings
 from app.db import Database
 from app.ingestion.pipeline import run_ingestion
+from app.web_routes import register_web_routes
 
 
 class BaileysInbound(BaseModel):
@@ -233,4 +234,5 @@ def create_app(
         )
         return {"replies": replies}
 
+    register_web_routes(app, database, ai_client, cfg)
     return app

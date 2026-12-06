@@ -5,7 +5,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 
-ChannelType = Literal["telegram", "whatsapp"]
+ChannelType = Literal["telegram", "whatsapp", "web"]
 MatchStatus = Literal["sent", "saved", "applied", "interviewing", "dismissed"]
 
 
