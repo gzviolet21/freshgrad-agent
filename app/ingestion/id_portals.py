@@ -1,7 +1,10 @@
 """Quota-free Indonesian regional & national job portals (Jabodetabek + Solo/Jogja + Nationwide).
 
 All four portals were live-verified HTTP 200 with zero Cloudflare WAF:
-  1. Loker.id       — city pages (`/lokasi-pekerjaan/{city}`) + Schema.org `JobPosting` JSON-LD
+  1. Loker.id       — city pages (`/lokasi-pekerjaan/{city}`) + nationwide industry pages
+                      (`/lowongan-kerja/{category}`) + Schema.org `JobPosting` JSON-LD.
+                      Loker.id answers HTTP 429 to bursts, so requests are paced and the
+                      whole sweep stops after repeated 429s (see ``_PoliteFetcher``).
   2. Lokerjogja.id  — `/lowongan/` listings + Schema.org `JobPosting` JSON-LD (DIY & Soloraya)
   3. Disnakerja.com — WP REST JSON API (`/wp-json/wp/v2/posts`) — corporate/FMCG/manufacturing/BUMN
   4. LokerBUMN.com  — WP REST JSON API (`/wp-json/wp/v2/posts`) — BUMN, banking & energy recruitments
@@ -14,6 +17,7 @@ import html
 import json
 import logging
 import re
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 
@@ -45,13 +49,65 @@ LOKERJOGJA_BASE = "https://www.lokerjogja.id"
 DISNAKERJA_WP_URL = "https://www.disnakerja.com/wp-json/wp/v2/posts"
 LOKERBUMN_WP_URL = "https://www.lokerbumn.com/wp-json/wp/v2/posts"
 
+# Jabodetabek first (most users), then Solo/Jogja, then the other big regional job markets.
+# Every slug below was live-checked (HTTP 200 with job links) on 2026-12-06; note Loker.id
+# uses ``bandung-kota`` (``bandung`` is a 404).
 DEFAULT_LOKER_ID_CITIES: tuple[str, ...] = (
     "jakarta",
     "bekasi",
     "tangerang",
+    "tangerang-selatan",
+    "bogor",
+    "depok",
+    "cikarang",
+    "karawang",
     "yogyakarta",
     "surakarta",
     "semarang",
+    "bandung-kota",
+    "surabaya",
+    "sidoarjo",
+    "malang",
+    "serang",
+    "medan",
+    "palembang",
+    "pekanbaru",
+    "batam",
+    "bandar-lampung",
+    "balikpapan",
+    "samarinda",
+    "banjarmasin",
+    "pontianak",
+    "makassar",
+    "denpasar",
+)
+# Loker.id cities that get the full per-city detail budget; the rest get a smaller one.
+_LOKER_ID_PRIORITY_CITIES = frozenset(
+    {"jakarta", "bekasi", "tangerang", "tangerang-selatan", "bogor", "depok", "cikarang", "karawang",
+     "yogyakarta", "surakarta"}
+)
+
+# Nationwide industry pages (``/lowongan-kerja/{slug}``), all live-checked 2026-12-06.
+# Restaurant / hotel / beauty / senior-exec / sales-heavy categories are left out on purpose.
+DEFAULT_LOKER_ID_CATEGORIES: tuple[str, ...] = (
+    "human-resources",
+    "akuntansi-keuangan",
+    "perbankan-jasa-finansial",
+    "asuransi",
+    "hukum-keamanan",
+    "transportation-logistics",
+    "teknik",
+    "konstruksi-dan-bangunan",
+    "pabrik-dan-manufaktur",
+    "pertambangan-dan-energi",
+    "kesehatan-dan-kedokteran",
+    "research-development",
+    "information-technology",
+    "administrasi",
+    "pemasaran",
+    "agrikultur",
+    "pendidikan-pelatihan",
+    "seni-multimedia-komunikasi",
 )
 
 # Manual / frontline / domestic roles that clutter regional Indonesian boards for D3/S1 fresh grads.
@@ -64,9 +120,18 @@ _MANUAL_TITLE_RE = re.compile(
     r"mekanik\s*motor|montir|capster|terapis|therapist|penjaga\s*toko|jaga\s*toko)\b",
     re.IGNORECASE,
 )
+# A manual-sounding word next to one of these is an office / professional role:
+# "Admin Gudang", "Inventory Analyst", "Physiotherapist", "Terapis Wicara".
+_WHITE_COLLAR_QUALIFIER_RE = re.compile(
+    r"\b(admin|administrasi|administration|analyst|analis|engineer|planner|controller|"
+    r"specialist|accounting|akuntan|apoteker|pharmacist)\b|"
+    r"\b(physio|physical|occupational|speech|respiratory)\s*therapist\b|"
+    r"\b(fisio)?terapis\s+(wicara|okupasi)\b|\bfisioterapis\b",
+    re.IGNORECASE,
+)
 _NON_FULLTIME_RE = re.compile(r"\b(part[\s-]*time|intern|internship|magang|freelance|daily\s*worker|volunteer)\b", re.I)
 _DEGREE_RE = re.compile(r"\b(d-?3|d-?4|diploma|s-?1|sarjana|bachelor'?s?|strata\s*1|fresh\s*grad)\b", re.I)
-_SMA_ONLY_RE = re.compile(r"\b(sma|smk|slta|smp|sd)\b", re.I)
+_SMA_ONLY_RE = re.compile(r"\b(sma|smk|slta|smp|sd|high\s*school)\b", re.I)
 _LDJSON_RE = re.compile(
     r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
     re.S | re.I,
@@ -79,15 +144,23 @@ _KNOWN_ID_CITIES_RE = re.compile(
     r"\b(jakarta(?:\s+(?:selatan|pusat|barat|timur|utara))?|jabodetabek|bogor|depok|tangerang|bekasi|"
     r"cikarang|karawang|cilegon|serang|bandung|surabaya|sidoarjo|gresik|semarang|"
     r"yogyakarta|jogja|sleman|bantul|surakarta|solo|sukoharjo|karanganyar|boyolali|klaten|"
-    r"malang|medan|makassar|balikpapan|palembang|batam|bali|denpasar)\b",
+    r"malang|medan|makassar|balikpapan|palembang|batam|bali|denpasar|"
+    r"pekanbaru|padang|jambi|lampung|bandar\s+lampung|pontianak|samarinda|banjarmasin|"
+    r"manado|kendari|palu|ambon|jayapura|kupang|mataram|cirebon|tegal|kudus|purwokerto|"
+    r"kediri|pasuruan|mojokerto|jember|morowali|weda|halmahera)\b",
     re.I,
 )
+
+
+def is_manual_title(title: str) -> bool:
+    """Manual / frontline title, unless an office qualifier makes it professional ("Admin Gudang")."""
+    return bool(_MANUAL_TITLE_RE.search(title or "")) and not _WHITE_COLLAR_QUALIFIER_RE.search(title or "")
 
 
 def _is_white_collar_fresh_grad(title: str, description: str, edu_text: str = "") -> bool:
     if not title or title_is_excluded(title):
         return False
-    if _MANUAL_TITLE_RE.search(title):
+    if is_manual_title(title):
         return False
     if _NON_FULLTIME_RE.search(title):
         return False
@@ -164,6 +237,19 @@ def _jsonld_salary(item: dict[str, Any]) -> str:
     return ""
 
 
+def _jsonld_experience_months(val: Any) -> Optional[int]:
+    """``experienceRequirements.monthsOfExperience`` (Loker.id sends it as a number)."""
+    items = val if isinstance(val, list) else [val]
+    months: list[int] = []
+    for it in items:
+        if isinstance(it, dict) and it.get("monthsOfExperience") not in (None, ""):
+            try:
+                months.append(int(float(it["monthsOfExperience"])))
+            except (TypeError, ValueError):
+                continue
+    return max(months) if months else None
+
+
 def _jsonld_text_field(val: Any) -> str:
     if isinstance(val, str):
         return _strip_html(val)
@@ -208,7 +294,14 @@ def jobposting_jsonld_to_job(
         return None
 
     edu_text = _jsonld_text_field(item.get("educationRequirements"))
-    exp_text = _jsonld_text_field(item.get("experienceRequirements"))
+    exp_raw = item.get("experienceRequirements")
+    exp_months = _jsonld_experience_months(exp_raw)
+    if exp_months is not None and exp_months > 24:
+        return None
+    exp_text = _jsonld_text_field(exp_raw) if not isinstance(exp_raw, dict) else ""
+    if exp_months:
+        # Spell it out so the classifier's YOE parser sees the structured requirement.
+        exp_text = f"{exp_text} Pengalaman minimal {max(1, round(exp_months / 12))} tahun.".strip()
     desc_parts = [
         _strip_html(str(item.get("description") or "")),
         _jsonld_text_field(item.get("responsibilities")),
@@ -266,79 +359,131 @@ def extract_loker_id_links(html_text: str) -> list[str]:
             continue
         # Skip obvious manual-labor URL slugs before spending a detail fetch.
         slug = rel.rsplit("/", 1)[-1].replace("-", " ")
-        if _MANUAL_TITLE_RE.search(slug) or _NON_FULLTIME_RE.search(slug):
+        if is_manual_title(slug) or _NON_FULLTIME_RE.search(slug):
             continue
         seen.add(rel)
         urls.append(f"{LOKER_ID_BASE}{rel}")
     return urls
 
 
+class _PoliteFetcher:
+    """Paced GETs for boards that rate-limit bursts (Loker.id answers HTTP 429).
+
+    At most ``concurrency`` requests in flight, ``delay`` seconds between request starts,
+    one retry per URL after a 429, and after ``max_429`` rate-limit answers the rest of
+    the sweep is skipped (returns ``""``) instead of hammering the site.
+    """
+
+    def __init__(self, client: httpx.AsyncClient, *, concurrency: int = 3, delay: float = 0.35, max_429: int = 4):
+        self._client = client
+        self._sem = asyncio.Semaphore(concurrency)
+        self._delay = delay
+        self._lock = asyncio.Lock()
+        self._max_429 = max_429
+        self.rate_limited = 0
+
+    @property
+    def tripped(self) -> bool:
+        return self.rate_limited >= self._max_429
+
+    async def get(self, url: str) -> str:
+        for attempt in range(2):
+            if self.tripped:
+                return ""
+            async with self._sem:
+                if self._delay > 0:
+                    async with self._lock:
+                        await asyncio.sleep(self._delay)
+                if self.tripped:
+                    return ""
+                try:
+                    r = await self._client.get(url)
+                except Exception:
+                    return ""
+            if r.status_code == 200:
+                return r.text
+            if r.status_code != 429:
+                return ""
+            self.rate_limited += 1
+            if attempt == 0 and not self.tripped:
+                await asyncio.sleep(max(self._delay, 0.01) * 8)
+        return ""
+
+
 async def fetch_loker_id_jobs(
     cities: Iterable[str] = DEFAULT_LOKER_ID_CITIES,
     *,
+    categories: Iterable[str] = (),
     max_pages: int = 2,
     max_details_per_city: int = 16,
+    max_details_per_regional_city: int = 6,
+    max_details_per_category: int = 8,
+    request_delay: float = 0.3,
     timeout: float = 10.0,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> list[Job]:
-    """Fetch fresh-grad white-collar jobs across Loker.id city pages (Jabodetabek + Solo/Jogja)."""
-    sem = asyncio.Semaphore(6)
+    """Fetch fresh-grad white-collar jobs from Loker.id city pages and nationwide industry pages.
+
+    Jabodetabek + Solo/Jogja cities get ``max_details_per_city`` detail fetches (and
+    ``max_pages`` listing pages); other regional cities get one listing page and
+    ``max_details_per_regional_city``; each industry category gets one listing page and
+    ``max_details_per_category``. A job URL seen on several listings is fetched once.
+    """
     now = datetime.now(timezone.utc)
+    cities = tuple(cities)
+    categories = tuple(categories)
 
-    async def _get(client: httpx.AsyncClient, url: str) -> str:
-        async with sem:
-            try:
-                r = await client.get(url)
-                return r.text if r.status_code == 200 else ""
-            except Exception:
-                return ""
-
-    async def _fetch_city(client: httpx.AsyncClient, city: str) -> list[Job]:
-        list_urls = [f"{LOKER_ID_BASE}/lokasi-pekerjaan/{city}"] + [
-            f"{LOKER_ID_BASE}/lokasi-pekerjaan/{city}/page/{p}" for p in range(2, max_pages + 1)
+    # (source, fallback location, listing urls, detail budget)
+    plans: list[tuple[str, str, list[str], int]] = []
+    for city in cities:
+        priority = city in _LOKER_ID_PRIORITY_CITIES
+        pages = max_pages if priority else 1
+        urls = [f"{LOKER_ID_BASE}/lokasi-pekerjaan/{city}"] + [
+            f"{LOKER_ID_BASE}/lokasi-pekerjaan/{city}/page/{p}" for p in range(2, pages + 1)
         ]
-        pages = await asyncio.gather(*(_get(client, u) for u in list_urls))
-        links: list[str] = []
-        seen: set[str] = set()
-        for page_html in pages:
-            for link in extract_loker_id_links(page_html):
-                if link not in seen:
-                    seen.add(link)
-                    links.append(link)
-
-        detail_htmls = await asyncio.gather(*(_get(client, u) for u in links[:max_details_per_city]))
-        fallback_loc = f"{city.replace('-', ' ').title()}, Indonesia"
-        out: list[Job] = []
-        for url, d_html in zip(links[:max_details_per_city], detail_htmls):
-            if not d_html:
-                continue
-            for jp in extract_jobposting_jsonld(d_html):
-                job = jobposting_jsonld_to_job(
-                    jp,
-                    source=f"lokerid:{city}",
-                    apply_url=url,
-                    fallback_location=fallback_loc,
-                    now=now,
-                )
-                if job:
-                    out.append(job)
-                    break
-        return out
+        label = city.replace("-kota", "").replace("-", " ").title()
+        plans.append(
+            (f"lokerid:{city}", f"{label}, Indonesia", urls,
+             max_details_per_city if priority else max_details_per_regional_city)
+        )
+    for cat in categories:
+        plans.append((f"lokerid:{cat}", "Indonesia", [f"{LOKER_ID_BASE}/lowongan-kerja/{cat}"], max_details_per_category))
 
     jobs: list[Job] = []
     try:
         async with httpx.AsyncClient(
             timeout=timeout, headers=_HEADERS, follow_redirects=True, transport=transport
         ) as client:
-            batches = await asyncio.gather(*(_fetch_city(client, c) for c in cities), return_exceptions=True)
-        seen_urls: set[str] = set()
-        for batch in batches:
-            if not isinstance(batch, list):
-                continue
-            for job in batch:
-                if job.apply_url not in seen_urls:
-                    seen_urls.add(job.apply_url)
-                    jobs.append(job)
+            fetcher = _PoliteFetcher(client, delay=request_delay)
+            listing_urls = list(dict.fromkeys(u for plan in plans for u in plan[2]))
+            listing_html = dict(zip(listing_urls, await asyncio.gather(*(fetcher.get(u) for u in listing_urls))))
+
+            # Assign each detail URL to the first plan (city before category) that lists it.
+            claimed: set[str] = set()
+            detail_plan: list[tuple[str, str, str]] = []  # (url, source, fallback_loc)
+            for source, fallback_loc, urls, budget in plans:
+                links: list[str] = []
+                for u in urls:
+                    for link in extract_loker_id_links(listing_html.get(u, "")):
+                        if link not in claimed and link not in links:
+                            links.append(link)
+                for link in links[:budget]:
+                    claimed.add(link)
+                    detail_plan.append((link, source, fallback_loc))
+
+            detail_htmls = await asyncio.gather(*(fetcher.get(u) for u, _, _ in detail_plan))
+            for (url, source, fallback_loc), d_html in zip(detail_plan, detail_htmls):
+                if not d_html:
+                    continue
+                for jp in extract_jobposting_jsonld(d_html):
+                    job = jobposting_jsonld_to_job(
+                        jp, source=source, apply_url=url, fallback_location=fallback_loc, now=now
+                    )
+                    if job:
+                        jobs.append(job)
+                        break
+            if fetcher.tripped:
+                logger.warning("Loker.id rate-limited us (%d x HTTP 429); sweep cut short.", fetcher.rate_limited)
     except Exception as exc:
         logger.warning("Loker.id fetch failed: %s", exc)
     logger.info("Loker.id: %d fresh-grad candidate roles fetched", len(jobs))
@@ -358,7 +503,7 @@ def extract_lokerjogja_links(html_text: str) -> list[str]:
         if norm in seen or norm.endswith("/lowongan/"):
             continue
         slug = norm.rstrip("/").rsplit("/", 1)[-1].replace("-", " ")
-        if _MANUAL_TITLE_RE.search(slug) or _NON_FULLTIME_RE.search(slug):
+        if is_manual_title(slug) or _NON_FULLTIME_RE.search(slug):
             continue
         seen.add(norm)
         urls.append(norm)
@@ -431,14 +576,30 @@ def wp_post_to_job(
     source: str,
     max_age_days: int = 30,
     now: Optional[datetime] = None,
+    fresh_grad_category_ids: Iterable[int] = (),
+    excluded_category_ids: Iterable[int] = (),
+    full_time_category_ids: Iterable[int] = (),
 ) -> Optional[Job]:
-    """Normalize a Disnakerja / LokerBUMN WordPress JSON post into a fresh-grad Job."""
+    """Normalize a Disnakerja / LokerBUMN WordPress JSON post into a fresh-grad Job.
+
+    ``fresh_grad_category_ids``: the portal's own "fresh graduate" / MT / ODP categories;
+    a post tagged with one sets ``Job.fresh_grad_hint`` (like Kalibrr's flag).
+    ``excluded_category_ids``: internship / part-time / freelance categories; a post in one
+    is dropped unless it is also in a fresh-grad or ``full_time_category_ids`` category
+    (Disnakerja files multi-position posts under both "internship" and "full-time").
+    """
     raw_title = html.unescape(_strip_html((post.get("title") or {}).get("rendered") or "")).strip()
     link = str(post.get("link") or "").strip()
     post_id = post.get("id")
     if not raw_title or not link or post_id is None:
         return None
     if _NON_JOB_WP_RE.search(raw_title):
+        return None
+    post_cats = {c for c in (post.get("categories") or []) if isinstance(c, int)}
+    excluded = set(excluded_category_ids)
+    fresh_cats = set(fresh_grad_category_ids)
+    keep = fresh_cats | set(full_time_category_ids)
+    if excluded and post_cats & excluded and not (post_cats & keep):
         return None
 
     posted_at = parse_iso_datetime(post.get("date_gmt") or post.get("date"))
@@ -485,47 +646,106 @@ def wp_post_to_job(
         apply_url=link,
         description_text=description[:6000],
         skills_required=extract_skills_from_text(f"{raw_title} {description}")[:12],
+        fresh_grad_hint=bool(post_cats & fresh_cats),
     )
+
+
+@dataclass(frozen=True)
+class WPPortal:
+    """One WordPress job portal and the category feeds worth reading on each run."""
+
+    source: str
+    url: str
+    # WP category ids pulled in addition to the latest-posts feed (industries / fresh grad).
+    feed_category_ids: tuple[int, ...] = ()
+    fresh_grad_category_ids: tuple[int, ...] = ()
+    excluded_category_ids: tuple[int, ...] = ()
+    full_time_category_ids: tuple[int, ...] = ()
+
+
+# Category ids read from each site's /wp-json/wp/v2/categories on 2026-12-06.
+DISNAKERJA = WPPortal(
+    source="disnakerja:id",
+    url=DISNAKERJA_WP_URL,
+    # fresh-graduate 12, management-trainee 18, kesehatan 16, manufaktur 25, mining 4,
+    # oil-gas 35, palm-oil 29, pertanian 32, teknik 8, ekonomi-dan-bisnis 11,
+    # sosial-dan-humaniora 21, komputer-dan-teknologi 17, matematika-ipa-mipa 19
+    feed_category_ids=(12, 18, 16, 25, 4, 35, 29, 32, 8, 11, 21, 17, 19),
+    fresh_grad_category_ids=(12, 18),
+    excluded_category_ids=(13, 37, 61, 69),  # internship, mahasiswa, part-time, freelance
+    full_time_category_ids=(2,),
+)
+LOKERBUMN = WPPortal(
+    source="lokerbumn:id",
+    url=LOKERBUMN_WP_URL,
+    # fresh-graduate 483, management-trainee 1490, officer-development-program 2648,
+    # migas 2674, pertambangan 2654, bumn-group 2675
+    feed_category_ids=(483, 1490, 2648, 2674, 2654, 2675),
+    fresh_grad_category_ids=(483, 1490, 2648),
+    excluded_category_ids=(1457,),  # loker-magang
+)
+DEFAULT_WP_PORTALS: tuple[WPPortal, ...] = (DISNAKERJA, LOKERBUMN)
 
 
 async def fetch_wp_id_portal_jobs(
     *,
     per_page: int = 25,
+    latest_pages: int = 2,
+    per_category: int = 15,
+    portals: Iterable[WPPortal] = DEFAULT_WP_PORTALS,
     timeout: float = 12.0,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> list[Job]:
-    """Fetch fresh corporate/BUMN Indonesian vacancies from Disnakerja.com and LokerBUMN.com."""
-    portals = (
-        ("disnakerja:id", DISNAKERJA_WP_URL),
-        ("lokerbumn:id", LOKERBUMN_WP_URL),
-    )
+    """Fetch fresh corporate/BUMN Indonesian vacancies from Disnakerja.com and LokerBUMN.com.
+
+    Each portal: ``latest_pages`` pages of the newest posts plus ``per_category`` newest
+    posts from every industry / fresh-grad category in ``feed_category_ids`` (so a quiet
+    industry like healthcare or palm oil is not crowded out by the daily FMCG flood).
+    """
     now = datetime.now(timezone.utc)
+    sem = asyncio.Semaphore(4)
+
+    async def _feed(client: httpx.AsyncClient, portal: WPPortal, params: dict[str, Any]) -> list[dict[str, Any]]:
+        async with sem:
+            try:
+                r = await client.get(portal.url, params=params)
+                if r.status_code != 200:
+                    return []
+                items = r.json()
+                return [it for it in items if isinstance(it, dict)] if isinstance(items, list) else []
+            except Exception as exc:
+                logger.debug("WP portal %s fetch failed: %s", portal.source, exc)
+                return []
+
     jobs: list[Job] = []
-
-    async def _one(client: httpx.AsyncClient, source: str, url: str) -> list[Job]:
-        try:
-            r = await client.get(url, params={"per_page": per_page})
-            if r.status_code != 200:
-                return []
-            items = r.json()
-            if not isinstance(items, list):
-                return []
-            return [
-                j
-                for j in (wp_post_to_job(it, source=source, now=now) for it in items if isinstance(it, dict))
-                if j is not None
-            ]
-        except Exception as exc:
-            logger.debug("WP portal %s fetch failed: %s", source, exc)
-            return []
-
     try:
         async with httpx.AsyncClient(
             timeout=timeout, headers=_HEADERS, follow_redirects=True, transport=transport
         ) as client:
-            batches = await asyncio.gather(*(_one(client, src, url) for src, url in portals))
-        for b in batches:
-            jobs.extend(b)
+            calls: list[tuple[WPPortal, Any]] = []
+            for portal in portals:
+                for page in range(1, max(1, latest_pages) + 1):
+                    calls.append((portal, _feed(client, portal, {"per_page": per_page, "page": page})))
+                for cat in portal.feed_category_ids:
+                    calls.append((portal, _feed(client, portal, {"per_page": per_category, "categories": cat})))
+            results = await asyncio.gather(*(c for _, c in calls))
+        seen: set[tuple[str, Any]] = set()
+        for (portal, _), items in zip(calls, results):
+            for it in items:
+                key = (portal.source, it.get("id"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                job = wp_post_to_job(
+                    it,
+                    source=portal.source,
+                    now=now,
+                    fresh_grad_category_ids=portal.fresh_grad_category_ids,
+                    excluded_category_ids=portal.excluded_category_ids,
+                    full_time_category_ids=portal.full_time_category_ids,
+                )
+                if job is not None:
+                    jobs.append(job)
     except Exception as exc:
         logger.warning("WP ID portals fetch failed: %s", exc)
     logger.info("Disnakerja + LokerBUMN: %d fresh-grad candidate roles fetched", len(jobs))
@@ -533,7 +753,11 @@ async def fetch_wp_id_portal_jobs(
 
 
 __all__ = [
+    "DEFAULT_LOKER_ID_CATEGORIES",
     "DEFAULT_LOKER_ID_CITIES",
+    "DEFAULT_WP_PORTALS",
+    "WPPortal",
+    "is_manual_title",
     "extract_jobposting_jsonld",
     "extract_loker_id_links",
     "extract_lokerjogja_links",

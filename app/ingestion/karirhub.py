@@ -80,6 +80,10 @@ _MAJOR_ID_CITIES = (
     "YOGYAKARTA", "SLEMAN", "BANTUL", "KULON PROGO", "GUNUNGKIDUL",
     "SURAKARTA", "SOLO", "SUKOHARJO", "KARANGANYAR", "BOYOLALI", "KLATEN", "SRAGEN", "WONOGIRI",
     "MEDAN", "MAKASSAR", "DENPASAR", "BADUNG", "BATAM", "PALEMBANG", "BALIKPAPAN",
+    # Other provincial capitals / industrial hubs (regional coverage beyond Java).
+    "PEKANBARU", "PADANG", "JAMBI", "BANDAR LAMPUNG", "PONTIANAK", "SAMARINDA", "BANJARMASIN",
+    "MANADO", "KENDARI", "MATARAM", "CIREBON", "KUDUS", "KENDAL", "PASURUAN", "MOJOKERTO",
+    "KEDIRI", "DELI SERDANG", "BINJAI", "DUMAI", "MOROWALI",
 )
 DEFAULT_KARIRHUB_REGION_KEYWORDS: tuple[str, ...] = (
     "Yogyakarta",
@@ -87,6 +91,24 @@ DEFAULT_KARIRHUB_REGION_KEYWORDS: tuple[str, ...] = (
     "Solo",
     "Sleman",
     "Sukoharjo",
+)
+# Karirhub's list ignores filters except ``keyword``, so industries other than the
+# sales/admin bulk are reached with one keyword sweep each (quota-free public API).
+DEFAULT_KARIRHUB_INDUSTRY_KEYWORDS: tuple[str, ...] = (
+    "akuntansi",
+    "keuangan",
+    "HRD",
+    "legal",
+    "supply chain",
+    "logistik",
+    "teknik sipil",
+    "teknik mesin",
+    "teknik elektro",
+    "teknik industri",
+    "apoteker",
+    "perawat",
+    "quality control",
+    "engineer",
 )
 
 # Manual / frontline roles that Karirhub is full of but which don't match a D3/S1 CV.
@@ -96,6 +118,12 @@ _MANUAL_TITLE_RE = re.compile(
     r"juru\s*masak|koki|tukang|buruh|kuli|kenek|gudang|picker|packer|packing|loader|"
     r"spg|spb|sales\s*promotion|kasir|cashier|housekeeping|room\s*attendant|steward|"
     r"penjahit|jahit|asisten\s*rumah\s*tangga|baby\s*sitter|pengasuh|tutor\s*privat)\b",
+    re.IGNORECASE,
+)
+# "Admin Gudang", "Inventory Analyst", "Fisioterapis" are office / professional roles.
+_WHITE_COLLAR_QUALIFIER_RE = re.compile(
+    r"\b(admin|administrasi|administration|analyst|analis|engineer|planner|controller|"
+    r"specialist|accounting|akuntan|apoteker|pharmacist)\b",
     re.IGNORECASE,
 )
 _EXTRA_SENIOR_TITLE_RE = re.compile(r"\b(supervisor|spv|koordinator|coordinator|asisten\s+manajer)\b", re.I)
@@ -201,7 +229,9 @@ def karirhub_list_prefilter(item: dict[str, Any], now: Optional[datetime] = None
         return False
     if city_tier(item.get("city_name") or "") > 1:
         return False
-    if _INTERN_TITLE_RE.search(title) or _MANUAL_TITLE_RE.search(title):
+    if _INTERN_TITLE_RE.search(title):
+        return False
+    if _MANUAL_TITLE_RE.search(title) and not _WHITE_COLLAR_QUALIFIER_RE.search(title):
         return False
     if _SENIOR_TITLE_RE.search(title) or _EXTRA_SENIOR_TITLE_RE.search(title):
         return False
@@ -347,8 +377,11 @@ async def fetch_karirhub_id_jobs(
     timeout: float = 25.0,
     region_keywords: tuple[str, ...] = DEFAULT_KARIRHUB_REGION_KEYWORDS,
     region_pages: int = 2,
+    industry_keywords: tuple[str, ...] = (),
 ) -> list[Job]:
-    """Fetch active full-time D3/S1 0-2 YOE Karirhub roles (Jabodetabek & Soloraya/DIY)."""
+    """Fetch active full-time D3/S1 0-2 YOE Karirhub roles (Jabodetabek first, then other regions),
+    plus one page per ``industry_keywords`` entry (the live pipeline passes
+    ``DEFAULT_KARIRHUB_INDUSTRY_KEYWORDS``: finance, HR, legal, engineering, healthcare...)."""
     sem = asyncio.Semaphore(6)
     now = datetime.now(timezone.utc)
     async with httpx.AsyncClient(timeout=timeout, headers=_HEADERS, follow_redirects=True) as client:
@@ -361,6 +394,10 @@ async def fetch_karirhub_id_jobs(
                 list_calls.append(
                     _get_json(client, sem, KARIRHUB_LIST_URL, {"limit": page_size, "page": p, "keyword": kw})
                 )
+        for kw in industry_keywords:
+            list_calls.append(
+                _get_json(client, sem, KARIRHUB_LIST_URL, {"limit": page_size, "page": 1, "keyword": kw})
+            )
         pages = await asyncio.gather(*list_calls)
 
         candidates: dict[str, dict[str, Any]] = {}
