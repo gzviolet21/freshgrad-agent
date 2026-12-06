@@ -535,6 +535,7 @@ async def fetch_all_live_ats_jobs(
         merge_board_queries,
     )
     from app.ingestion.active_jobs import fetch_active_jobs_id
+    from app.ingestion.campus_boards import fetch_cdc_uns_jobs
     from app.ingestion.fantastic_jobs import fetch_fantastic_jobs_id
     from app.ingestion.id_portals import (
         fetch_loker_id_jobs,
@@ -562,6 +563,7 @@ async def fetch_all_live_ats_jobs(
         fetch_loker_id_jobs(),
         fetch_lokerjogja_jobs(),
         fetch_wp_id_portal_jobs(),
+        fetch_cdc_uns_jobs(),
         fetch_workday_id_jobs(),
         fetch_smartrecruiters_id_jobs(),
     ]

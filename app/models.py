@@ -111,3 +111,5 @@ class TailoringResult(BaseModel):
     ats_keywords: list[str] = Field(default_factory=list)
     bullet_rewrites: list[str] = Field(default_factory=list)
     recruiter_dm: str = ""
+    email_subject: str = ""
+    email_body: str = ""

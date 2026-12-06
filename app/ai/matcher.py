@@ -616,34 +616,49 @@ def rank_jobs_for_user(
     return [item for item in scored if item[1] >= min_score][:top_k]
 
 
-def tailor_cv_and_dm(user: User, cv: UserCV, job: Job, ai: AIClient) -> TailoringResult:
-    """Generate ATS keywords, CV bullet rewrites, and a cold DM tailored to the job.
+def _fallback_application_email(
+    *,
+    lang: str,
+    name: str,
+    degree_phrase: str,
+    skills: str,
+    job: Job,
+    subj_hint: str,
+) -> tuple[str, str]:
+    if subj_hint:
+        subject = f"{subj_hint} - {name}" if name and name.lower() not in subj_hint.lower() and "[" not in subj_hint and "<" not in subj_hint else subj_hint
+    elif lang == "id":
+        subject = f"Lamaran {job.title} - {name}"
+    else:
+        subject = f"Application for {job.title} - {name}"
 
-    For ``user.language == 'id'`` the bullets and DM are in Bahasa Indonesia, and
-    the DM uses the formal register Indonesian HR expects (saya, Bapak/Ibu).
-    """
-    lang = lang_of(user)
-    if ai.is_live:
-        prompt = (
-            "You are a sharp career coach for fresh graduates in Southeast Asia. "
-            "Given the candidate's CV and the target full-time job, produce:\n"
-            "1. ats_keywords: 4-6 high-priority keywords from the JD to include in the CV\n"
-            "2. bullet_rewrites: 3 concise, metrics-oriented CV bullet suggestions tailored to this role\n"
-            f"3. recruiter_dm: {_DM_SPEC[lang]}\n\n"
-            f"CANDIDATE CV:\n{cv.raw_text[:5000]}\n\n"
-            f"TARGET JOB:\n{job.title} at {job.company} ({job.location})\n"
-            f"Recruiter: {job.recruiter_contact}\n"
-            f"Description:\n{job.description_text[:3000]}"
-            f"{_LANG_INSTRUCTIONS[lang]}"
+    if lang == "id":
+        body = (
+            f"Yth. Tim Rekrutmen {job.company},\n\n"
+            f"Saya {name}, {degree_phrase} dengan kemampuan di bidang {skills}. "
+            f"Bersama email ini saya mengajukan lamaran untuk posisi {job.title} ({job.location}).\n\n"
+            f"Terlampir CV terbaru saya sebagai bahan pertimbangan. Saya berharap dapat berdiskusi "
+            f"lebih lanjut mengenai kontribusi yang dapat saya berikan untuk tim {job.company}.\n\n"
+            f"Hormat saya,\n{name}"
         )
-        res = ai.generate_json(prompt, TailoringResult)
-        if res is not None and res.recruiter_dm:
-            return res
+    else:
+        body = (
+            f"Dear {job.company} Hiring Team,\n\n"
+            f"I am {name}, {degree_phrase} with hands-on experience in {skills}. "
+            f"Please find attached my resume for the {job.title} ({job.location}) opening.\n\n"
+            f"I would welcome the opportunity to discuss how my background aligns with your team's goals. "
+            f"Thank you for your time and consideration.\n\nBest regards,\n{name}"
+        )
+    return subject[:100], body
 
-    # Deterministic fallback when offline / no API key
-    cv_skills_lower = {s.lower() for s in cv.structured.skills}
-    missing = [s for s in job.skills_required if s.lower() not in cv_skills_lower][:5]
-    ats_keywords = missing or job.skills_required[:5] or ["Entry-Level", "Cross-Functional", "Problem Solving"]
+
+def tailor_cv_and_dm(user: User, cv: UserCV, job: Job, ai: AIClient) -> TailoringResult:
+    """Generate ATS keywords, CV bullet rewrites, cold DM, and ready-to-send email."""
+    from app.ai.id_extract import extract_email_subject_hint, extract_hr_email
+
+    lang = lang_of(user)
+    hr_email = job.recruiter_contact if "@" in (job.recruiter_contact or "") else extract_hr_email(job.description_text)
+    subj_hint = extract_email_subject_hint(job.description_text)
 
     skills = cv.structured.skills
     first_skill = skills[0] if skills else t(lang, "fb_skill_1")
@@ -651,6 +666,47 @@ def tailor_cv_and_dm(user: User, cv: UserCV, job: Job, ai: AIClient) -> Tailorin
     name = cv.structured.full_name or user.name or t(lang, "fb_name")
     degree = cv.structured.degree
     degree_phrase = t(lang, "fb_degree_phrase", degree=degree) if degree else t(lang, "fb_degree_phrase_empty")
+    skills_str = ", ".join(skills[:3]) or t(lang, "fb_domain")
+    fb_subj, fb_email_body = _fallback_application_email(
+        lang=lang,
+        name=name,
+        degree_phrase=degree_phrase,
+        skills=skills_str,
+        job=job,
+        subj_hint=subj_hint,
+    )
+
+    if ai.is_live:
+        email_rule = (
+            f"4. email_subject: concise email subject"
+            + (f" following the employer format '{subj_hint}'" if subj_hint else f" (e.g. '{fb_subj}')")
+            + "\n5. email_body: concise, polite 3-paragraph job application email ready to send with CV attached"
+        )
+        prompt = (
+            "You are a sharp career coach for fresh graduates in Southeast Asia. "
+            "Given the candidate's CV and the target full-time job, produce:\n"
+            "1. ats_keywords: 4-6 high-priority keywords from the JD to include in the CV\n"
+            "2. bullet_rewrites: 3 concise, metrics-oriented CV bullet suggestions tailored to this role\n"
+            f"3. recruiter_dm: {_DM_SPEC[lang]}\n"
+            f"{email_rule}\n\n"
+            f"CANDIDATE CV:\n{cv.raw_text[:5000]}\n\n"
+            f"TARGET JOB:\n{job.title} at {job.company} ({job.location})\n"
+            f"Recruiter/HR Email: {hr_email or job.recruiter_contact}\n"
+            f"Description:\n{job.description_text[:3000]}"
+            f"{_LANG_INSTRUCTIONS[lang]}"
+        )
+        res = ai.generate_json(prompt, TailoringResult)
+        if res is not None and res.recruiter_dm:
+            if not res.email_subject:
+                res.email_subject = fb_subj
+            if not res.email_body:
+                res.email_body = fb_email_body
+            return res
+
+    # Deterministic fallback when offline / no API key
+    cv_skills_lower = {s.lower() for s in cv.structured.skills}
+    missing = [s for s in job.skills_required if s.lower() not in cv_skills_lower][:5]
+    ats_keywords = missing or job.skills_required[:5] or ["Entry-Level", "Cross-Functional", "Problem Solving"]
 
     bullets = [
         t(lang, "fb_bullet_1", skill_1=first_skill, skill_2=second_skill, title=job.title),
@@ -663,8 +719,14 @@ def tailor_cv_and_dm(user: User, cv: UserCV, job: Job, ai: AIClient) -> Tailorin
         company=job.company,
         name=name,
         degree_phrase=degree_phrase,
-        skills=", ".join(skills[:3]) or t(lang, "fb_domain"),
+        skills=skills_str,
         title=job.title,
         location=job.location,
     )
-    return TailoringResult(ats_keywords=ats_keywords, bullet_rewrites=bullets, recruiter_dm=dm)
+    return TailoringResult(
+        ats_keywords=ats_keywords,
+        bullet_rewrites=bullets,
+        recruiter_dm=dm,
+        email_subject=fb_subj,
+        email_body=fb_email_body,
+    )

@@ -161,12 +161,28 @@ def format_reminder_html(job: Job, apply_link: str, lang: Lang = DEFAULT_LANG) -
 
 
 def format_tailoring_html(job: Job, result: TailoringResult, lang: Lang = DEFAULT_LANG) -> str:
+    from app.ai.id_extract import extract_hr_email
+
     kw = ", ".join(result.ats_keywords[:6])
     bullets = "\n".join(f"• {escape(b)}" for b in result.bullet_rewrites[:3])
-    return (
-        f"{t(lang, 'tailor_title', title=escape(job.title), company=escape(job.company))}\n\n"
-        f"{t(lang, 'tailor_keywords')}\n<code>{escape(kw)}</code>\n\n"
-        f"{t(lang, 'tailor_bullets')}\n{bullets}\n\n"
-        f"{t(lang, 'tailor_dm')}\n"
-        f"<i>{escape(result.recruiter_dm)}</i>"
-    )
+    parts = [
+        f"{t(lang, 'tailor_title', title=escape(job.title), company=escape(job.company))}\n",
+        f"{t(lang, 'tailor_keywords')}\n<code>{escape(kw)}</code>\n",
+        f"{t(lang, 'tailor_bullets')}\n{bullets}\n",
+        f"{t(lang, 'tailor_dm')}\n<i>{escape(result.recruiter_dm)}</i>",
+    ]
+    if result.email_subject or result.email_body:
+        hr_email = (
+            job.recruiter_contact.strip()
+            if "@" in (job.recruiter_contact or "")
+            else extract_hr_email(job.description_text)
+        )
+        email_lines = ["", t(lang, "tailor_email")]
+        if hr_email:
+            email_lines.append(f"To: <code>{escape(hr_email)}</code>")
+        if result.email_subject:
+            email_lines.append(f"Subject: <code>{escape(result.email_subject)}</code>")
+        if result.email_body:
+            email_lines.append(f"<i>{escape(result.email_body)}</i>")
+        parts.append("\n".join(email_lines))
+    return "\n".join(parts)

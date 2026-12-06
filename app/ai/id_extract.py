@@ -207,10 +207,63 @@ def extract_deadline(text: str, now: Optional[datetime] = None) -> Optional[date
 
 
 def fill_salary_and_deadline(job: Job, now: Optional[datetime] = None) -> Job:
-    """Populate missing ``salary_text`` / ``deadline_at`` from the description; never overwrites."""
+    """Populate missing ``salary_text``, ``deadline_at``, and HR email from the JD."""
     text = job.description_text or ""
     if not job.salary_text:
         job.salary_text = extract_salary_text(text)
     if job.deadline_at is None:
         job.deadline_at = extract_deadline(text, now=now)
+    if not job.recruiter_contact:
+        email = extract_hr_email(text)
+        if email:
+            job.recruiter_contact = email
     return job
+
+
+# --------------------------------------------------------------------------- HR email & subject
+
+
+_EMAIL_RE = re.compile(r"\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
+_IGNORED_EMAIL_PREFIXES = ("noreply", "no-reply", "donotreply", "mailer-daemon", "support", "privacy", "abuse")
+_IGNORED_EMAIL_DOMAINS = {"example.com", "sentry.io", "w3.org", "schema.org", "unit.uns.ac.id"}
+_HR_EMAIL_HINTS = (
+    "hr", "hrd", "recruit", "career", "karir", "talent", "people", "jobs", "hiring", "hc", "personalia",
+)
+_SUBJECT_HINT_RE = re.compile(
+    r"(?:dengan\s+subje[ck]t?|subje[ck]t?)\s*(?:email)?\s*[:\-]\s*[\"“']?([^\n\"”'<>]{3,80})",
+    re.IGNORECASE,
+)
+
+
+def extract_hr_email(text: str) -> str:
+    """Find an HR/recruitment email address in JD prose, preferring HR-specific inboxes."""
+    if not text:
+        return ""
+    candidates: list[str] = []
+    for m in _EMAIL_RE.finditer(text):
+        email = m.group(1).strip().rstrip(".,;:)")
+        local, _, domain = email.lower().partition("@")
+        if any(local.startswith(p) for p in _IGNORED_EMAIL_PREFIXES):
+            continue
+        if domain in _IGNORED_EMAIL_DOMAINS:
+            continue
+        if email not in candidates:
+            candidates.append(email)
+    if not candidates:
+        return ""
+    for email in candidates:
+        local = email.lower().partition("@")[0]
+        if any(h in local for h in _HR_EMAIL_HINTS):
+            return email
+    return candidates[0]
+
+
+def extract_email_subject_hint(text: str) -> str:
+    """Extract an employer-requested email subject format (e.g. ``Subjek: HR_Nama``)."""
+    if not text:
+        return ""
+    m = _SUBJECT_HINT_RE.search(text)
+    if not m:
+        return ""
+    hint = m.group(1).strip().rstrip(".,;:!?\"”'")
+    return hint[:80].strip()

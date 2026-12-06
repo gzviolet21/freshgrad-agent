@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 from html import escape
 from pathlib import Path
@@ -17,6 +18,7 @@ from telegram.ext import (
 )
 
 from app.ai.client import AIClient
+from app.ai.cv_pdf import build_tailored_cv_pdf
 from app.ai.cv_parser import MAX_CV_BYTES, SUPPORTED_EXTS, CVValidationError, embed_cv, parse_cv_upload
 from app.ai.matcher import (
     SALES_DEALBREAKER_KEYWORDS,
@@ -171,6 +173,12 @@ def _language_keyboard(current: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
                 for code in SUPPORTED_LANGS
             ]
         ]
+    )
+
+
+def _tailor_keyboard(job_id: int, lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [[InlineKeyboardButton(t(lang, "btn_cv_pdf"), callback_data=f"cv_pdf:{job_id}")]]
     )
 
 
@@ -672,7 +680,36 @@ class TelegramBotService:
                     await wait_msg.edit_text(
                         format_tailoring_html(job, result, lang),
                         parse_mode=ParseMode.HTML,
+                        reply_markup=_tailor_keyboard(job_id, lang),
                     )
+                finally:
+                    tailoring_users.discard(user.id)
+            elif action == "cv_pdf":
+                cv = self.db.get_user_cv(user.id)
+                if not cv:
+                    await query.message.reply_text(t(lang, "upload_cv_first"))
+                    return
+                tailoring_users: set[int] = getattr(self, "_tailoring_users", None)
+                if tailoring_users is None:
+                    tailoring_users = set()
+                    self._tailoring_users = tailoring_users
+                if user.id in tailoring_users:
+                    return
+                tailoring_users.add(user.id)
+                try:
+                    wait_msg = await query.message.reply_text(t(lang, "cv_pdf_wait"))
+                    result = await asyncio.to_thread(tailor_cv_and_dm, user, cv, job, self.ai)
+                    filename, pdf_bytes = await asyncio.to_thread(build_tailored_cv_pdf, user, cv, job, result)
+                    await query.message.reply_document(
+                        document=io.BytesIO(pdf_bytes),
+                        filename=filename,
+                        caption=t(lang, "cv_pdf_caption", title=title, company=company),
+                        parse_mode=ParseMode.HTML,
+                    )
+                    try:
+                        await wait_msg.delete()
+                    except Exception:
+                        pass
                 finally:
                     tailoring_users.discard(user.id)
             elif action == "more":
