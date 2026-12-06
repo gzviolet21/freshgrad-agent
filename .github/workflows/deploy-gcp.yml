@@ -16,8 +16,8 @@ jobs:
     name: Deploy to GCP VM
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
-    # Lock wait (up to 10 min while a cron run finishes) + build (5 min) + health wait (4 min).
-    timeout-minutes: 25
+    # Lock wait (up to 20 min while a cron run finishes) + build (15 min) + health wait (4 min).
+    timeout-minutes: 45
     steps:
       - name: Deploy over SSH
         id: ssh_deploy
@@ -56,10 +56,10 @@ jobs:
           # it instead of killing it (a kill mid-`compose up` can leave a half deploy).
           # Fetch only while holding the lock: two concurrent `git fetch` runs make one
           # fail with "fetching ref refs/remotes/origin/main failed: incorrect old value".
-          flock -w 600 "$LOCK" git fetch -q origin main
+          flock -w 1200 "$LOCK" git fetch -q origin main
           # Run the deploy script from origin/main, not the (possibly stale) checkout.
           git show origin/main:deploy/gcp/auto_deploy.sh > /tmp/sharelok_auto_deploy_new.sh
-          if ! SHARELOK_WAIT_LOCK=1 SHARELOK_LOCK_WAIT_SECONDS=600 SHARELOK_FORCE_RETRY=1 SHARELOK_ECHO_LOG=1 \
+          if ! SHARELOK_WAIT_LOCK=1 SHARELOK_LOCK_WAIT_SECONDS=1200 SHARELOK_FORCE_RETRY=1 SHARELOK_ECHO_LOG=1 \
               bash /tmp/sharelok_auto_deploy_new.sh; then
             echo "--- Tail of ~/sharelok-deploy.log ---"
             tail -n 30 ~/sharelok-deploy.log || true

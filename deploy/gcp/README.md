@@ -146,7 +146,7 @@ Open **GitHub Repo → Settings → Secrets and variables → Actions → New re
 | `GCP_SSH_KEY` | Full contents of private key `sharelok_gcp_deploy` |
 | `GCP_PUBLIC_URL` *(optional)* | `https://<your-ip-with-dashes>.sslip.io` |
 
-From then on, every push to `main` passes CI (`pytest` + `node --check`) and automatically runs `auto_deploy.sh` on the VM and probes `/health` + `/static/logo.jpg`. The cron poller and Actions share one lock: Actions waits (up to 10 min) for a cron run to finish instead of killing it, and fetches only while holding the lock. Whichever path gets there first deploys; the other sees "nothing to deploy" and the health check verifies the commit that is live.
+From then on, every push to `main` passes CI (`pytest` + `node --check`) and automatically runs `auto_deploy.sh` on the VM and probes `/health` + `/static/logo.jpg`. The cron poller and Actions share one lock: Actions waits (up to 20 min) for a cron run to finish instead of killing it, and fetches only while holding the lock. Whichever path gets there first deploys; the other sees "nothing to deploy" and the health check verifies the commit that is live.
 
 ### Immediate 1-Line Sync Inside GCP Browser SSH
 ```bash
