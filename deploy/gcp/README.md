@@ -52,7 +52,11 @@ PUBLIC_BASE_URL=https://<your-ip-with-dashes>.sslip.io
 DATABASE_PATH=/data/freshgrad.db
 ```
 
-Save (`Ctrl+O`, `Enter`, `Ctrl+X`).
+Save (`Ctrl+O`, `Enter`, `Ctrl+X`), then make it readable by you only:
+
+```bash
+chmod 600 ~/freshgrad-agent/.env
+```
 
 ---
 
@@ -71,14 +75,47 @@ curl https://<your-ip-with-dashes>.sslip.io/health
 
 ---
 
-## Updating ShareLok Later (1 Command)
-Whenever you push new commits to `main` (from Antigravity or Claude Code):
+## Updating ShareLok Later
+
+### Automatic (recommended)
+Run once: `bash ~/freshgrad-agent/deploy/gcp/install_auto_deploy.sh`. Every 2 minutes it checks `origin/main`, and for a new commit it:
+
+1. builds the commit as image `sharelok-app:<sha>` from a clean export (the checkout isn't touched yet),
+2. runs the test suite inside that image (offline, no `.env`),
+3. moves the checkout forward and starts the new image, waiting for the `/health` healthcheck,
+4. if the new container never gets healthy, starts the previous image again and moves the checkout back.
+
+A failed build, test run or healthcheck leaves the old version running and is retried after 30 minutes (or as soon as a newer commit lands). The last 3 images are kept for rollback. It also installs a daily 03:00 UTC SQLite backup to `~/sharelok-backups` (7 days, owner-only files).
 
 ```bash
-cd ~/freshgrad-agent && git pull origin main && cd deploy/gcp && sudo -E docker compose up -d --build
+tail -n 30 ~/sharelok-deploy.log      # deploy history, test output, rollbacks
+```
+
+### Manual
+`APP_DOMAIN` must be set on every `docker compose up`, or Caddy falls back to plain HTTP on `:80` and HTTPS breaks. This reads it from `PUBLIC_BASE_URL` in `.env`:
+
+```bash
+cd ~/freshgrad-agent && git pull --ff-only origin main
+APP_DOMAIN="$(grep '^PUBLIC_BASE_URL=' .env | tail -n 1 | cut -d= -f2- | tr -d "\"'" | sed -E 's#^https?://##; s#/.*$##')"
+cd deploy/gcp && APP_DOMAIN="$APP_DOMAIN" docker compose up -d --build --wait
+```
+
+### Manual rollback
+```bash
+docker images sharelok-app                 # pick a previous <tag>
+cd ~/freshgrad-agent/deploy/gcp
+APP_DOMAIN=<your-ip-with-dashes>.sslip.io SHARELOK_TAG=<tag> docker compose up -d --no-build --wait
+```
+
+### One-time permission fix for VMs set up before Dec 2026
+```bash
+chmod 600 ~/freshgrad-agent/.env
+chmod 700 ~/sharelok-backups && chmod 600 ~/sharelok-backups/*.db
+sudo chown root:root /var/lib/freshgrad && sudo chmod 700 /var/lib/freshgrad
+bash ~/freshgrad-agent/deploy/gcp/install_auto_deploy.sh   # re-installs the backup cron with docker cp
 ```
 
 Check live logs anytime:
 ```bash
-sudo docker logs -f sharelok-app --tail 100
+docker logs -f sharelok-app --tail 100
 ```

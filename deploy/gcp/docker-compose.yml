@@ -1,5 +1,8 @@
 services:
   app:
+    # auto_deploy.sh builds and tests sharelok-app:<sha>, then starts it via SHARELOK_TAG.
+    # A plain `docker compose up -d --build` builds and runs sharelok-app:latest.
+    image: sharelok-app:${SHARELOK_TAG:-latest}
     build:
       context: ../..
       dockerfile: Dockerfile
