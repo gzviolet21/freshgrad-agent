@@ -75,11 +75,14 @@ _MAX_YOE = 2
 # Karirhub city names look like "KOTA ADM. JAKARTA TIMUR", "KAB. BEKASI", "KOTA DEPOK".
 _JABODETABEK_CITIES = ("JAKARTA", "BOGOR", "DEPOK", "TANGERANG", "BEKASI")
 _MAJOR_ID_CITIES = (
-    "BANDUNG", "CIMAHI", "KARAWANG", "PURWAKARTA", "SERANG", "CILEGON",
-    "SURABAYA", "SIDOARJO", "GRESIK", "MALANG", "SEMARANG",
+    "BANDUNG", "CIMAHI", "CIREBON", "KARAWANG", "PURWAKARTA", "SERANG", "CILEGON",
+    "SURABAYA", "SIDOARJO", "GRESIK", "PASURUAN", "KEDIRI", "JEMBER", "MALANG",
+    "SEMARANG", "SALATIGA", "KUDUS", "TEGAL", "PURWOKERTO",
     "YOGYAKARTA", "SLEMAN", "BANTUL", "KULON PROGO", "GUNUNGKIDUL",
     "SURAKARTA", "SOLO", "SUKOHARJO", "KARANGANYAR", "BOYOLALI", "KLATEN", "SRAGEN", "WONOGIRI",
-    "MEDAN", "MAKASSAR", "DENPASAR", "BADUNG", "BATAM", "PALEMBANG", "BALIKPAPAN",
+    "MEDAN", "PEKANBARU", "PADANG", "LAMPUNG", "MAKASSAR", "MANADO",
+    "DENPASAR", "BADUNG", "MATARAM", "LOMBOK", "BATAM", "PALEMBANG",
+    "BALIKPAPAN", "SAMARINDA", "BANJARMASIN", "PONTIANAK",
 )
 DEFAULT_KARIRHUB_REGION_KEYWORDS: tuple[str, ...] = (
     "Yogyakarta",
@@ -87,6 +90,14 @@ DEFAULT_KARIRHUB_REGION_KEYWORDS: tuple[str, ...] = (
     "Solo",
     "Sleman",
     "Sukoharjo",
+    "Bandung",
+    "Surabaya",
+    "Semarang",
+    "Medan",
+    "Makassar",
+    "Balikpapan",
+    "Denpasar",
+    "Batam",
 )
 
 # Manual / frontline roles that Karirhub is full of but which don't match a D3/S1 CV.

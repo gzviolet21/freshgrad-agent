@@ -44,14 +44,25 @@ LOKER_ID_BASE = "https://www.loker.id"
 LOKERJOGJA_BASE = "https://www.lokerjogja.id"
 DISNAKERJA_WP_URL = "https://www.disnakerja.com/wp-json/wp/v2/posts"
 LOKERBUMN_WP_URL = "https://www.lokerbumn.com/wp-json/wp/v2/posts"
+BURSAKERJA_WP_URL = "https://bursakerjadepnaker.com/wp-json/wp/v2/posts"
 
 DEFAULT_LOKER_ID_CITIES: tuple[str, ...] = (
     "jakarta",
     "bekasi",
     "tangerang",
+    "bogor",
+    "depok",
     "yogyakarta",
     "surakarta",
     "semarang",
+    "surabaya",
+    "malang",
+    "medan",
+    "palembang",
+    "batam",
+    "denpasar",
+    "makassar",
+    "balikpapan",
 )
 
 # Manual / frontline / domestic roles that clutter regional Indonesian boards for D3/S1 fresh grads.
@@ -77,9 +88,11 @@ _NON_JOB_WP_RE = re.compile(
 )
 _KNOWN_ID_CITIES_RE = re.compile(
     r"\b(jakarta(?:\s+(?:selatan|pusat|barat|timur|utara))?|jabodetabek|bogor|depok|tangerang|bekasi|"
-    r"cikarang|karawang|cilegon|serang|bandung|surabaya|sidoarjo|gresik|semarang|"
+    r"cikarang|karawang|cilegon|serang|bandung|cimahi|cirebon|surabaya|sidoarjo|gresik|pasuruan|kediri|jember|"
+    r"semarang|salatiga|kudus|purwokerto|tegal|"
     r"yogyakarta|jogja|sleman|bantul|surakarta|solo|sukoharjo|karanganyar|boyolali|klaten|"
-    r"malang|medan|makassar|balikpapan|palembang|batam|bali|denpasar)\b",
+    r"malang|medan|pekanbaru|padang|lampung|makassar|manado|balikpapan|samarinda|banjarmasin|pontianak|"
+    r"palembang|batam|bali|denpasar|lombok|mataram)\b",
     re.I,
 )
 
@@ -277,7 +290,7 @@ async def fetch_loker_id_jobs(
     cities: Iterable[str] = DEFAULT_LOKER_ID_CITIES,
     *,
     max_pages: int = 2,
-    max_details_per_city: int = 16,
+    max_details_per_city: int = 12,
     timeout: float = 10.0,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> list[Job]:
@@ -498,6 +511,7 @@ async def fetch_wp_id_portal_jobs(
     portals = (
         ("disnakerja:id", DISNAKERJA_WP_URL),
         ("lokerbumn:id", LOKERBUMN_WP_URL),
+        ("bursakerja:id", BURSAKERJA_WP_URL),
     )
     now = datetime.now(timezone.utc)
     jobs: list[Job] = []

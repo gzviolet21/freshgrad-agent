@@ -199,3 +199,21 @@ def test_different_hr_specialties_rank_distinct_jobs_first() -> None:
 
     assert top_ta[0][0].external_id == "hr-ta-job"
     assert top_pay[0][0].external_id == "hr-pay-job"
+
+
+def test_expanded_regional_coverage_and_verified_enterprise_boards() -> None:
+    from app.ingestion.ats import DEFAULT_GREENHOUSE_BOARDS, DEFAULT_LEVER_BOARDS
+    from app.ingestion.source_utils import is_indonesia_location
+    from app.ingestion.workday import DEFAULT_WORKDAY_BOARDS
+
+    for city in ("Makassar", "Balikpapan", "Pekanbaru", "Lombok", "Manado", "Cirebon"):
+        assert is_indonesia_location(city), f"Expected Indonesia location match for {city}"
+
+    wd_slugs = {b.slug for b in DEFAULT_WORKDAY_BOARDS}
+    assert {"citi", "pwc", "novartis", "astrazeneca", "roche", "maersk"}.issubset(wd_slugs)
+
+    gh_slugs = {slug for slug, _ in DEFAULT_GREENHOUSE_BOARDS}
+    assert {"flip", "kargo", "xendit"}.issubset(gh_slugs)
+
+    lv_slugs = {slug for slug, _ in DEFAULT_LEVER_BOARDS}
+    assert {"ninjavan", "lalamove"}.issubset(lv_slugs)
