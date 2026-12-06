@@ -9,9 +9,13 @@ DEPLOY_SCRIPT="$REPO_DIR/deploy/gcp/auto_deploy.sh"
 BACKUP_DIR="$HOME/sharelok-backups"
 
 mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
 chmod +x "$DEPLOY_SCRIPT"
+[ -f "$REPO_DIR/.env" ] && chmod 600 "$REPO_DIR/.env"
 
-BACKUP_CMD="docker exec sharelok-app python -c \"import sqlite3,datetime; s=sqlite3.connect('/data/freshgrad.db'); d=sqlite3.connect('/data/backup.db'); s.backup(d); d.close(); s.close()\" && cp /var/lib/freshgrad/backup.db \"$BACKUP_DIR/freshgrad-\$(date -u +\%Y\%m\%d).db\" && find \"$BACKUP_DIR\" -name 'freshgrad-*.db' -mtime +7 -delete"
+# Backups hold users' CVs: write them with owner-only permissions (umask 077), and copy
+# them out with `docker cp` so the host data dir can stay root-only (chmod 700).
+BACKUP_CMD="umask 077 && docker exec sharelok-app python -c \"import sqlite3; s=sqlite3.connect('/data/freshgrad.db'); d=sqlite3.connect('/data/backup.db'); s.backup(d); d.close(); s.close()\" && docker cp sharelok-app:/data/backup.db \"$BACKUP_DIR/freshgrad-\$(date -u +\%Y\%m\%d).db\" && chmod 600 \"$BACKUP_DIR\"/freshgrad-*.db && docker exec sharelok-app rm -f /data/backup.db && find \"$BACKUP_DIR\" -name 'freshgrad-*.db' -mtime +7 -delete"
 
 if command -v crontab >/dev/null 2>&1; then
   EXISTING="$(crontab -l 2>/dev/null || true)"

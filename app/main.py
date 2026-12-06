@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
+from typing import Optional
 
 import uvicorn
 
@@ -22,11 +24,44 @@ logging.getLogger("httpx2").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 
-async def _periodic_loop(interval_hours: int, name: str, coro_fn) -> None:
+_MIN_STARTUP_DELAY_SECONDS = 60
+
+
+def seconds_until_due(
+    last_run: Optional[datetime],
+    interval_hours: float,
+    now: Optional[datetime] = None,
+) -> float:
+    """Seconds to wait before a periodic task's next run, given when it last ran.
+
+    The schedule is anchored on the last run stored in the DB, so restarts and
+    auto-deploys don't push a 24h digest back by another 24h each time.
+    Overdue tasks wait a short startup delay instead of firing mid-boot.
+    """
+    interval_seconds = max(60.0, interval_hours * 3600)
+    if last_run is None:
+        return interval_seconds
+    ref = now or datetime.now(timezone.utc)
+    if last_run.tzinfo is None:
+        last_run = last_run.replace(tzinfo=timezone.utc)
+    remaining = interval_seconds - (ref - last_run).total_seconds()
+    return max(float(_MIN_STARTUP_DELAY_SECONDS), remaining)
+
+
+async def _periodic_loop(db: Database, interval_hours: int, name: str, coro_fn) -> None:
     interval_seconds = max(60, interval_hours * 3600)
+    last_run = db.get_task_last_run(name)
+    if last_run is None:
+        # First boot with this table: start the clock now instead of firing at once
+        # (e.g. sending every user a digest right after a deploy).
+        db.mark_task_run(name)
+    delay = seconds_until_due(last_run, interval_hours)
     while True:
-        await asyncio.sleep(interval_seconds)
+        await asyncio.sleep(delay)
+        delay = interval_seconds
         try:
+            # Mark before running so a crash or restart mid-run can't resend.
+            db.mark_task_run(name)
             logger.info("Running scheduled task: %s", name)
             await coro_fn()
         except asyncio.CancelledError:
@@ -91,6 +126,7 @@ async def run_all() -> None:
         tasks.append(
             asyncio.create_task(
                 _periodic_loop(
+                    db,
                     settings.ingest_interval_hours,
                     "live_ats_ingestion_and_alerts",
                     _ingest_and_alert,
@@ -100,6 +136,7 @@ async def run_all() -> None:
         tasks.append(
             asyncio.create_task(
                 _periodic_loop(
+                    db,
                     settings.digest_interval_hours,
                     "daily_match_digest",
                     bot_service.send_daily_digests,
@@ -109,6 +146,7 @@ async def run_all() -> None:
         tasks.append(
             asyncio.create_task(
                 _periodic_loop(
+                    db,
                     settings.reminder_interval_hours,
                     "deadline_reminders",
                     bot_service.send_due_reminders,

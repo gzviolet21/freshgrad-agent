@@ -155,6 +155,13 @@ class Database:
                     last_run_at TEXT NOT NULL
                 );
 
+                -- Last run of each periodic job (digest, reminders, ingestion), so a
+                -- container restart or auto-deploy doesn't reset its schedule.
+                CREATE TABLE IF NOT EXISTS scheduled_task_runs (
+                    task_name TEXT PRIMARY KEY,
+                    last_run_at TEXT NOT NULL
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_jobs_fresh_grad ON jobs(is_fresh_grad, max_yoe);
                 CREATE INDEX IF NOT EXISTS idx_jobs_short_code ON jobs(short_code);
                 CREATE INDEX IF NOT EXISTS idx_matches_user_status ON matches(user_id, status);
@@ -657,6 +664,24 @@ class Database:
                 "INSERT INTO source_runs (source_prefix, last_run_at) VALUES (?, ?) "
                 "ON CONFLICT(source_prefix) DO UPDATE SET last_run_at = excluded.last_run_at",
                 (source_prefix, _to_iso(when or _utcnow())),
+            )
+
+    def get_task_last_run(self, task_name: str) -> Optional[datetime]:
+        """When a periodic task last ran, or None if it never has."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT last_run_at FROM scheduled_task_runs WHERE task_name = ?",
+                (task_name,),
+            ).fetchone()
+        return _from_iso(row[0]) if row and row[0] else None
+
+    def mark_task_run(self, task_name: str, when: Optional[datetime] = None) -> None:
+        """Record that a periodic task ran (schedule anchor that survives restarts)."""
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO scheduled_task_runs (task_name, last_run_at) VALUES (?, ?) "
+                "ON CONFLICT(task_name) DO UPDATE SET last_run_at = excluded.last_run_at",
+                (task_name, _to_iso(when or _utcnow())),
             )
 
     def get_cached_embeddings(

@@ -26,8 +26,10 @@ fi
 
 # 3. Persistent SQLite data directory
 echo "[3/4] Preparing persistent data directory /var/lib/freshgrad..."
+# The app container runs as root, so the host dir can be root-only. It holds users' CVs.
 sudo mkdir -p /var/lib/freshgrad
-sudo chmod 777 /var/lib/freshgrad
+sudo chown root:root /var/lib/freshgrad
+sudo chmod 700 /var/lib/freshgrad
 
 # 4. Clone or update repo
 REPO_DIR="$HOME/freshgrad-agent"
@@ -46,7 +48,7 @@ echo ""
 echo "=== Bootstrap Complete! ==="
 echo "Next steps:"
 echo "  1. Create $REPO_DIR/.env (copy your variables from Railway):"
-echo "       nano $REPO_DIR/.env"
+echo "       nano $REPO_DIR/.env && chmod 600 $REPO_DIR/.env"
 echo "     Set PUBLIC_BASE_URL=https://${SSLIP_DOMAIN}"
 echo ""
 echo "  2. Launch ShareLok with automatic HTTPS:"
