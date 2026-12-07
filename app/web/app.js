@@ -284,6 +284,7 @@ const state = {
   savedCount: 0,
   currentJob: null,
   jobQueue: [],
+  actedIds: new Set(),
   lastSwiped: null,
   savedItems: [],
   chatHistory: [],
@@ -1106,6 +1107,7 @@ function renderAll() {
 function resetDeckCache() {
   state.currentJob = null;
   state.jobQueue = [];
+  state.actedIds = new Set();
   state.lastSwiped = null;
 }
 
@@ -1118,27 +1120,31 @@ async function prefetchDeck(replaceCurrent = false) {
     renderLoker();
   }
   try {
-    const excludeIds = [];
-    if (!replaceCurrent && state.currentJob?.id) excludeIds.push(state.currentJob.id);
+    const excludeSet = new Set(state.actedIds || []);
+    if (!replaceCurrent && state.currentJob?.id) excludeSet.add(state.currentJob.id);
     (state.jobQueue || []).forEach((j) => {
-      if (j?.id) excludeIds.push(j.id);
+      if (j?.id) excludeSet.add(j.id);
     });
     const res = await api("/api/web/match/batch", {
       method: "POST",
       body: JSON.stringify({
         limit: 3,
-        exclude_ids: excludeIds,
+        exclude_ids: Array.from(excludeSet),
         mark_first_sent: replaceCurrent || !state.currentJob,
       }),
     });
-    const batch = res.jobs || [];
+    const batch = (res.jobs || []).filter((j) => j?.id && !state.actedIds.has(j.id));
     if (replaceCurrent || !state.currentJob) {
       state.currentJob = batch[0] || null;
       state.jobQueue = batch.slice(1);
     } else {
-      const seen = new Set(excludeIds);
+      const seen = new Set(excludeSet);
+      if (state.currentJob?.id) seen.add(state.currentJob.id);
+      (state.jobQueue || []).forEach((j) => {
+        if (j?.id) seen.add(j.id);
+      });
       batch.forEach((j) => {
-        if (j?.id && !seen.has(j.id)) {
+        if (j?.id && !seen.has(j.id) && !state.actedIds.has(j.id)) {
           state.jobQueue.push(j);
           seen.add(j.id);
         }
@@ -1160,6 +1166,8 @@ async function completeSwipe(job, action, keepIfSaveButton = false, reason = nul
     return;
   }
 
+  state.actedIds.add(job.id);
+  state.jobQueue = (state.jobQueue || []).filter((j) => j?.id !== job.id);
   state.lastSwiped = { job, action };
   if (state.jobQueue.length > 0) {
     state.currentJob = state.jobQueue.shift();
@@ -1192,6 +1200,7 @@ async function undoLastSwipe() {
   const prev = state.lastSwiped;
   if (!prev) return;
   state.lastSwiped = null;
+  state.actedIds.delete(prev.job.id);
   if (state.currentJob) {
     state.jobQueue.unshift(state.currentJob);
   }

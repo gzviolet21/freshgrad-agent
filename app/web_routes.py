@@ -640,6 +640,8 @@ def register_web_routes(
         if updated is None:
             raw_score = body.score if body.score is not None else 0.75
             db.create_match(user.id, job_id, raw_score, body.fit_reasons or [])
+            if status != "sent":
+                db.update_match_status(user.id, job_id, status)
             db.update_match_status(user.id, job_id, status)
 
         learned_keyword = ""

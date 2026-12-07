@@ -315,3 +315,36 @@ def test_health_degraded_when_poller_stale(tmp_path) -> None:
     assert "telegram_poller_stale" in health["problems"]
     assert health["telegram_poller_running"] is True
     assert health["telegram_last_poll_age_seconds"] == 900.0
+
+
+def test_dismiss_uncreated_queued_job_persists_dismissed(tmp_path) -> None:
+    """Dismissing a queued batch job (no prior match row) must save status='dismissed', not 'sent'."""
+    client, db = _make_web_client(tmp_path)
+    from app.models import Job
+
+    job, _ = db.upsert_job(
+        Job(
+            external_id="queued-skip-1",
+            source="kalibrr:id",
+            title="Junior Operations Analyst",
+            company="PT Cepat",
+            location="Jakarta",
+            country="Indonesia",
+            apply_url="https://example.com/queued-skip-1",
+        )
+    )
+    assert job.id is not None
+
+    boot = client.get("/api/web/me")
+    assert boot.status_code == 200
+
+    res = client.post(
+        f"/api/web/matches/{job.id}/action",
+        json={"action": "dismiss", "reason": "location", "score": 0.81, "fit_reasons": ["Fit"]},
+    )
+    assert res.status_code == 200
+    assert res.json()["status"] == "dismissed"
+
+    me_after = client.get("/api/web/me").json()
+    assert me_after["last_job"] is None
+
