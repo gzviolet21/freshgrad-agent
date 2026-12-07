@@ -11,6 +11,7 @@ from app.ai.client import AIClient
 from app.channels.telegram_bot import TelegramBotService
 from app.config import get_settings
 from app.db import Database
+from app.ingestion.apply_backfill import PROMOTER_URL_NEEDLES, backfill_direct_apply_links
 from app.ingestion.pipeline import run_ingestion
 from app.server import create_app
 
@@ -161,6 +162,20 @@ async def run_all() -> None:
             )
         )
     )
+
+    async def _startup_apply_backfill() -> None:
+        try:
+            await asyncio.sleep(15)
+            if db.list_unchecked_promoter_jobs(PROMOTER_URL_NEEDLES, limit=1):
+                res = await backfill_direct_apply_links(db)
+                if res:
+                    logger.info("Startup apply-link backfill finished: %s", res)
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            logger.warning("Startup apply-link backfill failed: %s", exc)
+
+    tasks.append(asyncio.create_task(_startup_apply_backfill()))
 
     try:
         await server.serve()

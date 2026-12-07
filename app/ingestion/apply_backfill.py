@@ -159,7 +159,7 @@ async def resolve_job(client: httpx.AsyncClient, job: Job, *, delay: float = 0.3
 async def backfill_direct_apply_links(
     db: Database,
     *,
-    limit: int = 60,
+    limit: int = 150,
     concurrency: int = 2,
     delay: float = 0.5,
     timeout: float = 12.0,

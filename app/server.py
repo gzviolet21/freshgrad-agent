@@ -15,6 +15,7 @@ from app.ai.client import AIClient
 from app.channels.whatsapp_bot import WhatsAppBotService, verify_meta_signature
 from app.config import Settings, get_settings
 from app.db import Database
+from app.ingestion.apply_backfill import backfill_direct_apply_links
 from app.ingestion.pipeline import ingest_jobs, run_ingestion
 from app.models import Job
 from app.web_routes import register_web_routes
@@ -232,6 +233,13 @@ def create_app(
             "by_country": summary.by_country,
             "by_source": summary.by_source,
         }
+
+    @app.post("/api/ingest/backfill-links", dependencies=[Depends(require_admin)])
+    async def trigger_backfill_links(
+        limit: int = Query(default=150, ge=1, le=500),
+    ) -> dict[str, int]:
+        """Resolve direct employer apply links for unchecked promoter-sourced jobs."""
+        return await backfill_direct_apply_links(database, limit=limit)
 
     @app.get("/webhook/whatsapp")
     async def whatsapp_verify(

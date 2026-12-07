@@ -56,6 +56,8 @@ const I18N = {
     undo_btn: "Undo",
     btn_apply: "Buka Portal Lowongan",
     bar_portal: "Portal",
+    bar_apply: "Lamar",
+    bar_email: "Email HR",
     btn_tailor: "Siapkan CV & Lamaran",
     btn_tailor_short: "Paket Lamaran",
     btn_save: "Simpan",
@@ -159,6 +161,8 @@ const I18N = {
     undo_btn: "Undo",
     btn_apply: "Open Job Portal",
     bar_portal: "Portal",
+    bar_apply: "Apply",
+    bar_email: "Email HR",
     btn_tailor: "Prepare CV & Apply",
     btn_tailor_short: "Tailoring Kit",
     btn_save: "Save",
@@ -332,6 +336,14 @@ function findJobUrl(jobId) {
   if (queued?.apply_url) return queued.apply_url;
   const saved = (state.savedItems || []).find((j) => j.id === jobId);
   return saved?.apply_url || "";
+}
+
+const _PORTAL_HOST_RE = /(?:disnakerja\.com|lokerbumn\.com|bursakerjadepnaker\.com|loker\.id|lokerjogja\.id|kalibrr\.com|dealls\.com|glints\.com|jobstreet\.|karir\.com|karirhub\.kemnaker\.go\.id|linkedin\.com|jooble\.org)/i;
+function applyLabel(url) {
+  const u = String(url || "");
+  if (u.startsWith("mailto:")) return tr("bar_email");
+  if (_PORTAL_HOST_RE.test(u)) return tr("bar_portal");
+  return tr("bar_apply");
 }
 
 function workModeBadge(job) {
@@ -682,7 +694,7 @@ function renderLoker() {
         <div class="secondary-bar">
           <a class="btn-bar" href="${esc(job.apply_url)}" target="_blank" rel="noopener">
             ${ICONS.external}
-            <span>${esc(tr("bar_portal"))}</span>
+            <span>${esc(applyLabel(job.apply_url))}</span>
           </a>
           <button type="button" class="btn-bar ${isSaved ? "is-saved" : ""}" id="btn-save">
             ${isSaved ? ICONS.bookmarkFilled : ICONS.bookmark}
@@ -1039,7 +1051,7 @@ function renderSaved() {
           <button class="chip ${st === "interviewing" ? "selected" : ""}" data-status="interviewing" data-jid="${job.id}">${esc(tr("status_interviewing"))}</button>
         </div>
         <div class="action-grid" style="margin-top:0">
-          <a class="btn btn-outline" href="${esc(job.apply_url)}" target="_blank" rel="noopener">${ICONS.external} ${esc(tr("bar_portal"))}</a>
+          <a class="btn btn-outline" href="${esc(job.apply_url)}" target="_blank" rel="noopener">${ICONS.external} ${esc(applyLabel(job.apply_url))}</a>
           <button class="btn btn-primary" data-tailor-id="${job.id}">${ICONS.spark} ${esc(tr("btn_tailor_short"))}</button>
         </div>
       </div>`;

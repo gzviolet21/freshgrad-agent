@@ -51,6 +51,7 @@ ADMIN_ROUTES = [
     ("get", "/api/metrics"),
     ("post", "/api/ingest?include_seed=true&include_live_ats=false"),
     ("post", "/api/ingest/jobs"),
+    ("post", "/api/ingest/backfill-links"),
     ("get", "/health/ai"),
 ]
 
