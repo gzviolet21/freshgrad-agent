@@ -1,0 +1,201 @@
+"""Resolve the most direct apply link for promoter-sourced jobs against the live site.
+
+Runs after every ingestion, for up to ``limit`` jobs that still open a promoter post
+(Disnakerja, LokerBUMN, ...) or only an email found in it, and that were never
+checked (``jobs.apply_checked_at`` NULL). For each job, in order:
+
+1. the post body (WP ``/posts/{id}?_fields=content`` or Loker.id/Lokerjogja JSON-LD)
+   through ``find_direct_apply`` (careers page / ATS / form linked in the text);
+2. the promoter's own APPLY NOW button: ``{post}/download/`` lists one
+   ``/download/?link=N`` per position and each of those pages JS-redirects to the
+   employer's form or careers page (verified on production data 2026-12-07: this is
+   where Disnakerja keeps the link for most posts, never in the post body);
+3. an HR email in the post (``mailto:``);
+4. otherwise the post itself.
+
+A checked job is stamped and never fetched again; network errors retry next run.
+Re-ingesting the same post later can't downgrade the link: ``merge_jobs`` keeps the
+higher ``apply_url_score``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+from collections import Counter
+from typing import Optional
+
+import httpx
+
+from app.db import Database
+from app.ingestion.apply_links import (
+    email_apply_url,
+    extract_download_links,
+    extract_redirect_target,
+    find_direct_apply,
+)
+from app.ingestion.ats import _strip_html
+from app.ingestion.id_portals import (
+    _HEADERS,
+    DEFAULT_WP_PORTALS,
+    extract_jobposting_jsonld,
+)
+from app.models import Job
+
+logger = logging.getLogger(__name__)
+
+PROMOTER_URL_NEEDLES: tuple[str, ...] = (
+    "disnakerja.com", "lokerbumn.com", "bursakerjadepnaker.com", "loker.id/", "lokerjogja.id",
+)
+_WP_URL_BY_SOURCE = {p.source: p.url for p in DEFAULT_WP_PORTALS}
+MAX_BUTTONS = 4
+
+
+class _Retry(Exception):
+    """Transient fetch problem: leave the job unchecked for the next run."""
+
+
+async def _get(client: httpx.AsyncClient, url: str, delay: float, **kw) -> httpx.Response:
+    if delay > 0:
+        await asyncio.sleep(delay)
+    try:
+        r = await client.get(url, **kw)
+    except Exception as exc:
+        raise _Retry(str(exc)) from exc
+    if r.status_code == 429 or r.status_code >= 500:
+        raise _Retry(f"HTTP {r.status_code}")
+    return r
+
+
+async def _fetch_body(client: httpx.AsyncClient, job: Job, page_url: str, delay: float) -> Optional[str]:
+    """Post body HTML, or None when the post is gone (404/410)."""
+    wp_url = _WP_URL_BY_SOURCE.get(job.source)
+    if wp_url and job.external_id.isdigit():
+        r = await _get(client, f"{wp_url}/{job.external_id}", delay, params={"_fields": "content"})
+        if r.status_code in (404, 410):
+            return None
+        if r.status_code != 200:
+            raise _Retry(f"HTTP {r.status_code}")
+        try:
+            return str(((r.json() or {}).get("content") or {}).get("rendered") or "")
+        except ValueError as exc:
+            raise _Retry("bad JSON") from exc
+    r = await _get(client, page_url, delay, follow_redirects=True)
+    if r.status_code in (404, 410):
+        return None
+    if r.status_code != 200:
+        raise _Retry(f"HTTP {r.status_code}")
+    parts = [
+        str(item[key])
+        for item in extract_jsonld_safe(r.text)
+        for key in ("description", "applicationContact", "url")
+        if item.get(key)
+    ]
+    return "\n".join(parts)
+
+
+def extract_jsonld_safe(text: str) -> list[dict]:
+    try:
+        return extract_jobposting_jsonld(text)
+    except Exception:
+        return []
+
+
+async def _apply_button_target(client: httpx.AsyncClient, page_url: str, delay: float) -> str:
+    """Follow the promoter's APPLY NOW button (``{post}/download/``) to the employer link."""
+    r = await _get(client, page_url.rstrip("/") + "/download/", delay)
+    if r.status_code != 200:  # 302 back to the post = no button; 404 = other theme
+        return ""
+    for url, _label in extract_download_links(r.text, base_url=page_url)[:MAX_BUTTONS]:
+        rr = await _get(client, url, delay)
+        if rr.status_code != 200:
+            continue
+        target = extract_redirect_target(rr.text)
+        if target:
+            return target
+    return ""
+
+
+def _email_fallback(job: Job, body_html: str) -> tuple[str, str]:
+    text = html.unescape(_strip_html(body_html)) if body_html else ""
+    mailto, email = email_apply_url(text or job.description_text, title=job.title)
+    if not mailto and job.apply_url.startswith("mailto:"):
+        return job.apply_url, ""
+    return mailto, email
+
+
+def resolve_from_body(job: Job, body_html: str) -> tuple[str, str]:
+    """``(apply_url, recruiter_email)`` from the post body alone (no button lookup)."""
+    page_url = job.source_url or job.apply_url
+    direct = find_direct_apply(body_html, page_url=page_url, company=job.company)
+    if direct:
+        return direct.url, ""
+    mailto, email = _email_fallback(job, body_html)
+    return (mailto or page_url), email
+
+
+async def resolve_job(client: httpx.AsyncClient, job: Job, *, delay: float = 0.3) -> tuple[str, str, str]:
+    """``(kind, apply_url, recruiter_email)``; raises ``_Retry`` on transient errors."""
+    page_url = job.source_url or job.apply_url
+    body = await _fetch_body(client, job, page_url, delay)
+    if body is None:
+        return "gone", job.apply_url, ""
+    direct = find_direct_apply(body, page_url=page_url, company=job.company)
+    if direct:
+        return "direct", direct.url, ""
+    target = await _apply_button_target(client, page_url, delay)
+    if target:
+        return ("email" if target.startswith("mailto:") else "apply_button"), target, ""
+    mailto, email = _email_fallback(job, body)
+    if mailto:
+        return "email", mailto, email
+    return "aggregator", page_url, ""
+
+
+async def backfill_direct_apply_links(
+    db: Database,
+    *,
+    limit: int = 60,
+    concurrency: int = 3,
+    delay: float = 0.3,
+    timeout: float = 12.0,
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> dict[str, int]:
+    """Resolve up to ``limit`` unchecked promoter jobs. Returns counts by outcome."""
+    jobs = db.list_unchecked_promoter_jobs(PROMOTER_URL_NEEDLES, limit=limit)
+    if not jobs:
+        return {}
+    counts: Counter[str] = Counter()
+    sem = asyncio.Semaphore(concurrency)
+
+    async with httpx.AsyncClient(
+        timeout=timeout, headers=_HEADERS, follow_redirects=False, transport=transport
+    ) as client:
+
+        async def _one(job: Job) -> None:
+            async with sem:
+                try:
+                    kind, apply_url, email = await resolve_job(client, job, delay=delay)
+                except _Retry as exc:
+                    logger.debug("Apply-link backfill retry for %s: %s", job.apply_url, exc)
+                    counts["retry"] += 1
+                    return
+            counts[kind] += 1
+            if "closedform" in apply_url:
+                counts["closed_google_form"] += 1
+            db.set_job_apply_link(
+                job.id,
+                apply_url=apply_url,
+                source_url=job.source_url or (job.apply_url if not job.apply_url.startswith("mailto:") else ""),
+                recruiter_contact=email or None,
+            )
+
+        await asyncio.gather(*(_one(j) for j in jobs if j.id is not None))
+
+    result = dict(counts)
+    logger.info("Apply-link backfill: %s", result)
+    return result
+
+
+__all__ = ["PROMOTER_URL_NEEDLES", "backfill_direct_apply_links", "resolve_from_body", "resolve_job"]

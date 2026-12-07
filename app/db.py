@@ -190,6 +190,7 @@ class Database:
                     created_at TEXT NOT NULL,
                     fingerprint TEXT NOT NULL DEFAULT '',
                     source_url TEXT NOT NULL DEFAULT '',
+                    apply_checked_at TEXT,
                     UNIQUE(source, external_id)
                 );
 
@@ -289,6 +290,8 @@ class Database:
                 conn.execute("ALTER TABLE jobs ADD COLUMN embedding_blob BLOB")
             if "source_url" not in columns:
                 conn.execute("ALTER TABLE jobs ADD COLUMN source_url TEXT NOT NULL DEFAULT ''")
+            if "apply_checked_at" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN apply_checked_at TEXT")
 
             cv_columns = {r["name"] for r in conn.execute("PRAGMA table_info(user_cvs)").fetchall()}
             if "embedding_blob" not in cv_columns:
@@ -850,6 +853,47 @@ class Database:
                 "SELECT * FROM jobs WHERE short_code = ?", (short_code,)
             ).fetchone()
             return self._row_to_job(row) if row else None
+
+    def list_unchecked_promoter_jobs(self, host_needles: tuple[str, ...], limit: int = 60) -> list[Job]:
+        """Jobs whose apply link was never resolved against the live promoter page
+        (``apply_checked_at`` NULL) and that still open the promoter post or only an
+        email found in it, newest first."""
+        if not host_needles:
+            return []
+        likes = [f"%{h}%" for h in host_needles]
+        on_post = " OR ".join("apply_url LIKE ?" for _ in likes)
+        from_post = " OR ".join("source_url LIKE ?" for _ in likes)
+        with self._conn() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM jobs WHERE apply_checked_at IS NULL AND "
+                f"(({on_post}) OR (apply_url LIKE 'mailto:%' AND ({from_post}))) "
+                f"ORDER BY id DESC LIMIT ?",
+                (*likes, *likes, int(limit)),
+            ).fetchall()
+        return [self._row_to_job(r) for r in rows]
+
+    def set_job_apply_link(
+        self,
+        job_id: int,
+        *,
+        apply_url: str,
+        source_url: str,
+        recruiter_contact: Optional[str] = None,
+        checked: bool = True,
+    ) -> None:
+        """Update only a job's apply link columns (identity, short_code and matches untouched).
+
+        ``checked`` stamps ``apply_checked_at`` so the backfill never fetches the row again.
+        """
+        checked_at = _to_iso(_utcnow()) if checked else None
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE jobs SET apply_url = ?, source_url = ?, "
+                "recruiter_contact = COALESCE(?, recruiter_contact), "
+                "apply_checked_at = COALESCE(?, apply_checked_at) WHERE id = ?",
+                (apply_url, source_url, recruiter_contact, checked_at, job_id),
+            )
+        self._invalidate_jobs_cache()
 
     def delete_jobs_by_source(self, source: str) -> int:
         with self._conn() as conn:

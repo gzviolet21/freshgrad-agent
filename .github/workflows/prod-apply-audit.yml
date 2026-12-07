@@ -7,10 +7,10 @@ on:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Read-only audit on the VM
+      - name: Dry run of the new resolver on the VM (read-only DB mount)
         env:
           GCP_SSH_KEY: ${{ secrets.GCP_SSH_KEY }}
           GCP_VM_HOST: ${{ secrets.GCP_VM_HOST }}
@@ -19,9 +19,6 @@ jobs:
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           printf '%s\n' "${GCP_SSH_KEY}" > ~/.ssh/k && chmod 600 ~/.ssh/k
           SSH="ssh -q -i $HOME/.ssh/k -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 ${GCP_VM_USER}@${GCP_VM_HOST}"
-          echo "== deployed version =="
-          $SSH 'cd ~/freshgrad-agent && git log --oneline -1'
-          echo "== recent ingestion / backfill log lines =="
-          $SSH 'docker logs --since 6h sharelok-app 2>&1 | grep -E "Ingestion complete|Apply-link backfill" | tail -n 10' || true
-          echo "== audit =="
-          $SSH 'docker exec -i sharelok-app python -' < scripts/prod_apply_audit5.py
+          tar czf /tmp/audit_app.tgz app scripts/prod_apply_dryrun.py
+          $SSH 'rm -rf /tmp/sharelok-audit && mkdir -p /tmp/sharelok-audit && tar xzf - -C /tmp/sharelok-audit' < /tmp/audit_app.tgz
+          $SSH 'IMG=$(docker inspect -f "{{.Config.Image}}" sharelok-app); echo "image $IMG"; docker run --rm --memory 300m -e DATABASE_PATH=/tmp/none.db -v /tmp/sharelok-audit/app:/app/app:ro -v /tmp/sharelok-audit/scripts:/app/scripts:ro -v /var/lib/freshgrad:/data:ro "$IMG" python scripts/prod_apply_dryrun.py; rm -rf /tmp/sharelok-audit'

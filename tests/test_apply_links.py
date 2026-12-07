@@ -258,3 +258,135 @@ def test_migration_adds_source_url_to_old_db(tmp_path):
     assert "source_url" in cols
     stored, _ = db.upsert_job(_job())
     assert stored.source_url == ""
+
+
+# ── Backfill of rows stored before the fix ───────────────────────────────
+
+import asyncio  # noqa: E402
+
+import httpx  # noqa: E402
+
+from app.ingestion.apply_backfill import backfill_direct_apply_links  # noqa: E402
+
+DARYA_POST = "https://www.disnakerja.com/pt-darya-varia-laboratoria-tbk/"
+
+
+# Shapes copied from production Disnakerja pages (2026-12-07).
+def _download_list(slug: str, labels: list[str]) -> str:
+    items = "".join(
+        f'<li><a href="/{slug}/download/?link={i}" class="button" rel="nofollow" target="_blank" title="Apply link {i}">{label}</a></li>'
+        for i, label in enumerate(labels, 1)
+    )
+    return f'<div id="download" class="gmr-download-wrap clearfix col-md-4"><h3 class="widget-title title-synopsis">Link Apply</h3><ul class="gmr-download-list clearfix wp-dark-mode-ignore">{items}</ul></div>'
+
+
+def _start_apply(slug: str, url: str) -> str:
+    return (
+        f'<h3 class="widget-title title-synopsis">Start Apply...</h3><p> <a href="https://www.disnakerja.com/{slug}/">X</a> will start in '
+        f'<label id="lblTime"></label> seconds.</p><p>Your page will begin automatically. If it doesn&#039;t, please '
+        f'<a href="#" onclick="location.href=\'{url}\';" rel="nofollow" title="Apply link X">click here</a>.</p>'
+        f'<script>var url = "{url}";var seconds = "5";function DelayRedirect(){{if ( seconds <= 0 ) {{window.location = url;}}}}</script>'
+        '<a href="https://www.whatsapp.com/channel/0029VaEkEtmATRSfi8Cund3W">WA</a>'
+    )
+
+
+def _disnakerja_site(posts: dict) -> httpx.MockTransport:
+    """posts: wp_id -> dict(slug, body, buttons=[(label, url)] | None, status)."""
+    by_slug = {p["slug"]: (pid, p) for pid, p in posts.items()}
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        path = request.url.path
+        if path.startswith("/wp-json/wp/v2/posts/"):
+            pid = path.rsplit("/", 1)[-1]
+            p = posts[pid]
+            if p.get("status"):
+                return httpx.Response(p["status"])
+            return httpx.Response(200, json={"content": {"rendered": p["body"]}})
+        slug = path.strip("/").split("/")[0]
+        _, p = by_slug[slug]
+        buttons = p.get("buttons")
+        if not buttons:
+            return httpx.Response(302, headers={"location": f"https://www.disnakerja.com/{slug}/"})
+        if "link" in request.url.params:
+            label, url = buttons[int(request.url.params["link"]) - 1]
+            return httpx.Response(200, text=_start_apply(slug, url))
+        return httpx.Response(200, text=_download_list(slug, [b[0] for b in buttons]))
+
+    t = httpx.MockTransport(handler)
+    t.calls = calls  # type: ignore[attr-defined]
+    return t
+
+
+def test_backfill_follows_disnakerja_apply_button_like_production(tmp_path):
+    db = Database(tmp_path / "b.db")
+    D = "https://www.disnakerja.com"
+
+    def stored(ext, slug, company, **kw):
+        # Rows as production had them: apply_url = post, source_url = post (checked by PR 13 rules).
+        job, _ = db.upsert_job(_job(external_id=ext, title=company, company=company, location=kw.pop("loc", "Jakarta, Indonesia"),
+                                    apply_url=kw.pop("apply_url", f"{D}/{slug}/"), source_url=f"{D}/{slug}/", **kw))
+        return job
+
+    merauke = stored("10521", "lowongan-kerja-merauke-sugar-group", "Merauke Sugar Group", loc="Merauke, Indonesia")
+    darya = stored("10957", "pt-darya-varia-laboratoria-tbk", "PT Darya-Varia Laboratoria Tbk", loc="Bogor, Indonesia")
+    indo = stored("39191", "pt-indolakto-indofood-dairy-division", "PT Indolakto", loc="Sukabumi, Indonesia",
+                  apply_url="mailto:rekrutmen@indomilk.com", recruiter_contact="rekrutmen@indomilk.com")
+    gone = stored("1", "pt-hilang", "PT Hilang", loc="Bekasi, Indonesia")
+    flaky = stored("2", "pt-flaky", "PT Flaky", loc="Depok, Indonesia")
+    bare = stored("3", "pt-tanpa-link", "PT Tanpa Link", loc="Tangerang, Indonesia")
+
+    site = _disnakerja_site({
+        "10521": {"slug": "lowongan-kerja-merauke-sugar-group", "body": "<p>Placement: Merauke</p><p>INFO LOWONGAN LAINNYA: <a href=\"https://t.me/disnakerja\">T.ME/DISNAKERJA</a></p>",
+                  "buttons": [("Apply | MANAGEMENT TRAINEE (MT) MILLS 2026", "https://mnmsugar.sg.larksuite.com/share/base/form/shrlg1LHrsSizpa6giJciBIG2kb")]},
+        "10957": {"slug": "pt-darya-varia-laboratoria-tbk", "body": "<p>Bersedia bekerja dengan sistem shift.</p>",
+                  "buttons": [("1. QC Analyst", "https://docs.google.com/forms/d/e/1FAIpQLSejh/closedform"), ("2. QA Inspector", "https://docs.google.com/forms/d/e/2/viewform")]},
+        "39191": {"slug": "pt-indolakto-indofood-dairy-division", "body": "<p>Silahkan kirimkan CV lengkap ke: rekrutmen@indomilk.com</p>"},
+        "1": {"slug": "pt-hilang", "status": 404},
+        "2": {"slug": "pt-flaky", "status": 503},
+        "3": {"slug": "pt-tanpa-link", "body": "<p>Lowongan tanpa info lamaran.</p>"},
+    })
+    counts = asyncio.run(backfill_direct_apply_links(db, delay=0, transport=site))
+    assert counts == {"apply_button": 2, "closed_google_form": 1, "email": 1, "gone": 1, "retry": 1, "aggregator": 1}
+
+    got = lambda j: db.get_job_by_short_code(j.short_code)  # noqa: E731
+    assert got(merauke).apply_url == "https://mnmsugar.sg.larksuite.com/share/base/form/shrlg1LHrsSizpa6giJciBIG2kb"
+    assert got(merauke).source_url == f"{D}/lowongan-kerja-merauke-sugar-group/"
+    assert got(darya).apply_url == "https://docs.google.com/forms/d/e/1FAIpQLSejh/closedform"  # first position's button
+    assert got(indo).apply_url.startswith("mailto:rekrutmen@indomilk.com") and got(indo).recruiter_contact == "rekrutmen@indomilk.com"
+    assert got(bare).apply_url == f"{D}/pt-tanpa-link/"
+    assert got(gone).apply_url == f"{D}/pt-hilang/"
+
+    # Second run: only the transient failure is retried.
+    site.calls.clear()
+    asyncio.run(backfill_direct_apply_links(db, delay=0, transport=site))
+    assert site.calls == [f"{D}/wp-json/wp/v2/posts/2?_fields=content"]
+
+    # Re-ingesting the same post (no link in its body) can't downgrade the resolved link.
+    again, _ = db.upsert_job(_job(external_id="10521", title="Merauke Sugar Group", company="Merauke Sugar Group",
+                                  location="Merauke, Indonesia", apply_url=f"{D}/lowongan-kerja-merauke-sugar-group/",
+                                  source_url=f"{D}/lowongan-kerja-merauke-sugar-group/"))
+    assert again.apply_url.startswith("https://mnmsugar.sg.larksuite.com/")
+
+
+def test_backfill_skips_direct_sources_and_checked_rows(tmp_path):
+    db = Database(tmp_path / "s.db")
+    db.upsert_job(_job(source="kalibrr:id", external_id="k9", apply_url="https://www.kalibrr.com/c/x/jobs/9"))
+    job, _ = db.upsert_job(_job(external_id="7", source_url=DISNAKERJA_POST))
+    db.set_job_apply_link(job.id, apply_url=DISNAKERJA_POST, source_url=DISNAKERJA_POST)
+    assert db.list_unchecked_promoter_jobs(("disnakerja.com", "kalibrr.com")) == []
+
+
+def test_backfill_reads_loker_id_jsonld(tmp_path):
+    db = Database(tmp_path / "l.db")
+    page = "https://www.loker.id/lowongan-kerja/qc-staff-pt-abc"
+    job, _ = db.upsert_job(_job(source="lokerid:bogor", external_id="qc-staff-pt-abc", company="PT Abc Farma", apply_url=page))
+    html_page = (
+        '<html><script type="application/ld+json">{"@type":"JobPosting","title":"QC Staff",'
+        '"description":"<p>Daftar melalui <a href=\\"https://forms.gle/XyZ\\">link pendaftaran</a></p>"}</script></html>'
+    )
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, text=html_page))
+    counts = asyncio.run(backfill_direct_apply_links(db, delay=0, transport=transport))
+    assert counts == {"direct": 1}
+    assert db.get_job_by_short_code(job.short_code).apply_url == "https://forms.gle/XyZ"

@@ -225,6 +225,49 @@ def find_direct_apply(body_html: str, *, page_url: str = "", company: str = "") 
     return candidates[-1][2]
 
 
+# Disnakerja (WP "DLPro" theme) hides the employer link behind its APPLY NOW button:
+# ``{post}/download/`` lists one ``/download/?link=N`` entry per position, and each of
+# those pages redirects with JavaScript (``var url = "https://forms.gle/..."``).
+_WP_DOWNLOAD_ITEM_RE = re.compile(r"""<a\b[^>]*href=["']([^"']*/download/\?link=\d+)["'][^>]*>(.*?)</a>""", re.I | re.S)
+_JS_REDIRECT_RES = (
+    re.compile(r"""\bvar\s+url\s*=\s*["']([^"']+)["']"""),
+    re.compile(r"""onclick=["']\s*location\.href\s*=\s*\\?['"]([^'"\\]+)"""),
+    re.compile(r"""http-equiv=["']refresh["'][^>]*content=["'][^"']*url=([^"'>\s]+)""", re.I),
+)
+
+
+def extract_download_links(page_html: str, *, base_url: str) -> list[tuple[str, str]]:
+    """``[(absolute_url, label)]`` of the ``/download/?link=N`` apply buttons on a promoter page."""
+    host = urlparse(base_url)
+    origin = f"{host.scheme or 'https'}://{host.netloc}"
+    out: list[tuple[str, str]] = []
+    for href, label in _WP_DOWNLOAD_ITEM_RE.findall(page_html or ""):
+        url = html.unescape(href)
+        if url.startswith("/"):
+            url = origin + url
+        text = " ".join(html.unescape(_TAG_RE.sub(" ", label)).split())
+        if (url, text) not in out:
+            out.append((url, text))
+    return out
+
+
+def extract_redirect_target(page_html: str) -> str:
+    """The URL a promoter's interstitial "Start Apply... in 5 seconds" page sends to, or ``""``.
+
+    Returns ``mailto:`` targets as-is; returns ``""`` for links back to a promoter site.
+    """
+    for rx in _JS_REDIRECT_RES:
+        m = rx.search(page_html or "")
+        if not m:
+            continue
+        url = _normalize_url(m.group(1))
+        if url.lower().startswith("mailto:"):
+            return url
+        if url.lower().startswith(("http://", "https://")) and not is_promoter_url(url):
+            return url
+    return ""
+
+
 def email_apply_url(text: str, *, title: str = "") -> tuple[str, str]:
     """``(mailto_url, email)`` for an HR email in the post text, or ``("", "")``.
 
@@ -247,6 +290,8 @@ def email_apply_url(text: str, *, title: str = "") -> tuple[str, str]:
 __all__ = [
     "ApplyLink",
     "email_apply_url",
+    "extract_download_links",
+    "extract_redirect_target",
     "ATS_HOSTS",
     "BOARD_HOSTS",
     "FORM_HOSTS",
