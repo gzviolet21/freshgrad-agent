@@ -21,4 +21,4 @@ jobs:
           SSH="ssh -q -i $HOME/.ssh/k -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 ${GCP_VM_USER}@${GCP_VM_HOST}"
           tar czf /tmp/audit_app.tgz app scripts/prod_apply_dryrun.py
           $SSH 'rm -rf /tmp/sharelok-audit && mkdir -p /tmp/sharelok-audit && tar xzf - -C /tmp/sharelok-audit' < /tmp/audit_app.tgz
-          $SSH 'IMG=$(docker inspect -f "{{.Config.Image}}" sharelok-app); echo "image $IMG"; docker run --rm --memory 300m -e DATABASE_PATH=/tmp/none.db -e PYTHONPATH=/app -v /tmp/sharelok-audit/app:/app/app:ro -v /tmp/sharelok-audit/scripts:/app/scripts:ro -v /var/lib/freshgrad:/data:ro "$IMG" python scripts/prod_apply_dryrun.py; rm -rf /tmp/sharelok-audit'
+          $SSH 'docker exec sharelok-app rm -rf /tmp/newcode && docker cp /tmp/sharelok-audit sharelok-app:/tmp/newcode && docker exec -e PYTHONPATH=/tmp/newcode -w /tmp sharelok-app python /tmp/newcode/scripts/prod_apply_dryrun.py; docker exec sharelok-app rm -rf /tmp/newcode; rm -rf /tmp/sharelok-audit'
