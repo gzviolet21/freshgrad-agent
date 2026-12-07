@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 from typing import Any, Iterable, Optional
 
@@ -222,6 +223,54 @@ def jobstreet_item_to_job(item: dict[str, Any]) -> Optional[Job]:
     )
 
 
+async def fetch_jobstreet_apify_jobs(
+    api_token: str,
+    *,
+    actor_id: str = "shahidirfan~jobstreet-jobs-scraper",
+    locations: Iterable[str] = DEFAULT_JOBSTREET_LOCATIONS[:6],
+    max_items: int = 200,
+    timeout: float = 120.0,
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> list[Job]:
+    """Fetch JobStreet Indonesia jobs via an Apify actor (bypasses Cloudflare 403)."""
+    token = (api_token or "").strip()
+    if not token:
+        return []
+    url = f"https://api.apify.com/v2/acts/{actor_id}/run-sync-get-dataset-items"
+    payload = {
+        "country": "ID",
+        "siteKey": "ID-Main",
+        "locations": list(locations),
+        "workType": "Full time",
+        "maxItems": max_items,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
+            resp = await client.post(url, params={"token": token}, json=payload)
+            if resp.status_code not in (200, 201):
+                logger.warning("JobStreet Apify actor returned HTTP %s: %s", resp.status_code, resp.text[:200])
+                return []
+            items = resp.json()
+    except Exception as exc:
+        logger.warning("JobStreet Apify request error: %s", exc)
+        return []
+
+    if not isinstance(items, list):
+        return []
+    seen: set[str] = set()
+    results: list[Job] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        job = jobstreet_item_to_job(item)
+        if job is None or job.external_id in seen:
+            continue
+        seen.add(job.external_id)
+        results.append(job)
+    logger.info("JobStreet Indonesia (Apify): %d fresh-grad candidate roles", len(results))
+    return results
+
+
 async def fetch_jobstreet_id_jobs(
     locations: Iterable[str] = DEFAULT_JOBSTREET_LOCATIONS,
     *,
@@ -232,9 +281,21 @@ async def fetch_jobstreet_id_jobs(
     max_blocked_responses: int = 3,
     request_delay: float = 0.45,
     timeout: float = 15.0,
+    proxy: Optional[str] = None,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> list[Job]:
     """Fetch fresh-grad full-time Indonesian jobs from JobStreet (id.jobstreet.com)."""
+    if transport is None:
+        apify_token = os.getenv("APIFY_API_TOKEN", "").strip()
+        if apify_token and not apify_token.lower().startswith("your_"):
+            actor_id = os.getenv("APIFY_JOBSTREET_ACTOR_ID", "").strip() or "shahidirfan~jobstreet-jobs-scraper"
+            return await fetch_jobstreet_apify_jobs(
+                apify_token,
+                actor_id=actor_id,
+                locations=list(locations)[:6],
+            )
+
+    proxy_url = (proxy if proxy is not None else os.getenv("JOBSTREET_PROXY_URL", "")).strip() or None
     seen_ids: set[str] = set()
     results: list[Job] = []
     blocked_count = 0
@@ -270,7 +331,10 @@ async def fetch_jobstreet_id_jobs(
                     except ImportError:
                         AsyncSession = None
                     if AsyncSession is not None:
-                        async with AsyncSession(impersonate="chrome", timeout=timeout) as cffi:
+                        cffi_kw: dict[str, Any] = {"impersonate": "chrome", "timeout": timeout}
+                        if proxy_url:
+                            cffi_kw["proxies"] = {"http": proxy_url, "https": proxy_url}
+                        async with AsyncSession(**cffi_kw) as cffi:
                             resp = await cffi.get(JOBSTREET_SEARCH_URL, params=params, headers=_HEADERS)
                     else:
                         resp = await client.get(JOBSTREET_SEARCH_URL, params=params)
@@ -302,7 +366,10 @@ async def fetch_jobstreet_id_jobs(
             data = payload.get("data")
             return data if isinstance(data, list) else []
 
-    async with httpx.AsyncClient(timeout=timeout, headers=_HEADERS, transport=transport) as client:
+    client_kw: dict[str, Any] = {"timeout": timeout, "headers": _HEADERS, "transport": transport}
+    if proxy_url and transport is None:
+        client_kw["proxy"] = proxy_url
+    async with httpx.AsyncClient(**client_kw) as client:
         for where in locations:
             if aborted:
                 break

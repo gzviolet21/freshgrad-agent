@@ -5,6 +5,7 @@ import httpx
 
 from app.ingestion.jobstreet import (
     JOBSTREET_SOURCE_PREFIX,
+    fetch_jobstreet_apify_jobs,
     fetch_jobstreet_id_jobs,
     jobstreet_item_to_job,
 )
@@ -131,3 +132,27 @@ def test_fetch_jobstreet_id_jobs_circuit_breaker_on_403() -> None:
     )
     assert jobs == []
     assert attempts == 2
+
+
+def test_fetch_jobstreet_apify_jobs_normalizes_and_dedupes() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params.get("token") == "apify-test-tok"
+        return httpx.Response(
+            200,
+            json=[
+                _sample_item(id="9001", title="Junior Process Engineer"),
+                _sample_item(id="9001", title="Junior Process Engineer"),
+                _sample_item(id="9002", title="Senior Plant Manager"),
+            ],
+        )
+
+    jobs = asyncio.run(
+        fetch_jobstreet_apify_jobs(
+            "apify-test-tok",
+            locations=("Jakarta",),
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    assert [j.external_id for j in jobs] == ["9001"]
+    assert jobs[0].source == f"{JOBSTREET_SOURCE_PREFIX}id"
+

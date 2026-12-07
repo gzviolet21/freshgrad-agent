@@ -15,9 +15,10 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import os
 import re
 from dataclasses import dataclass
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
 import httpx
 
@@ -269,9 +270,15 @@ async def fetch_linkedin_id_jobs(
     max_blocked_responses: int = 6,
     request_delay: float = 1.4,
     timeout: float = 15.0,
+    proxy: Optional[str] = None,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> list[Job]:
     """Fetch fresh-grad full-time Indonesian jobs from LinkedIn's public guest endpoints."""
+    proxy_url = (
+        proxy
+        if proxy is not None
+        else (os.getenv("LINKEDIN_PROXY_URL", "").strip() or os.getenv("JOBSTREET_PROXY_URL", "").strip())
+    ) or None
     cards_by_id: dict[str, LinkedInCard] = {}
     blocked_count = 0
     aborted = False
@@ -314,12 +321,15 @@ async def fetch_linkedin_id_jobs(
                 return None
             return resp.text
 
-    async with httpx.AsyncClient(
-        timeout=timeout,
-        headers=_HEADERS,
-        follow_redirects=True,
-        transport=transport,
-    ) as client:
+    client_kw: dict[str, Any] = {
+        "timeout": timeout,
+        "headers": _HEADERS,
+        "follow_redirects": True,
+        "transport": transport,
+    }
+    if proxy_url and transport is None:
+        client_kw["proxy"] = proxy_url
+    async with httpx.AsyncClient(**client_kw) as client:
         for keywords, location in queries:
             if aborted:
                 break
