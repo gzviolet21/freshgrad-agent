@@ -390,3 +390,20 @@ def test_backfill_reads_loker_id_jsonld(tmp_path):
     counts = asyncio.run(backfill_direct_apply_links(db, delay=0, transport=transport))
     assert counts == {"direct": 1}
     assert db.get_job_by_short_code(job.short_code).apply_url == "https://forms.gle/XyZ"
+
+
+def test_backfill_follows_lokerbumn_domain_redirect(tmp_path):
+    # Production: lokerbumn.com 301s to www.lokerbumn.com (the first version retried forever).
+    db = Database(tmp_path / "r.db")
+    job, _ = db.upsert_job(_job(source="lokerbumn:id", external_id="77", company="PT Pertamina Training and Consulting",
+                                apply_url="https://lokerbumn.com/rekrutmen-admin-support-ptc/14/2026/",
+                                source_url="https://lokerbumn.com/rekrutmen-admin-support-ptc/14/2026/"))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "www.lokerbumn.com" and request.url.path.endswith("/posts/77"):
+            return httpx.Response(200, json={"content": {"rendered": '<p>Daftar: <a href="https://recruitment.pertamina-ptc.com/guest/joblist">di sini</a></p>'}})
+        return httpx.Response(301, headers={"location": str(request.url).replace("://lokerbumn.com", "://www.lokerbumn.com")})
+
+    counts = asyncio.run(backfill_direct_apply_links(db, delay=0, transport=httpx.MockTransport(handler)))
+    assert counts == {"direct": 1}
+    assert db.get_job_by_short_code(job.short_code).apply_url == "https://recruitment.pertamina-ptc.com/guest/joblist"

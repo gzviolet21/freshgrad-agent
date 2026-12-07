@@ -15,12 +15,12 @@ print("promoter-sourced live rows:", len(jobs))
 
 async def main():
     by = defaultdict(Counter)
-    sem = asyncio.Semaphore(3)
+    sem = asyncio.Semaphore(2)
     async with httpx.AsyncClient(timeout=15, headers=_HEADERS, follow_redirects=False) as c:
         async def one(j):
             async with sem:
                 try:
-                    return j, *(await resolve_job(c, j, delay=0.3))
+                    return j, *(await resolve_job(c, j, delay=0.5))
                 except _Retry as e:
                     return j, "retry", str(e), ""
         res = await asyncio.gather(*(one(j) for j in jobs))
