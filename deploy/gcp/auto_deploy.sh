@@ -25,6 +25,8 @@ CONTAINER="${SHARELOK_CONTAINER:-sharelok-app}"
 RETRY_AFTER_MINUTES="${SHARELOK_RETRY_AFTER_MINUTES:-30}"
 WAIT_TIMEOUT="${SHARELOK_WAIT_TIMEOUT:-240}"
 KEEP_IMAGES="${SHARELOK_KEEP_IMAGES:-3}"
+# A cold `pip install` of requirements.lock takes over 5 min on the e2-micro.
+BUILD_TIMEOUT="${SHARELOK_BUILD_TIMEOUT:-900}"
 # GitHub CI is the test gate (REQUIRE_CI below). Running 1,000+ pytest tests on the
 # 1 GB e2-micro next to live containers takes 4+ min and thrashes swap, so in-VM
 # tests are opt-in with SHARELOK_RUN_TESTS=1.
@@ -179,7 +181,7 @@ fi
 
 # 1. Build the new commit from a clean export, without touching the checkout.
 git archive "$REMOTE_SHA" | tar -x -C "$BUILD_DIR"
-if ! timeout 300 nice -n 10 docker build -q -t "$IMAGE_REPO:$NEW_TAG" "$BUILD_DIR" >>"$LOG_FILE" 2>&1; then
+if ! timeout "$BUILD_TIMEOUT" nice -n 10 docker build -q -t "$IMAGE_REPO:$NEW_TAG" "$BUILD_DIR" >>"$LOG_FILE" 2>&1; then
   fail "docker build failed"
 fi
 

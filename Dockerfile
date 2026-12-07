@@ -12,7 +12,11 @@ WORKDIR /app
 # installs the same versions. Regenerate it after editing requirements.txt:
 #   uv pip compile requirements.txt --python-version 3.12 --python-platform x86_64-manylinux_2_28 --generate-hashes -o requirements.lock
 COPY requirements.lock .
-RUN pip install --no-cache-dir --require-hashes -r requirements.lock
+# BuildKit cache mount: downloaded/built wheels survive a timed-out or cancelled build,
+# so the next attempt on the 1 GB e2-micro resumes instead of starting cold. The cache
+# lives in the builder, not in the image.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --require-hashes -r requirements.lock
 
 COPY app/ ./app/
 
