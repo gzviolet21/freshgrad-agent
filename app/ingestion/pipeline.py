@@ -12,6 +12,7 @@ from app.ai.classifier import build_job_embed_text, enrich_and_classify_job
 from app.ai.client import AIClient
 from app.config import Settings, get_settings
 from app.db import Database
+from app.ingestion.apply_backfill import backfill_direct_apply_links
 from app.ingestion.ats import fetch_all_live_ats_jobs
 from app.ingestion.dedup import dedupe_jobs, job_fingerprint
 from app.ingestion.seed_sea import get_sea_seed_jobs
@@ -37,6 +38,8 @@ class IngestSummary:
     # "<source>:direct" (careers/ATS/form link found), ":email" (HR email only),
     # ":aggregator" (only the repost).
     apply_links: dict[str, int] = field(default_factory=dict)
+    # Older promoter-linked rows re-resolved this run (see apply_backfill.py).
+    apply_link_backfill: dict[str, int] = field(default_factory=dict)
 
 
 def apply_link_kind(job) -> str:
@@ -216,6 +219,12 @@ async def run_ingestion(
         summary.seed_cleared = cleared
         if cleared:
             logger.info("Cleared %d demo seed jobs after live ingestion.", cleared)
+
+    if include_live_ats:
+        try:
+            summary.apply_link_backfill = await backfill_direct_apply_links(db)
+        except Exception as exc:  # never fail an ingestion run over link upgrades
+            logger.warning("Apply-link backfill failed: %s", exc)
 
     if include_live_ats and summary.accepted_fresh_grad > 0:
         pruned = await asyncio.to_thread(db.prune_stale_jobs, 30)
