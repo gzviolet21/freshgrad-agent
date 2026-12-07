@@ -43,10 +43,10 @@ def apply_link_kind(job) -> str:
     """"direct" | "email" | "aggregator" for an aggregator-sourced job, "" otherwise."""
     if not job.source_url:
         return ""
+    if job.apply_url.startswith("mailto:") or (job.apply_url == job.source_url and "@" in (job.recruiter_contact or "")):
+        return "email"
     if job.apply_url and job.apply_url != job.source_url:
         return "direct"
-    if "@" in (job.recruiter_contact or ""):
-        return "email"
     return "aggregator"
 
 

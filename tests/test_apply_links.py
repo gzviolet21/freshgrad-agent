@@ -126,14 +126,37 @@ def test_wp_post_uses_direct_link_and_keeps_post_as_source_url():
     assert apply_link_kind(job) == "direct"
 
 
-def test_wp_post_without_link_falls_back_to_post():
-    body = "<p>PT Maju Jaya membuka lowongan Admin Staff fresh graduate S1 penempatan Bekasi.</p><p>Kirim CV ke hrd@majujaya.co.id</p>"
+def test_wp_post_with_only_hr_email_opens_the_inbox():
+    # Like Disnakerja's Indolakto post: no apply link, "kirim CV ke rekrutmen@...".
+    body = (
+        "<p>PT Indolakto (Indofood Dairy Division) membuka lowongan QC Staff fresh graduate S1 penempatan Jakarta.</p>"
+        "<p>Cara melamar: kirim CV ke rekrutmen@indomilk.com</p>"
+        '<p>Info lain: <a href="https://www.disnakerja.com/job/pt-indofood-1/">Lowongan Indofood</a></p>'
+    )
+    job = wp_post_to_job(_wp_post(body, title="PT Indolakto"), source="disnakerja:id", now=NOW, fresh_grad_category_ids=(12,))
+    assert job is not None
+    assert job.apply_url == "mailto:rekrutmen@indomilk.com?subject=Lamaran%20PT%20Indolakto"
+    assert job.recruiter_contact == "rekrutmen@indomilk.com"
+    assert job.source_url == DISNAKERJA_POST
+    assert apply_link_kind(job) == "email"
+
+
+def test_wp_post_with_no_link_or_email_falls_back_to_post():
+    body = "<p>PT Maju Jaya membuka lowongan Admin Staff fresh graduate S1 penempatan Bekasi.</p><p>Hubungi info@disnakerja.com untuk pasang iklan.</p>"
     job = wp_post_to_job(_wp_post(body, title="PT Maju Jaya"), source="disnakerja:id", now=NOW, fresh_grad_category_ids=(12,))
     assert job is not None
     assert job.apply_url == DISNAKERJA_POST
-    assert job.source_url == DISNAKERJA_POST
+    assert job.recruiter_contact == ""
     assert apply_link_kind(job) == "aggregator"
-    assert apply_link_kind(job.model_copy(update={"recruiter_contact": "hrd@majujaya.co.id"})) == "email"
+
+
+def test_refetch_upgrades_stored_post_link_to_mailto(tmp_path):
+    db = Database(tmp_path / "m.db")
+    stored, _ = db.upsert_job(_job(source_url=DISNAKERJA_POST))
+    again, _ = db.upsert_job(_job(apply_url="mailto:hr@acme.co.id", recruiter_contact="hr@acme.co.id", source_url=DISNAKERJA_POST))
+    assert again.id == stored.id and again.apply_url == "mailto:hr@acme.co.id"
+    assert apply_url_score("mailto:hr@acme.co.id") > apply_url_score(DISNAKERJA_POST)
+    assert apply_url_score("mailto:hr@acme.co.id") < apply_url_score("https://career.acme.co.id/1")
 
 
 def test_loker_id_jsonld_description_link():

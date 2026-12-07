@@ -17,7 +17,9 @@ import html
 import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
+
+from app.ai.id_extract import extract_hr_email
 
 # Sites that repost other employers' vacancies. A link to one of these is never "direct".
 PROMOTER_HOSTS: tuple[str, ...] = (
@@ -223,8 +225,28 @@ def find_direct_apply(body_html: str, *, page_url: str = "", company: str = "") 
     return candidates[-1][2]
 
 
+def email_apply_url(text: str, *, title: str = "") -> tuple[str, str]:
+    """``(mailto_url, email)`` for an HR email in the post text, or ``("", "")``.
+
+    Used when a post has no apply link but says "kirim CV ke rekrutmen@...": the
+    Apply button then opens the employer's inbox instead of the repost. The
+    promoter's own addresses (info@disnakerja.com, ...) never count.
+    """
+    email = extract_hr_email(text or "")
+    if not email:
+        return "", ""
+    domain = email.rsplit("@", 1)[-1].lower()
+    if _matches(domain, "", PROMOTER_HOSTS):
+        return "", ""
+    url = f"mailto:{email}"
+    if title:
+        url += "?subject=" + quote(f"Lamaran {title}"[:120])
+    return url, email
+
+
 __all__ = [
     "ApplyLink",
+    "email_apply_url",
     "ATS_HOSTS",
     "BOARD_HOSTS",
     "FORM_HOSTS",
