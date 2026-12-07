@@ -25,7 +25,7 @@ import httpx
 
 from app.ai.classifier import extract_skills_from_text
 from app.ai.id_extract import extract_deadline, extract_salary_text, format_salary_range
-from app.ingestion.apply_links import find_direct_apply
+from app.ingestion.apply_links import email_apply_url, find_direct_apply
 from app.ingestion.ats import _strip_html
 from app.ingestion.source_utils import (
     is_indonesia_location,
@@ -336,6 +336,7 @@ def jobposting_jsonld_to_job(
         page_url=page_url,
         company=company,
     )
+    mailto, hr_email = ("", "") if direct else email_apply_url(description, title=title)
     return Job(
         external_id=ext_id[:120],
         source=source,
@@ -349,8 +350,9 @@ def jobposting_jsonld_to_job(
         salary_text=salary_text,
         posted_at=posted_at,
         deadline_at=deadline_at,
-        apply_url=direct.url if direct else page_url,
+        apply_url=direct.url if direct else (mailto or page_url),
         source_url=page_url,
+        recruiter_contact=hr_email,
         description_text=(description or f"{title} at {company} ({location}).")[:6000],
         skills_required=skills[:12],
     )
@@ -641,6 +643,7 @@ def wp_post_to_job(
         return None
 
     direct = find_direct_apply(body_html, page_url=link, company=company)
+    mailto, hr_email = ("", "") if direct else email_apply_url(description, title=raw_title)
     return Job(
         external_id=str(post_id),
         source=source,
@@ -654,8 +657,9 @@ def wp_post_to_job(
         salary_text=extract_salary_text(description),
         posted_at=posted_at,
         deadline_at=deadline_at,
-        apply_url=direct.url if direct else link,
+        apply_url=direct.url if direct else (mailto or link),
         source_url=link,
+        recruiter_contact=hr_email,
         description_text=description[:6000],
         skills_required=extract_skills_from_text(f"{raw_title} {description}")[:12],
         fresh_grad_hint=bool(post_cats & fresh_cats),

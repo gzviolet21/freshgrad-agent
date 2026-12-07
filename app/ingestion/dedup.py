@@ -190,7 +190,9 @@ def _host_matches(host: str, needles: Iterable[str]) -> bool:
 
 
 def apply_url_score(url: str) -> int:
-    """3 = employer site / ATS, 2 = job board, 1 = generic aggregator, 0 = missing."""
+    """3 = employer site / ATS, 2 = job board or employer email, 1 = generic aggregator, 0 = missing."""
+    if (url or "").strip().lower().startswith("mailto:"):
+        return 2
     try:
         host = (urlparse((url or "").strip()).hostname or "").lower()
     except ValueError:
