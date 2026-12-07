@@ -31,11 +31,12 @@ async def push_jobs_to_server(
     jobs: Sequence[Job],
     *,
     source_prefix: str = "",
-    batch_size: int = 500,
-    timeout: float = 60.0,
+    batch_size: int = 25,
+    timeout: float = 180.0,
+    max_retries: int = 2,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> dict[str, int]:
-    """POST normalized Job objects in chunks to ``POST /api/ingest/jobs``."""
+    """POST normalized Job objects in small chunks to ``POST /api/ingest/jobs``."""
     totals = {
         "fetched": 0,
         "accepted_fresh_grad": 0,
@@ -58,8 +59,20 @@ async def push_jobs_to_server(
                 "jobs": [j.model_dump(mode="json") for j in chunk],
                 "source_prefix": source_prefix if i == 0 else "",
             }
-            resp = await client.post(endpoint, json=payload)
-            resp.raise_for_status()
+            resp: Optional[httpx.Response] = None
+            for attempt in range(1, max_retries + 2):
+                try:
+                    resp = await client.post(endpoint, json=payload)
+                    if resp.status_code in (502, 503, 504) and attempt <= max_retries:
+                        await asyncio.sleep(3.0 * attempt)
+                        continue
+                    resp.raise_for_status()
+                    break
+                except (httpx.ReadTimeout, httpx.ConnectError):
+                    if attempt > max_retries:
+                        raise
+                    await asyncio.sleep(3.0 * attempt)
+            assert resp is not None
             data = resp.json()
             for key in totals:
                 totals[key] += int(data.get(key, 0))
