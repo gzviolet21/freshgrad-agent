@@ -226,10 +226,10 @@ def jobstreet_item_to_job(item: dict[str, Any]) -> Optional[Job]:
 async def fetch_jobstreet_apify_jobs(
     api_token: str,
     *,
-    actor_id: str = "shahidirfan~jobstreet-jobs-scraper",
+    actor_id: str = "easyapi~jobstreet-job-scraper",
     locations: Iterable[str] = DEFAULT_JOBSTREET_LOCATIONS[:6],
     max_items: int = 200,
-    timeout: float = 120.0,
+    timeout: float = 180.0,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> list[Job]:
     """Fetch JobStreet Indonesia jobs via an Apify actor (bypasses Cloudflare 403)."""
@@ -237,12 +237,18 @@ async def fetch_jobstreet_apify_jobs(
     if not token:
         return []
     url = f"https://api.apify.com/v2/acts/{actor_id}/run-sync-get-dataset-items"
+    search_urls = [
+        f"https://id.jobstreet.com/id/jobs/in-{loc.lower().replace(' ', '-')}/full-time"
+        for loc in locations
+    ] or ["https://id.jobstreet.com/id/jobs/full-time"]
     payload = {
-        "country": "ID",
-        "siteKey": "ID-Main",
-        "locations": list(locations),
-        "workType": "Full time",
+        "jobSearchUrls": search_urls,
         "maxItems": max_items,
+        "scrapeJobDescription": True,
+        "proxyConfiguration": {
+            "useApifyProxy": True,
+            "apifyProxyGroups": ["RESIDENTIAL"],
+        },
     }
     try:
         async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
@@ -288,7 +294,7 @@ async def fetch_jobstreet_id_jobs(
     if transport is None:
         apify_token = os.getenv("APIFY_API_TOKEN", "").strip()
         if apify_token and not apify_token.lower().startswith("your_"):
-            actor_id = os.getenv("APIFY_JOBSTREET_ACTOR_ID", "").strip() or "shahidirfan~jobstreet-jobs-scraper"
+            actor_id = os.getenv("APIFY_JOBSTREET_ACTOR_ID", "").strip() or "easyapi~jobstreet-job-scraper"
             return await fetch_jobstreet_apify_jobs(
                 apify_token,
                 actor_id=actor_id,
