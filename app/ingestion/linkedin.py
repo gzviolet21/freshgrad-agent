@@ -266,8 +266,8 @@ async def fetch_linkedin_id_jobs(
     max_pages_per_query: int = 1,
     fetch_details: bool = True,
     max_detail_fetches: int = 80,
-    max_blocked_responses: int = 3,
-    request_delay: float = 0.8,
+    max_blocked_responses: int = 6,
+    request_delay: float = 1.4,
     timeout: float = 15.0,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> list[Job]:
@@ -275,7 +275,7 @@ async def fetch_linkedin_id_jobs(
     cards_by_id: dict[str, LinkedInCard] = {}
     blocked_count = 0
     aborted = False
-    sem = asyncio.Semaphore(2)
+    sem = asyncio.Semaphore(1)
     lock = asyncio.Lock()
 
     async def _get(client: httpx.AsyncClient, url: str, params: Optional[dict[str, str]] = None) -> Optional[str]:
@@ -294,6 +294,7 @@ async def fetch_linkedin_id_jobs(
                 return None
 
             if resp.status_code in _BLOCK_STATUSES or _is_authwall(resp):
+                should_backoff = False
                 async with lock:
                     blocked_count += 1
                     if blocked_count >= max_blocked_responses and not aborted:
@@ -303,6 +304,10 @@ async def fetch_linkedin_id_jobs(
                             blocked_count,
                             resp.status_code,
                         )
+                    elif resp.status_code == 429 and request_delay > 0:
+                        should_backoff = True
+                if should_backoff:
+                    await asyncio.sleep(min(10.0, 3.0 * blocked_count))
                 return None
             if resp.status_code != 200:
                 logger.warning("LinkedIn returned HTTP %s for %s", resp.status_code, url)
@@ -345,14 +350,17 @@ async def fetch_linkedin_id_jobs(
         results: list[Job] = []
         candidates = list(cards_by_id.values())
         detail_budget = max_detail_fetches if fetch_details else 0
+        detail_blocked = 0
 
         for idx, card in enumerate(candidates):
             desc = ""
             criteria: dict[str, str] = {}
-            if idx < detail_budget and not aborted:
+            if idx < detail_budget and not aborted and detail_blocked < 3:
                 detail_html = await _get(client, f"{LINKEDIN_GUEST_DETAIL_URL}/{card.job_id}")
                 if detail_html:
                     desc, criteria = parse_linkedin_detail(detail_html)
+                else:
+                    detail_blocked += 1
             job = linkedin_card_to_job(card, description_text=desc, criteria=criteria)
             if job is not None:
                 results.append(job)

@@ -264,8 +264,19 @@ async def fetch_jobstreet_id_jobs(
             if request_delay > 0:
                 await asyncio.sleep(request_delay)
             try:
-                resp = await client.get(JOBSTREET_SEARCH_URL, params=params)
-            except httpx.HTTPError as exc:
+                if transport is None:
+                    try:
+                        from curl_cffi.requests import AsyncSession  # type: ignore[import-not-found]
+                    except ImportError:
+                        AsyncSession = None
+                    if AsyncSession is not None:
+                        async with AsyncSession(impersonate="chrome", timeout=timeout) as cffi:
+                            resp = await cffi.get(JOBSTREET_SEARCH_URL, params=params, headers=_HEADERS)
+                    else:
+                        resp = await client.get(JOBSTREET_SEARCH_URL, params=params)
+                else:
+                    resp = await client.get(JOBSTREET_SEARCH_URL, params=params)
+            except Exception as exc:
                 logger.warning("JobStreet request error (%s p%d): %s", where, page, exc)
                 return []
 
