@@ -24,4 +24,4 @@ jobs:
           echo "== recent ingestion / backfill log lines =="
           $SSH 'docker logs --since 6h sharelok-app 2>&1 | grep -E "Ingestion complete|Apply-link backfill" | tail -n 10' || true
           echo "== audit =="
-          $SSH 'docker exec -i sharelok-app python - 60' < scripts/prod_apply_audit.py
+          $SSH 'docker exec -i sharelok-app python -' < scripts/prod_apply_audit2.py
