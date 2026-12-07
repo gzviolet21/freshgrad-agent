@@ -10,7 +10,7 @@ conn = sqlite3.connect("file:/data/freshgrad.db?mode=ro", uri=True)
 conn.row_factory = sqlite3.Row
 likes = " OR ".join(f"apply_url LIKE '%{h}%' OR source_url LIKE '%{h}%'" for h in PROMOTER_URL_NEEDLES)
 rows = conn.execute(f"SELECT * FROM jobs WHERE is_fresh_grad = 1 AND ({likes}) ORDER BY id DESC").fetchall()
-jobs = [Database._row_to_job(r) for r in rows]
+jobs = [Database._row_to_job(None, r) for r in rows]
 print("promoter-sourced live rows:", len(jobs))
 
 async def main():
