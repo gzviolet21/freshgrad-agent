@@ -7,10 +7,10 @@ on:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Dry run of the new resolver on the VM (read-only DB mount)
+      - name: Read-only health + audit on the VM
         env:
           GCP_SSH_KEY: ${{ secrets.GCP_SSH_KEY }}
           GCP_VM_HOST: ${{ secrets.GCP_VM_HOST }}
@@ -19,6 +19,11 @@ jobs:
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           printf '%s\n' "${GCP_SSH_KEY}" > ~/.ssh/k && chmod 600 ~/.ssh/k
           SSH="ssh -q -i $HOME/.ssh/k -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 ${GCP_VM_USER}@${GCP_VM_HOST}"
-          tar czf /tmp/audit_app.tgz app scripts/prod_apply_dryrun.py
-          $SSH 'rm -rf /tmp/sharelok-audit && mkdir -p /tmp/sharelok-audit && tar xzf - -C /tmp/sharelok-audit' < /tmp/audit_app.tgz
-          $SSH 'docker exec sharelok-app rm -rf /tmp/newcode && docker cp /tmp/sharelok-audit sharelok-app:/tmp/newcode && docker exec -e PYTHONPATH=/tmp/newcode -w /tmp sharelok-app python /tmp/newcode/scripts/prod_apply_dryrun.py; docker exec sharelok-app rm -rf /tmp/newcode; rm -rf /tmp/sharelok-audit'
+          echo "== health =="
+          $SSH 'date -u; uptime; free -m; cd ~/freshgrad-agent && git log --oneline -1; docker ps --format "{{.Names}} {{.Status}} {{.Image}}"; curl -s -m 10 http://127.0.0.1:8000/health || docker exec sharelok-app python -c "import urllib.request;print(urllib.request.urlopen(\"http://127.0.0.1:8000/health\",timeout=10).read().decode())"'
+          echo "== deploy log tail =="
+          $SSH 'tail -n 25 ~/sharelok-deploy.log' || true
+          echo "== app log (last 90 min, filtered) =="
+          $SSH 'docker logs --since 90m sharelok-app 2>&1 | grep -viE "getUpdates|HTTP Request: POST https://api.telegram" | grep -iE "error|warn|traceback|ingest|backfill|started|startup|health|killed|memory" | tail -n 60' || true
+          echo "== audit =="
+          $SSH 'docker exec -i sharelok-app python - 0' < scripts/prod_apply_audit.py | sed -n '1,40p'
