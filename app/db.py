@@ -85,7 +85,7 @@ _JOB_COLS = (
     "min_yoe", "max_yoe", "is_fresh_grad", "visa_sponsored", "salary_text",
     "posted_at", "deadline_at", "recruiter_contact", "apply_url",
     "short_code", "description_text", "skills_json", "embedding_json", "embedding_blob",
-    "created_at", "fingerprint",
+    "created_at", "fingerprint", "source_url",
 )
 _MATCH_COLS = (
     "id", "user_id", "job_id", "score", "fit_reasons_json",
@@ -189,6 +189,7 @@ class Database:
                     embedding_blob BLOB,
                     created_at TEXT NOT NULL,
                     fingerprint TEXT NOT NULL DEFAULT '',
+                    source_url TEXT NOT NULL DEFAULT '',
                     UNIQUE(source, external_id)
                 );
 
@@ -286,6 +287,8 @@ class Database:
                 conn.execute("ALTER TABLE jobs ADD COLUMN industry TEXT NOT NULL DEFAULT ''")
             if "embedding_blob" not in columns:
                 conn.execute("ALTER TABLE jobs ADD COLUMN embedding_blob BLOB")
+            if "source_url" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN source_url TEXT NOT NULL DEFAULT ''")
 
             cv_columns = {r["name"] for r in conn.execute("PRAGMA table_info(user_cvs)").fetchall()}
             if "embedding_blob" not in cv_columns:
@@ -665,6 +668,7 @@ class Database:
             ),
             created_at=_from_iso(row[f"{prefix}created_at"]),
             fingerprint=row[f"{prefix}fingerprint"] or "",
+            source_url=(row[f"{prefix}source_url"] or "") if f"{prefix}source_url" in keys else "",
         )
 
     @staticmethod
@@ -678,7 +682,7 @@ class Database:
                 min_yoe = ?, max_yoe = ?,
                 is_fresh_grad = ?, visa_sponsored = ?, salary_text = ?,
                 posted_at = COALESCE(?, posted_at), deadline_at = ?,
-                recruiter_contact = ?, apply_url = ?,
+                recruiter_contact = ?, apply_url = ?, source_url = ?,
                 description_text = ?, skills_json = ?, embedding_json = '[]',
                 embedding_blob = ?, fingerprint = ?
             WHERE id = ?
@@ -701,6 +705,7 @@ class Database:
                 _to_iso(job.deadline_at),
                 job.recruiter_contact,
                 job.apply_url,
+                job.source_url,
                 job.description_text,
                 json.dumps(job.skills_required),
                 _pack_embedding(job.embedding),
@@ -763,8 +768,9 @@ class Database:
                 min_yoe, max_yoe,
                 is_fresh_grad, visa_sponsored, salary_text, posted_at, deadline_at,
                 recruiter_contact, apply_url, short_code, description_text,
-                skills_json, embedding_json, embedding_blob, created_at, fingerprint, last_seen_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?)
+                skills_json, embedding_json, embedding_blob, created_at, fingerprint, last_seen_at,
+                source_url
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?)
             """,
             (
                 job.external_id,
@@ -793,6 +799,7 @@ class Database:
                 now,
                 fp,
                 now,
+                job.source_url,
             ),
         )
         if not return_job:

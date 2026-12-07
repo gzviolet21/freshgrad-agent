@@ -85,6 +85,10 @@ class Job(BaseModel):
     deadline_at: Optional[datetime] = None
     recruiter_contact: str = ""
     apply_url: str
+    # The aggregator post we ingested this job from (Disnakerja, Loker.id, ...).
+    # ``apply_url`` is the most direct link found in that post (careers page / ATS /
+    # form) or the post itself when none was found. Empty for direct sources.
+    source_url: str = ""
     short_code: str = ""
     description_text: str = ""
     skills_required: list[str] = Field(default_factory=list)

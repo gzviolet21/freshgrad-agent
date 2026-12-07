@@ -33,6 +33,21 @@ class IngestSummary:
     reused_cached_embeddings: int = 0
     by_country: dict[str, int] = field(default_factory=dict)
     by_source: dict[str, int] = field(default_factory=dict)
+    # Aggregator-sourced jobs (``source_url`` set) by how they can be applied to:
+    # "<source>:direct" (careers/ATS/form link found), ":email" (HR email only),
+    # ":aggregator" (only the repost).
+    apply_links: dict[str, int] = field(default_factory=dict)
+
+
+def apply_link_kind(job) -> str:
+    """"direct" | "email" | "aggregator" for an aggregator-sourced job, "" otherwise."""
+    if not job.source_url:
+        return ""
+    if job.apply_url and job.apply_url != job.source_url:
+        return "direct"
+    if "@" in (job.recruiter_contact or ""):
+        return "email"
+    return "aggregator"
 
 
 def ingest_jobs(
@@ -52,6 +67,7 @@ def ingest_jobs(
     reused_cached = 0
     countries: Counter[str] = Counter()
     sources: Counter[str] = Counter()
+    link_kinds: Counter[str] = Counter()
 
     unique_jobs, deduped = dedupe_jobs(raw_jobs)
     if deduped:
@@ -90,6 +106,9 @@ def ingest_jobs(
         accepted += 1
         countries[enriched.country or "SEA"] += 1
         sources[enriched.source.split(":")[0]] += 1
+        kind = apply_link_kind(enriched)
+        if kind:
+            link_kinds[f"{enriched.source.split(':')[0]}:{kind}"] += 1
     inserted, updated = db.upsert_jobs_batch(eligible_jobs)
 
     summary = IngestSummary(
@@ -102,6 +121,7 @@ def ingest_jobs(
         reused_cached_embeddings=reused_cached,
         by_country=dict(countries),
         by_source=dict(sources),
+        apply_links=dict(sorted(link_kinds.items())),
     )
     logger.info("Ingestion complete: %s", summary)
     return summary
@@ -237,6 +257,7 @@ async def _cli_main() -> None:
     print(f"Demo seed cleared   : {summary.seed_cleared}")
     print(f"By country          : {summary.by_country}")
     print(f"By source           : {summary.by_source}")
+    print(f"Apply links         : {summary.apply_links}")
 
     sample_jobs = db.list_unmatched_fresh_grad_jobs(user_id=-1)[:8]
     if sample_jobs:

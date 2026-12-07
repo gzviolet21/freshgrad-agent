@@ -180,6 +180,8 @@ _AGGREGATOR_HOSTS = (
     "monster.com", "bebee.com", "jobleads.com", "whatjobs.com", "adzuna.", "google.com",
     "jobrapido.com", "neuvoo", "recruit.net", "lokerjakarta", "loker.id", "trovit",
     "jobsora", "learn4good", "expertini", "jobisjob",
+    # Indonesian promoter sites that repost other employers' vacancies.
+    "disnakerja.com", "lokerbumn.com", "bursakerjadepnaker.com", "lokerjogja.id",
 )
 
 
@@ -244,6 +246,7 @@ def merge_jobs(primary: Job, secondary: Job) -> Job:
             "deadline_at": p.deadline_at or s.deadline_at,
             "recruiter_contact": p.recruiter_contact.strip() or s.recruiter_contact.strip(),
             "apply_url": apply_url,
+            "source_url": p.source_url or s.source_url,
             "description_text": description,
             "embedding": embedding,
             "skills_required": union_skills(p.skills_required, s.skills_required),
