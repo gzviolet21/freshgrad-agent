@@ -371,6 +371,15 @@ html, body {
   overflow: hidden;
 }
 
+.swipe-card.card-enter {
+  animation: cardEnter 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes cardEnter {
+  from { transform: translateY(12px) scale(0.97); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
 .swipe-card.dragging {
   transition: none;
   cursor: grabbing;
