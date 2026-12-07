@@ -72,7 +72,7 @@ async def _fetch_body(client: httpx.AsyncClient, job: Job, page_url: str, delay:
     """Post body HTML, or None when the post is gone (404/410)."""
     wp_url = _WP_URL_BY_SOURCE.get(job.source)
     if wp_url and job.external_id.isdigit():
-        r = await _get(client, f"{wp_url}/{job.external_id}", delay, params={"_fields": "content"})
+        r = await _get(client, f"{wp_url}/{job.external_id}", delay, params={"_fields": "content"}, follow_redirects=True)
         if r.status_code in (404, 410):
             return None
         if r.status_code != 200:
@@ -104,7 +104,10 @@ def extract_jsonld_safe(text: str) -> list[dict]:
 
 async def _apply_button_target(client: httpx.AsyncClient, page_url: str, delay: float) -> str:
     """Follow the promoter's APPLY NOW button (``{post}/download/``) to the employer link."""
+    # No redirect following here: a 302 back to the post means "no apply button".
     r = await _get(client, page_url.rstrip("/") + "/download/", delay)
+    if r.status_code in (301, 308) and "/download" in r.headers.get("location", ""):
+        r = await _get(client, r.headers["location"], delay)  # http -> https / bare -> www
     if r.status_code != 200:  # 302 back to the post = no button; 404 = other theme
         return ""
     for url, _label in extract_download_links(r.text, base_url=page_url)[:MAX_BUTTONS]:
@@ -157,8 +160,8 @@ async def backfill_direct_apply_links(
     db: Database,
     *,
     limit: int = 60,
-    concurrency: int = 3,
-    delay: float = 0.3,
+    concurrency: int = 2,
+    delay: float = 0.5,
     timeout: float = 12.0,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> dict[str, int]:
