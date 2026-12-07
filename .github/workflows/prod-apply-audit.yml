@@ -1,0 +1,27 @@
+name: Prod apply-link audit (read-only)
+
+on:
+  push:
+    branches: [claude/prod-apply-audit]
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read-only audit on the VM
+        env:
+          GCP_SSH_KEY: ${{ secrets.GCP_SSH_KEY }}
+          GCP_VM_HOST: ${{ secrets.GCP_VM_HOST }}
+          GCP_VM_USER: ${{ secrets.GCP_VM_USER }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "${GCP_SSH_KEY}" > ~/.ssh/k && chmod 600 ~/.ssh/k
+          SSH="ssh -q -i $HOME/.ssh/k -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 ${GCP_VM_USER}@${GCP_VM_HOST}"
+          echo "== deployed version =="
+          $SSH 'cd ~/freshgrad-agent && git log --oneline -1'
+          echo "== recent ingestion / backfill log lines =="
+          $SSH 'docker logs --since 6h sharelok-app 2>&1 | grep -E "Ingestion complete|Apply-link backfill" | tail -n 10' || true
+          echo "== audit =="
+          $SSH 'docker exec -i sharelok-app python - 60' < scripts/prod_apply_audit.py
