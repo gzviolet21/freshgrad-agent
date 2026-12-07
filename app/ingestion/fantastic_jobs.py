@@ -46,16 +46,55 @@ def _as_list(value: Any) -> list[str]:
     return [str(value)] if str(value).strip() else []
 
 
+def _level_name(value: Any) -> str:
+    """A hierarchy level may be a plain string or an object like {"name": ..., "*_gid": ...}."""
+    if isinstance(value, dict):
+        value = value.get("name") or value.get("label") or ""
+    return str(value or "").strip()
+
+
+def _first_level(loc: dict[str, Any], keys: tuple[str, ...]) -> str:
+    for k in keys:
+        name = _level_name(loc.get(k))
+        if name:
+            return name
+    return ""
+
+
+def _structured_location_text(loc: dict[str, Any]) -> str:
+    """'City, Region, Country' from one structured location object.
+
+    Handles the GA ``locations_normalized_structured`` objects (borough/city/county up to
+    continent, each level with a stable ``*_gid``) and the older schema.org-style
+    ``addressLocality`` / ``addressRegion`` / ``addressCountry`` dicts.
+    """
+    city = _first_level(loc, ("city", "locality", "county", "addressLocality"))
+    region = _first_level(loc, ("region", "state", "province", "addressRegion"))
+    country = _first_level(loc, ("country", "country_name", "addressCountry"))
+    return ", ".join(p for p in (city, region, country) if p)
+
+
+# Fantastic.jobs made the normalized location fields GA on 2026-12-07:
+# ``locations_normalized`` replaces ``locations_derived`` and ``locations_normalized_structured``
+# replaces the beta ``locations_derived_structured`` (removed 2026-12-21). The old keys stay as
+# fallbacks so older payloads (and the RapidAPI Active Jobs DB mirror) still parse.
+LOCATION_KEYS = (
+    "locations_normalized",
+    "locations_normalized_structured",
+    "locations_derived",
+    "locations_alt",
+    "locations",
+)
+
+
 def _location_text(item: dict[str, Any]) -> str:
-    """Best human-readable location: derived 'City, Region, Country' strings first."""
-    for key in ("locations_derived", "locations_alt", "locations"):
+    """Best human-readable location: normalized 'City, Region, Country' strings first."""
+    for key in LOCATION_KEYS:
         vals = item.get(key)
         texts: list[str] = []
         for v in _as_list(vals) if not isinstance(vals, list) else vals:
             if isinstance(v, dict):
-                parts = [v.get("city") or v.get("addressLocality"), v.get("region") or v.get("addressRegion"),
-                         v.get("country") or v.get("addressCountry")]
-                text = ", ".join(str(p) for p in parts if p)
+                text = _structured_location_text(v)
             else:
                 text = str(v)
             if text.strip():
