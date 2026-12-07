@@ -476,6 +476,23 @@ function setTab(tabName) {
   renderAll();
 }
 
+// Same exit motion for swipe gestures and the Lewati/Lanjut buttons, so a
+// tap feels identical to a swipe. Resolves once the card is off-screen.
+function flyOutCard(dir, stampClass = null) {
+  const card = $("#swipe-card");
+  if (!card) return Promise.resolve();
+  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  if (stampClass) {
+    const stamp = card.querySelector(`.${stampClass}`);
+    if (stamp) stamp.style.opacity = "1";
+  }
+  card.classList.remove("dragging", "card-enter");
+  card.style.pointerEvents = "none";
+  card.style.transform = `translate3d(${dir * 420}px, 24px, 0) rotate(${dir * 14}deg)`;
+  card.style.opacity = "0";
+  return new Promise((resolve) => setTimeout(resolve, reduced ? 0 : 200));
+}
+
 function attachSwipeHandlers(card, job) {
   if (!card || !job) return;
   let startX = 0;
@@ -522,9 +539,7 @@ function attachSwipeHandlers(card, job) {
     card.classList.remove("dragging");
     if (lockedAxis === "h" && Math.abs(dx) >= THRESHOLD) {
       const dir = dx > 0 ? 1 : -1;
-      card.style.transform = `translate3d(${dir * 420}px, 24px, 0) rotate(${dir * 14}deg)`;
-      card.style.opacity = "0";
-      setTimeout(() => completeSwipe(job, dir > 0 ? "save" : "dismiss"), 160);
+      flyOutCard(dir).then(() => completeSwipe(job, dir > 0 ? "save" : "dismiss"));
     } else {
       card.style.transform = "";
       if (saveStamp) saveStamp.style.opacity = "0";
@@ -626,12 +641,14 @@ function renderLoker() {
     ? `<span class="meta-pill salary-yes">${ICONS.wallet} ${esc(job.salary_text)}</span>`
     : `<span class="meta-pill salary-no">${ICONS.wallet} ${esc(tr("salary_missing"))}</span>`;
   const hasDeckPeek = state.jobQueue.length > 0;
+  const enterAnim = state.cardEnter;
+  state.cardEnter = false;
 
   root.innerHTML = `
     ${contextBar}
     <div class="deck-stage">
       ${hasDeckPeek ? `<div class="deck-peek"></div>` : ""}
-      <div class="card swipe-card" id="swipe-card">
+      <div class="card swipe-card${enterAnim ? " card-enter" : ""}" id="swipe-card">
         <span class="swipe-stamp stamp-save">${esc(tr("stamp_save"))}</span>
         <span class="swipe-stamp stamp-skip">${esc(tr("stamp_skip"))}</span>
 
@@ -692,7 +709,16 @@ function renderLoker() {
   $("#btn-tailor").onclick = () => openTailoringSheet(job.id);
   $("#btn-save").onclick = () => completeSwipe(job, "save", true);
   $("#btn-skip").onclick = () => openSkipSheet(job.id);
-  $("#btn-next").onclick = () => advanceDeck(job, "next");
+  $("#btn-next").onclick = async () => {
+    if (state.cardBusy) return;
+    state.cardBusy = true;
+    try {
+      await flyOutCard(-1);
+      await advanceDeck(job, "next");
+    } finally {
+      state.cardBusy = false;
+    }
+  };
   if ($("#btn-undo")) $("#btn-undo").onclick = () => undoLastSwipe();
   attachSwipeHandlers($("#swipe-card"), job);
 }
@@ -1115,7 +1141,7 @@ async function prefetchDeck(replaceCurrent = false) {
   }
 }
 
-async function completeSwipe(job, action, keepIfSaveButton = false) {
+async function completeSwipe(job, action, keepIfSaveButton = false, reason = null) {
   if (!job) return;
   if (keepIfSaveButton && action === "save") {
     await actOnJob(job.id, "save", false, null, job);
@@ -1125,6 +1151,7 @@ async function completeSwipe(job, action, keepIfSaveButton = false) {
   state.lastSwiped = { job, action };
   if (state.jobQueue.length > 0) {
     state.currentJob = state.jobQueue.shift();
+    state.cardEnter = true;
     renderAll();
   } else {
     state.currentJob = null;
@@ -1132,7 +1159,7 @@ async function completeSwipe(job, action, keepIfSaveButton = false) {
     renderLoker();
   }
 
-  await actOnJob(job.id, action, false, null, job);
+  await actOnJob(job.id, action, false, reason, job);
   if (!state.currentJob || state.jobQueue.length < 2) {
     prefetchDeck(!state.currentJob);
   }
@@ -1141,6 +1168,7 @@ async function completeSwipe(job, action, keepIfSaveButton = false) {
 async function advanceDeck(job, _mode) {
   if (state.jobQueue.length > 0) {
     state.currentJob = state.jobQueue.shift();
+    state.cardEnter = true;
     renderAll();
     if (state.jobQueue.length < 2) prefetchDeck(false);
     return;
@@ -1191,9 +1219,9 @@ async function actOnJob(jobId, action, reloadOnDismiss = true, reason = null, jo
       if (state.currentJob?.id === jobId) state.currentJob.status = "saved";
       showToast(tr("saved_toast"));
       renderAll();
-    } else if (action === "dismiss" && reloadOnDismiss) {
+    } else if (action === "dismiss") {
       if (res.learned_keyword) showToast(`Blokir: ${res.learned_keyword}`);
-      await advanceDeck(jobObj, "dismiss");
+      if (reloadOnDismiss) await advanceDeck(jobObj, "dismiss");
     }
   } catch (err) {
     showToast(err.message);
@@ -1210,15 +1238,21 @@ function openSkipSheet(jobId) {
       <button class="btn btn-outline btn-full" id="sk-loc">${esc(tr("skip_location"))}</button>
     </div>`
   );
-  const handleReason = (reason) => {
+  const handleReason = async (reason) => {
     closeSheet();
-    if (job) {
-      state.lastSwiped = { job, action: "dismiss" };
-      if (state.jobQueue.length > 0) state.currentJob = state.jobQueue.shift();
-      else state.currentJob = null;
-      renderAll();
+    if (!job) {
+      actOnJob(jobId, "dismiss", true, reason, null);
+      return;
     }
-    actOnJob(jobId, "dismiss", true, reason, job);
+    if (state.cardBusy) return;
+    state.cardBusy = true;
+    try {
+      // Same path as a left swipe: fly out, then advance the deck once.
+      await flyOutCard(-1, "stamp-skip");
+      await completeSwipe(job, "dismiss", false, reason);
+    } finally {
+      state.cardBusy = false;
+    }
   };
   $("#sk-domain").onclick = () => handleReason("domain");
   $("#sk-senior").onclick = () => handleReason("senior");

@@ -3,6 +3,7 @@
 > **Rule**: Read this before starting work, claim your task, run `pytest -v` before marking done, and leave a short handoff note.
 
 ## Done
+- [x] **Web UI: smooth Lewati/Lanjut buttons**: Skip-reason sheet + Next button now reuse the swipe fly-out (`flyOutCard`) and a card-enter animation; fixed skip sheet advancing the deck twice (silently dropped the next job). Cache-bust `?v=8`. (`Claude Code`)
 - [x] **MVP Core**: SQLite DB, CV parser (PDF/DOCX), Gemini AI client + offline fallback, Telegram bot (`python-telegram-bot`), FastAPI link tracker (`Antigravity`)
 - [x] **Live SEA Ingestion**: Concurrent Greenhouse/Lever/Ashby + Jobicy/Remotive + RapidAPI JSearch v5 (`/search-v2`) (`Antigravity`)
 - [x] **Indonesia / Jabodetabek Pivot**: Tuned JSearch `country=id` + `language=id`, Bahasa Indonesia 0–2 YOE classifier (`magang`/`PKL` filter, `Staff` handling), `🏙️ Jabodetabek` onboarding & location aliases, phone-ready `🔗 Apply Now` button (`Antigravity`)
