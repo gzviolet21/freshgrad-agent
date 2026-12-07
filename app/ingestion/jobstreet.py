@@ -154,22 +154,30 @@ def _extract_industry(item: dict[str, Any]) -> str:
 
 
 def jobstreet_item_to_job(item: dict[str, Any]) -> Optional[Job]:
-    """Normalize one SEEK/JobStreet v5 search result into a Job (None if unusable/non-FG)."""
-    job_id = str(item.get("id") or "").strip()
-    title = (item.get("title") or "").strip()
+    """Normalize one SEEK/JobStreet v5 or Apify easyapi item into a Job (None if unusable/non-FG)."""
+    job_id = str(item.get("id") or item.get("jobId") or item.get("job_id") or "").strip()
+    apply_url = str(item.get("jobUrl") or item.get("url") or item.get("link") or "").strip()
+    if not job_id and apply_url:
+        m = re.search(r"/job/(\d+)", apply_url)
+        if m:
+            job_id = m.group(1)
+    title = str(item.get("title") or item.get("jobTitle") or "").strip()
     if not job_id or not title or title_is_excluded(title):
         return None
     if not _is_fulltime(item):
-        return None
+        work_type_str = str(item.get("workType") or "").lower()
+        if not any(tok in work_type_str for tok in ("full time", "full-time", "penuh waktu")):
+            return None
 
     advertiser = item.get("advertiser") if isinstance(item.get("advertiser"), dict) else {}
     company = (
-        (item.get("companyName") or "").strip()
-        or (advertiser.get("description") or "").strip()
+        str(item.get("companyName") or item.get("company") or "").strip()
+        or str(advertiser.get("description") or advertiser.get("name") or "").strip()
         or "Confidential"
     )
 
-    location = _extract_location(item)
+    raw_loc = item.get("location")
+    location = raw_loc.strip() if isinstance(raw_loc, str) and raw_loc.strip() else _extract_location(item)
     if location != "Indonesia" and not is_indonesia_location(location):
         # SEEK ID-Main can occasionally surface overseas listings.
         locs = item.get("locations") or []
@@ -178,25 +186,24 @@ def jobstreet_item_to_job(item: dict[str, Any]) -> Optional[Job]:
             for entry in locs
             if isinstance(entry, dict)
         }
-        if "ID" not in country_codes:
+        if "ID" not in country_codes and "id.jobstreet.com" not in apply_url.lower():
             return None
 
-    teaser = (item.get("teaser") or "").strip()
+    teaser = str(item.get("description") or item.get("teaser") or "").strip()
     bullets = [str(b).strip() for b in (item.get("bulletPoints") or []) if str(b).strip()]
-    industry = _extract_industry(item)
+    industry = _extract_industry(item) or str(item.get("classification") or item.get("category") or "").strip()
     desc_parts = [p for p in (teaser, "\n".join(f"- {b}" for b in bullets)) if p]
     description_text = "\n\n".join(desc_parts)
 
     if not passes_fresh_grad_prefilter(title, description_text):
         return None
 
-    salary_text = (item.get("salaryLabel") or "").strip() or extract_salary_text(description_text)
+    salary_text = str(item.get("salaryLabel") or item.get("salary") or "").strip() or extract_salary_text(description_text)
     deadline_at = extract_deadline(description_text)
-    posted_at = parse_iso_datetime(item.get("listingDate"))
+    posted_at = parse_iso_datetime(item.get("listingDate") or item.get("postedAt") or item.get("datePosted"))
     work_mode = _extract_work_mode(item)
     is_remote = work_mode == "remote" or "remote" in f"{title} {location}".lower()
 
-    apply_url = (item.get("jobUrl") or "").strip()
     if not apply_url:
         apply_url = f"{JOBSTREET_JOB_BASE_URL}/{job_id}"
 
@@ -228,7 +235,7 @@ async def fetch_jobstreet_apify_jobs(
     *,
     actor_id: str = "easyapi~jobstreet-job-scraper",
     locations: Iterable[str] = DEFAULT_JOBSTREET_LOCATIONS[:6],
-    max_items: int = 200,
+    max_items: int = 100,
     timeout: float = 180.0,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> list[Job]:
@@ -237,14 +244,16 @@ async def fetch_jobstreet_apify_jobs(
     if not token:
         return []
     url = f"https://api.apify.com/v2/acts/{actor_id}/run-sync-get-dataset-items"
+    # Canonical JobStreet Indonesia URLs that do not redirect mid-page-evaluate in Puppeteer.
     search_urls = [
-        f"https://id.jobstreet.com/id/jobs/in-{loc.lower().replace(' ', '-')}/full-time"
-        for loc in locations
-    ] or ["https://id.jobstreet.com/id/jobs/full-time"]
+        "https://id.jobstreet.com/id/fresh-graduate-jobs/full-time",
+        "https://id.jobstreet.com/id/management-trainee-jobs/full-time",
+        "https://id.jobstreet.com/id/jobs/full-time",
+    ]
     payload = {
         "jobSearchUrls": search_urls,
         "maxItems": max_items,
-        "scrapeJobDescription": True,
+        "scrapeJobDescription": False,
         "proxyConfiguration": {
             "useApifyProxy": True,
             "apifyProxyGroups": ["RESIDENTIAL"],
@@ -273,7 +282,9 @@ async def fetch_jobstreet_apify_jobs(
             continue
         seen.add(job.external_id)
         results.append(job)
-    logger.info("JobStreet Indonesia (Apify): %d fresh-grad candidate roles", len(results))
+    if items and not results and isinstance(items[0], dict):
+        logger.warning("JobStreet Apify returned %d raw items but 0 normalized; sample keys: %s", len(items), list(items[0].keys())[:15])
+    logger.info("JobStreet Indonesia (Apify): %d fresh-grad candidate roles (from %d raw)", len(results), len(items))
     return results
 
 
