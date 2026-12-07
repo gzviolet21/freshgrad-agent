@@ -1256,6 +1256,63 @@ input, textarea, select {
   100% { background-position: -200% 0; }
 }
 
+.spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.loading-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-top: 8px;
+  border-radius: var(--r-md);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.loading-progress {
+  position: relative;
+  height: 3px;
+  width: 100%;
+  margin-top: 10px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.loading-progress::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 38%;
+  border-radius: 999px;
+  background: var(--primary);
+  animation: progress-slide 1.25s ease-in-out infinite;
+}
+
+@keyframes progress-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(280%); }
+}
+
+.dropzone.is-busy {
+  opacity: 0.82;
+  pointer-events: none;
+  border-color: var(--primary);
+}
+
 .hidden { display: none !important; }
 .small-muted { font-size: var(--fs-sm); color: var(--muted); }
 

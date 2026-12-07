@@ -88,6 +88,21 @@ const I18N = {
     upload_title: "Upload / Perbarui CV (PDF, DOCX,\u00A0Foto)",
     upload_hint: "Maksimal 5 MB · Bisa baca CV Canva atau foto\u00A0HP",
     uploading: "Membaca CV & menghitung skor ATS...",
+    loading_match_stages: [
+      "Menyaring loker 0–2 thn sesuai preferensi...",
+      "Menilai kecocokan CV dengan AI...",
+      "Sebentar lagi selesai, menyiapkan kartu loker...",
+    ],
+    loading_tailor_stages: [
+      "Menganalisis kata kunci ATS lowongan...",
+      "Menyusun ulang poin CV & draft DM HR...",
+      "Memverifikasi fakta CV, sebentar lagi...",
+    ],
+    loading_cv_stages: [
+      "Membaca teks & struktur CV...",
+      "Mengekstrak skill & menghitung skor ATS...",
+      "CV berbentuk gambar/Canva bisa memakan ~10 detik...",
+    ],
     ats_title: "Skor Kesiapan CV ATS",
     copy_score: "Bagikan / Salin Skor CV",
     roles_title: "Posisi Incaran",
@@ -193,6 +208,21 @@ const I18N = {
     upload_title: "Upload / Update CV (PDF, DOCX,\u00A0Photo)",
     upload_hint: "Max 5 MB · Supports Canva PDFs & phone\u00A0photos",
     uploading: "Reading CV & calculating ATS score...",
+    loading_match_stages: [
+      "Filtering 0–2 yr roles for your preferences...",
+      "Scoring CV fit with AI...",
+      "Almost done, preparing your job cards...",
+    ],
+    loading_tailor_stages: [
+      "Analyzing job ATS keywords...",
+      "Tailoring CV bullets & HR DM draft...",
+      "Verifying CV facts, almost ready...",
+    ],
+    loading_cv_stages: [
+      "Reading CV text & structure...",
+      "Extracting skills & calculating ATS score...",
+      "Scanned/Canva PDFs can take ~10s, hang tight...",
+    ],
     ats_title: "ATS CV Readiness Score",
     copy_score: "Share / Copy CV Score",
     roles_title: "Target Roles",
@@ -307,6 +337,40 @@ function tr(key, vars = {}) {
     txt = txt.replaceAll(`{${k}}`, String(v));
   }
   return txt;
+}
+
+const _stageTimers = new Map();
+function startLoadingStages(key, selector, stages) {
+  stopLoadingStages(key);
+  const list = Array.isArray(stages) && stages.length ? stages : [""];
+  let idx = 0;
+  const id = setInterval(() => {
+    const el = document.querySelector(selector);
+    if (!el) {
+      stopLoadingStages(key);
+      return;
+    }
+    idx = Math.min(idx + 1, list.length - 1);
+    el.textContent = list[idx];
+  }, 3200);
+  _stageTimers.set(key, id);
+}
+
+function stopLoadingStages(key) {
+  const id = _stageTimers.get(key);
+  if (id) {
+    clearInterval(id);
+    _stageTimers.delete(key);
+  }
+}
+
+function renderLoadingBlock(stageId, initialText) {
+  return `
+    <div class="loading-progress"></div>
+    <div class="loading-banner">
+      <div class="spinner" aria-hidden="true"></div>
+      <span id="${esc(stageId)}">${esc(initialText)}</span>
+    </div>`;
 }
 
 function esc(str) {
@@ -598,16 +662,19 @@ function renderLoker() {
   }
 
   if (state.loadingMatch && !state.currentJob) {
+    const stages = tr("loading_match_stages");
     root.innerHTML = `
       <div class="card">
         <div class="skeleton" style="width:45%"></div>
         <div class="skeleton" style="width:85%;height:26px"></div>
         <div class="skeleton" style="width:65%"></div>
         <div class="skeleton" style="width:100%;height:76px"></div>
-        <p class="small-muted" style="text-align:center;margin:6px 0 0">${esc(tr("finding_match"))}</p>
+        ${renderLoadingBlock("match-loading-stage", stages[0] || tr("finding_match"))}
       </div>`;
+    startLoadingStages("match", "#match-loading-stage", stages);
     return;
   }
+  stopLoadingStages("match");
 
   const locSummary = (state.user?.target_locations || []).join(", ");
   const atsBadge = state.atsScore
@@ -826,11 +893,12 @@ function renderProfile() {
     <div class="card">
       <h2 class="section-head">${ICONS.fileText} <span>${esc(tr("upload_title"))}</span></h2>
       <p class="small-muted upload-hint-text">${esc(tr("upload_hint"))}</p>
-      <label class="dropzone" for="cv-file-input">
-        <div class="dropzone-icon">${state.uploadingCv ? ICONS.clock : ICONS.upload}</div>
-        <div class="dropzone-label">${esc(state.uploadingCv ? tr("uploading") : cv ? `${cv.filename} (Klik untuk ganti)` : tr("go_profile"))}</div>
+      <label class="dropzone ${state.uploadingCv ? "is-busy" : ""}" for="cv-file-input">
+        <div class="dropzone-icon">${state.uploadingCv ? `<div class="spinner" style="width:22px;height:22px" aria-hidden="true"></div>` : ICONS.upload}</div>
+        <div class="dropzone-label" id="cv-upload-stage">${esc(state.uploadingCv ? (tr("loading_cv_stages")[0] || tr("uploading")) : cv ? `${cv.filename} (Klik untuk ganti)` : tr("go_profile"))}</div>
         <input id="cv-file-input" type="file" accept=".pdf,.docx,.jpg,.jpeg,.png" ${state.uploadingCv ? "disabled" : ""} />
       </label>
+      ${state.uploadingCv ? `<div class="loading-progress" style="margin-top:8px"></div>` : ""}
       <a class="btn btn-soft" style="width:100%;margin-top:10px" href="/api/web/cv/template.docx?lang=${esc(lang())}" target="_blank">${ICONS.download} ${esc(tr("btn_template_docx"))}</a>
     </div>
     ${atsHtml}
@@ -1281,9 +1349,15 @@ function openSkipSheet(jobId) {
 }
 
 async function openTailoringSheet(jobId) {
-  openSheet(tr("tailor_title"), `<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton" style="height:84px"></div>`);
+  const tailorStages = tr("loading_tailor_stages");
+  openSheet(
+    tr("tailor_title"),
+    `<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton" style="height:84px"></div>${renderLoadingBlock("tailor-loading-stage", tailorStages[0] || tr("btn_tailor"))}`
+  );
+  startLoadingStages("tailor", "#tailor-loading-stage", tailorStages);
   try {
     const data = await api(`/api/web/matches/${jobId}/tailor`);
+    stopLoadingStages("tailor");
     const mailtoHref = data.hr_email
       ? `mailto:${encodeURIComponent(data.hr_email)}?subject=${encodeURIComponent(data.email_subject || "")}&body=${encodeURIComponent(data.email_body || "")}`
       : "";
@@ -1322,6 +1396,7 @@ async function openTailoringSheet(jobId) {
     $("#btn-copy-dm").onclick = () => copyText(data.recruiter_dm);
     $("#btn-copy-email").onclick = () => copyText(`Subject: ${data.email_subject}\n\n${data.email_body}`);
   } catch (err) {
+    stopLoadingStages("tailor");
     closeSheet();
     showToast(err.message);
   }
@@ -1330,6 +1405,7 @@ async function openTailoringSheet(jobId) {
 async function uploadCvFile(file) {
   state.uploadingCv = true;
   renderProfile();
+  startLoadingStages("cv", "#cv-upload-stage", tr("loading_cv_stages"));
   try {
     const buf = await file.arrayBuffer();
     const res = await fetch("/api/web/cv", {
@@ -1348,6 +1424,7 @@ async function uploadCvFile(file) {
   } catch (err) {
     showToast(err.message);
   } finally {
+    stopLoadingStages("cv");
     state.uploadingCv = false;
     renderAll();
   }
