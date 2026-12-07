@@ -25,6 +25,7 @@ import httpx
 
 from app.ai.classifier import extract_skills_from_text
 from app.ai.id_extract import extract_deadline, extract_salary_text, format_salary_range
+from app.ingestion.apply_links import find_direct_apply
 from app.ingestion.ats import _strip_html
 from app.ingestion.source_utils import (
     is_indonesia_location,
@@ -329,6 +330,12 @@ def jobposting_jsonld_to_job(
         ext_id = apply_url.rstrip("/").rsplit("/", 1)[-1]
 
     skills = extract_skills_from_text(f"{title} {description} {_jsonld_text_field(item.get('skills'))}")
+    page_url = apply_url
+    direct = find_direct_apply(
+        "\n".join(str(item.get(k) or "") for k in ("description", "applicationContact", "url")),
+        page_url=page_url,
+        company=company,
+    )
     return Job(
         external_id=ext_id[:120],
         source=source,
@@ -342,7 +349,8 @@ def jobposting_jsonld_to_job(
         salary_text=salary_text,
         posted_at=posted_at,
         deadline_at=deadline_at,
-        apply_url=apply_url,
+        apply_url=direct.url if direct else page_url,
+        source_url=page_url,
         description_text=(description or f"{title} at {company} ({location}).")[:6000],
         skills_required=skills[:12],
     )
@@ -632,6 +640,7 @@ def wp_post_to_job(
     if deadline_at is not None and deadline_at < ref:
         return None
 
+    direct = find_direct_apply(body_html, page_url=link, company=company)
     return Job(
         external_id=str(post_id),
         source=source,
@@ -645,7 +654,8 @@ def wp_post_to_job(
         salary_text=extract_salary_text(description),
         posted_at=posted_at,
         deadline_at=deadline_at,
-        apply_url=link,
+        apply_url=direct.url if direct else link,
+        source_url=link,
         description_text=description[:6000],
         skills_required=extract_skills_from_text(f"{raw_title} {description}")[:12],
         fresh_grad_hint=bool(post_cats & fresh_cats),

@@ -525,7 +525,7 @@ async def fetch_jsearch_sea_jobs(
                 payload = resp.json().get("data") or {}
                 items = payload.get("jobs", []) if isinstance(payload, dict) else payload
                 for item in items:
-                    apply_url = item.get("job_apply_link") or ""
+                    apply_url, source_url = jsearch_apply_link(item)
                     if not apply_url:
                         continue
                     loc = (
@@ -565,12 +565,43 @@ async def fetch_jsearch_sea_jobs(
                             salary_text=salary_text,
                             posted_at=posted_dt,
                             apply_url=apply_url,
+                            source_url=source_url,
                             description_text=_strip_html(item.get("job_description") or "")[:6000],
                         )
                     )
             except Exception as exc:
                 logger.warning("JSearch query '%s' failed: %s", query_text, exc)
     return jobs
+
+
+def jsearch_apply_link(item: dict) -> tuple[str, str]:
+    """Pick the most direct apply link from a JSearch job. Returns ``(apply_url, source_url)``.
+
+    ``job_apply_link`` is often LinkedIn / Jooble / a promoter repost; ``apply_options``
+    lists every publisher with an ``is_direct`` flag (employer site / ATS). Order: the
+    main link when JSearch marks it direct, else the first direct option, else the
+    option with the best host (ATS / employer > job board > aggregator). ``source_url``
+    keeps the main link when we chose a different one.
+    """
+    from app.ingestion.dedup import apply_url_score
+
+    main = str(item.get("job_apply_link") or "").strip()
+    if main and item.get("job_apply_is_direct"):
+        return main, ""
+    options = [
+        o for o in (item.get("apply_options") or [])
+        if isinstance(o, dict) and str(o.get("apply_link") or "").startswith(("http://", "https://"))
+    ]
+    best = next((str(o["apply_link"]).strip() for o in options if o.get("is_direct")), "")
+    if not best:
+        best = main
+        for o in options:
+            link = str(o["apply_link"]).strip()
+            if apply_url_score(link) > apply_url_score(best):
+                best = link
+    if not best:
+        return "", ""
+    return best, (main if main and main != best else "")
 
 
 async def fetch_all_live_ats_jobs(
