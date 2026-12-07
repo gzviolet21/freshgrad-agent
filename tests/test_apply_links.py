@@ -258,3 +258,74 @@ def test_migration_adds_source_url_to_old_db(tmp_path):
     assert "source_url" in cols
     stored, _ = db.upsert_job(_job())
     assert stored.source_url == ""
+
+
+# ── Backfill of rows stored before the fix ───────────────────────────────
+
+import asyncio  # noqa: E402
+
+import httpx  # noqa: E402
+
+from app.ingestion.apply_backfill import backfill_direct_apply_links  # noqa: E402
+
+DARYA_POST = "https://www.disnakerja.com/pt-darya-varia-laboratoria-tbk/"
+
+
+def test_backfill_upgrades_old_wp_rows_and_marks_them_checked(tmp_path):
+    db = Database(tmp_path / "b.db")
+    # Stored before PR 13: apply_url = post, no source_url.
+    darya, _ = db.upsert_job(_job(external_id="555", title="PT Darya-Varia Laboratoria Tbk", company="PT Darya-Varia Laboratoria Tbk", apply_url=DARYA_POST))
+    indo, _ = db.upsert_job(_job(external_id="556", title="PT Indolakto", company="PT Indolakto", location="Bogor, Indonesia", apply_url="https://www.disnakerja.com/pt-indolakto/"))
+    bare, _ = db.upsert_job(_job(external_id="557", title="PT Tanpa Link", company="PT Tanpa Link", location="Depok, Indonesia", apply_url="https://www.disnakerja.com/pt-tanpa-link/"))
+    gone, _ = db.upsert_job(_job(external_id="558", title="PT Hilang", company="PT Hilang", location="Bekasi, Indonesia", apply_url="https://www.disnakerja.com/pt-hilang/"))
+    flaky, _ = db.upsert_job(_job(external_id="559", title="PT Flaky", company="PT Flaky", location="Tangerang, Indonesia", apply_url="https://www.disnakerja.com/pt-flaky/"))
+    kalibrr, _ = db.upsert_job(_job(source="kalibrr:id", external_id="k9", title="Other", company="Other Co", apply_url="https://www.kalibrr.com/c/x/jobs/9"))
+
+    bodies = {
+        "555": '<p>Cara melamar: <a href="https://career.darya-varia.com/vacancy/123">Apply Here</a></p>',
+        "556": "<p>Silahkan kirimkan CV lengkap ke: rekrutmen@indomilk.com</p>",
+        "557": "<p>Lowongan tanpa info lamaran.</p>",
+    }
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        post_id = request.url.path.rstrip("/").rsplit("/", 1)[-1]
+        if post_id == "558":
+            return httpx.Response(404, json={"code": "rest_post_invalid_id"})
+        if post_id == "559":
+            return httpx.Response(503)
+        return httpx.Response(200, json={"content": {"rendered": bodies[post_id]}})
+
+    counts = asyncio.run(backfill_direct_apply_links(db, delay=0, transport=httpx.MockTransport(handler)))
+    assert counts == {"direct": 1, "email": 1, "aggregator": 1, "gone": 1, "retry": 1}
+    assert all("/wp-json/wp/v2/posts/" in u for u in calls) and len(calls) == 5
+
+    d = db.get_job_by_short_code(darya.short_code)
+    assert d.apply_url == "https://career.darya-varia.com/vacancy/123" and d.source_url == DARYA_POST
+    i = db.get_job_by_short_code(indo.short_code)
+    assert i.apply_url.startswith("mailto:rekrutmen@indomilk.com") and i.recruiter_contact == "rekrutmen@indomilk.com"
+    b = db.get_job_by_short_code(bare.short_code)
+    assert b.apply_url == b.source_url == "https://www.disnakerja.com/pt-tanpa-link/"
+    assert db.get_job_by_short_code(gone.short_code).source_url  # checked, not retried
+    assert db.get_job_by_short_code(flaky.short_code).source_url == ""  # retried next run
+    assert db.get_job_by_short_code(kalibrr.short_code).source_url == ""  # not a promoter link
+
+    # Second run only retries the flaky one.
+    calls.clear()
+    asyncio.run(backfill_direct_apply_links(db, delay=0, transport=httpx.MockTransport(handler)))
+    assert len(calls) == 1 and calls[0].endswith("/posts/559?_fields=content")
+
+
+def test_backfill_reads_loker_id_jsonld(tmp_path):
+    db = Database(tmp_path / "l.db")
+    page = "https://www.loker.id/lowongan-kerja/qc-staff-pt-abc"
+    job, _ = db.upsert_job(_job(source="lokerid:bogor", external_id="qc-staff-pt-abc", company="PT Abc Farma", apply_url=page))
+    html_page = (
+        '<html><script type="application/ld+json">{"@type":"JobPosting","title":"QC Staff",'
+        '"description":"<p>Daftar melalui <a href=\\"https://forms.gle/XyZ\\">link pendaftaran</a></p>"}</script></html>'
+    )
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, text=html_page))
+    counts = asyncio.run(backfill_direct_apply_links(db, delay=0, transport=transport))
+    assert counts == {"direct": 1}
+    assert db.get_job_by_short_code(job.short_code).apply_url == "https://forms.gle/XyZ"

@@ -851,6 +851,36 @@ class Database:
             ).fetchone()
             return self._row_to_job(row) if row else None
 
+    def list_unchecked_promoter_jobs(self, host_needles: tuple[str, ...], limit: int = 60) -> list[Job]:
+        """Jobs stored before direct-link extraction (``source_url`` empty) whose
+        ``apply_url`` still points at a promoter site, newest first."""
+        if not host_needles:
+            return []
+        clause = " OR ".join("apply_url LIKE ?" for _ in host_needles)
+        with self._conn() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM jobs WHERE source_url = '' AND ({clause}) ORDER BY id DESC LIMIT ?",
+                (*(f"%{h}%" for h in host_needles), int(limit)),
+            ).fetchall()
+        return [self._row_to_job(r) for r in rows]
+
+    def set_job_apply_link(
+        self, job_id: int, *, apply_url: str, source_url: str, recruiter_contact: Optional[str] = None
+    ) -> None:
+        """Update only a job's apply link columns (identity, short_code and matches untouched)."""
+        with self._conn() as conn:
+            if recruiter_contact is None:
+                conn.execute(
+                    "UPDATE jobs SET apply_url = ?, source_url = ? WHERE id = ?",
+                    (apply_url, source_url, job_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE jobs SET apply_url = ?, source_url = ?, recruiter_contact = ? WHERE id = ?",
+                    (apply_url, source_url, recruiter_contact, job_id),
+                )
+        self._invalidate_jobs_cache()
+
     def delete_jobs_by_source(self, source: str) -> int:
         with self._conn() as conn:
             cur = conn.execute("DELETE FROM jobs WHERE source = ?", (source,))
