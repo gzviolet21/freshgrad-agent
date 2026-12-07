@@ -1,0 +1,314 @@
+"""Direct fetcher for JobStreet Indonesia (``id.jobstreet.com`` / SEEK v5 search API).
+
+JobStreet Indonesia is powered by SEEK's unified search API (``siteKey=ID-Main``)
+which returns structured JSON without requiring authentication:
+
+  GET https://id.jobstreet.com/api/jobsearch/v5/search
+      ?siteKey=ID-Main&sourcesystem=houston&where=Jakarta&worktype=242&daterange=7
+
+Requests are paced with a small semaphore and a circuit breaker on HTTP 403/429
+so a Cloudflare challenge or rate-limit on a datacenter IP stops cleanly without
+failing the rest of the ingestion pipeline.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from typing import Any, Iterable, Optional
+
+import httpx
+
+from app.ai.classifier import extract_skills_from_text
+from app.ai.id_extract import extract_deadline, extract_salary_text
+from app.ingestion.source_utils import (
+    is_indonesia_location,
+    parse_iso_datetime,
+    passes_fresh_grad_prefilter,
+    title_is_excluded,
+)
+from app.models import Job
+
+logger = logging.getLogger(__name__)
+
+JOBSTREET_SEARCH_URL = "https://id.jobstreet.com/api/jobsearch/v5/search"
+JOBSTREET_JOB_BASE_URL = "https://id.jobstreet.com/id/job"
+JOBSTREET_SOURCE_PREFIX = "jobstreet:"
+
+DEFAULT_JOBSTREET_LOCATIONS: tuple[str, ...] = (
+    "Jakarta",
+    "Tangerang",
+    "Bekasi",
+    "Depok",
+    "Bogor",
+    "Karawang",
+    "Cikarang",
+    "Bandung",
+    "Surabaya",
+    "Semarang",
+    "Yogyakarta",
+    "Surakarta",
+    "Medan",
+    "Makassar",
+    "Balikpapan",
+    "Denpasar",
+)
+
+_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/125.0 Safari/537.36"
+    ),
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Referer": "https://id.jobstreet.com/",
+}
+
+_FRESH_GRAD_HINT_RE = re.compile(
+    r"\b(fresh\s*grad(?:uate)?s?|lulusan\s+baru|management\s+trainee|entry[\s-]+level|"
+    r"officer\s+development\s+program|\bodp\b|\bmdp\b|\bmt\b)\b",
+    re.IGNORECASE,
+)
+_BLOCK_STATUSES = {403, 429, 503}
+
+
+def _extract_location(item: dict[str, Any]) -> str:
+    """Extract a readable Indonesian location string from SEEK `locations[]`."""
+    locs = item.get("locations")
+    if isinstance(locs, list):
+        labels: list[str] = []
+        for entry in locs:
+            if isinstance(entry, dict):
+                label = (entry.get("label") or "").strip()
+                if not label:
+                    parts = [
+                        (entry.get("suburb") or "").strip(),
+                        (entry.get("region") or "").strip(),
+                    ]
+                    label = ", ".join(p for p in parts if p)
+                if label:
+                    labels.append(label)
+            elif isinstance(entry, str) and entry.strip():
+                labels.append(entry.strip())
+        for label in labels:
+            if is_indonesia_location(label):
+                return label
+        if labels:
+            return labels[0]
+    fallback = (item.get("jobLocation") or {}).get("label") if isinstance(item.get("jobLocation"), dict) else ""
+    return (fallback or "Indonesia").strip()
+
+
+def _extract_work_mode(item: dict[str, Any]) -> str:
+    wa = item.get("workArrangements")
+    if isinstance(wa, dict):
+        items = wa.get("data") or []
+    elif isinstance(wa, list):
+        items = wa
+    else:
+        items = []
+    text = " ".join(
+        str(entry.get("label", {}).get("text") if isinstance(entry.get("label"), dict) else entry.get("label") or "")
+        for entry in items
+        if isinstance(entry, dict)
+    ).lower()
+    if "remote" in text or "jarak jauh" in text:
+        return "remote"
+    if "hybrid" in text or "hibrida" in text:
+        return "hybrid"
+    if "on-site" in text or "onsite" in text or "di kantor" in text:
+        return "onsite"
+    return ""
+
+
+def _is_fulltime(item: dict[str, Any]) -> bool:
+    work_types = item.get("workTypes")
+    if not work_types:
+        return True
+    if isinstance(work_types, str):
+        work_types = [work_types]
+    joined = " ".join(str(w) for w in work_types).lower()
+    if any(tok in joined for tok in ("full time", "full-time", "penuh waktu")):
+        return True
+    if any(tok in joined for tok in ("part time", "part-time", "intern", "magang", "casual", "contract", "kontrak")):
+        return False
+    return True
+
+
+def _extract_industry(item: dict[str, Any]) -> str:
+    classifications = item.get("classifications")
+    if not isinstance(classifications, list):
+        return ""
+    for cls in classifications:
+        if not isinstance(cls, dict):
+            continue
+        sub = cls.get("subclassification")
+        top = cls.get("classification")
+        if isinstance(top, dict) and top.get("description"):
+            return str(top["description"]).strip()
+        if isinstance(sub, dict) and sub.get("description"):
+            return str(sub["description"]).strip()
+    return ""
+
+
+def jobstreet_item_to_job(item: dict[str, Any]) -> Optional[Job]:
+    """Normalize one SEEK/JobStreet v5 search result into a Job (None if unusable/non-FG)."""
+    job_id = str(item.get("id") or "").strip()
+    title = (item.get("title") or "").strip()
+    if not job_id or not title or title_is_excluded(title):
+        return None
+    if not _is_fulltime(item):
+        return None
+
+    advertiser = item.get("advertiser") if isinstance(item.get("advertiser"), dict) else {}
+    company = (
+        (item.get("companyName") or "").strip()
+        or (advertiser.get("description") or "").strip()
+        or "Confidential"
+    )
+
+    location = _extract_location(item)
+    if location != "Indonesia" and not is_indonesia_location(location):
+        # SEEK ID-Main can occasionally surface overseas listings.
+        locs = item.get("locations") or []
+        country_codes = {
+            str(entry.get("countryCode") or "").upper()
+            for entry in locs
+            if isinstance(entry, dict)
+        }
+        if "ID" not in country_codes:
+            return None
+
+    teaser = (item.get("teaser") or "").strip()
+    bullets = [str(b).strip() for b in (item.get("bulletPoints") or []) if str(b).strip()]
+    industry = _extract_industry(item)
+    desc_parts = [p for p in (teaser, "\n".join(f"- {b}" for b in bullets)) if p]
+    description_text = "\n\n".join(desc_parts)
+
+    if not passes_fresh_grad_prefilter(title, description_text):
+        return None
+
+    salary_text = (item.get("salaryLabel") or "").strip() or extract_salary_text(description_text)
+    deadline_at = extract_deadline(description_text)
+    posted_at = parse_iso_datetime(item.get("listingDate"))
+    work_mode = _extract_work_mode(item)
+    is_remote = work_mode == "remote" or "remote" in f"{title} {location}".lower()
+
+    apply_url = (item.get("jobUrl") or "").strip()
+    if not apply_url:
+        apply_url = f"{JOBSTREET_JOB_BASE_URL}/{job_id}"
+
+    skills = extract_skills_from_text(f"{title}\n{description_text}")
+    fg_hint = bool(_FRESH_GRAD_HINT_RE.search(f"{title}\n{description_text}"))
+
+    return Job(
+        external_id=job_id,
+        source=f"{JOBSTREET_SOURCE_PREFIX}id",
+        title=title,
+        company=company,
+        location=location,
+        country="Indonesia",
+        is_remote=is_remote,
+        work_mode=work_mode,
+        industry=industry,
+        salary_text=salary_text,
+        posted_at=posted_at,
+        deadline_at=deadline_at,
+        apply_url=apply_url,
+        description_text=description_text,
+        skills_required=skills,
+        fresh_grad_hint=fg_hint,
+    )
+
+
+async def fetch_jobstreet_id_jobs(
+    locations: Iterable[str] = DEFAULT_JOBSTREET_LOCATIONS,
+    *,
+    keywords: str = "",
+    max_pages_per_location: int = 2,
+    page_size: int = 50,
+    daterange: int = 7,
+    max_blocked_responses: int = 3,
+    request_delay: float = 0.45,
+    timeout: float = 15.0,
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> list[Job]:
+    """Fetch fresh-grad full-time Indonesian jobs from JobStreet (id.jobstreet.com)."""
+    seen_ids: set[str] = set()
+    results: list[Job] = []
+    blocked_count = 0
+    aborted = False
+    sem = asyncio.Semaphore(2)
+    lock = asyncio.Lock()
+
+    async def _fetch_page(client: httpx.AsyncClient, where: str, page: int) -> list[dict[str, Any]]:
+        nonlocal blocked_count, aborted
+        if aborted:
+            return []
+        params: dict[str, str] = {
+            "siteKey": "ID-Main",
+            "sourcesystem": "houston",
+            "where": where,
+            "worktype": "242",
+            "daterange": str(daterange),
+            "page": str(page),
+            "pageSize": str(page_size),
+        }
+        if keywords.strip():
+            params["keywords"] = keywords.strip()
+
+        async with sem:
+            if aborted:
+                return []
+            if request_delay > 0:
+                await asyncio.sleep(request_delay)
+            try:
+                resp = await client.get(JOBSTREET_SEARCH_URL, params=params)
+            except httpx.HTTPError as exc:
+                logger.warning("JobStreet request error (%s p%d): %s", where, page, exc)
+                return []
+
+            if resp.status_code in _BLOCK_STATUSES:
+                async with lock:
+                    blocked_count += 1
+                    if blocked_count >= max_blocked_responses and not aborted:
+                        aborted = True
+                        logger.warning(
+                            "JobStreet returned HTTP %s %d times — stopping sweep cleanly.",
+                            resp.status_code,
+                            blocked_count,
+                        )
+                return []
+            if resp.status_code != 200:
+                logger.warning("JobStreet returned HTTP %s for %s p%d", resp.status_code, where, page)
+                return []
+            try:
+                payload = resp.json()
+            except ValueError:
+                logger.warning("JobStreet returned non-JSON for %s p%d", where, page)
+                return []
+            data = payload.get("data")
+            return data if isinstance(data, list) else []
+
+    async with httpx.AsyncClient(timeout=timeout, headers=_HEADERS, transport=transport) as client:
+        for where in locations:
+            if aborted:
+                break
+            for page in range(1, max_pages_per_location + 1):
+                items = await _fetch_page(client, where, page)
+                if not items:
+                    break
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    job = jobstreet_item_to_job(item)
+                    if job is None or job.external_id in seen_ids:
+                        continue
+                    seen_ids.add(job.external_id)
+                    results.append(job)
+                if len(items) < page_size:
+                    break
+
+    logger.info("JobStreet Indonesia: %d fresh-grad candidate roles", len(results))
+    return results

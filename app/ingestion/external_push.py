@@ -1,0 +1,132 @@
+"""External ingestion runner that scrapes IP-sensitive boards and pushes to ShareLok.
+
+Designed to run from GitHub Actions (or any off-VM worker) so LinkedIn and
+JobStreet scraping never competes with the ``e2-micro`` VM's 700 MB RAM limit
+or datacenter IP reputation:
+
+  python -m app.ingestion.external_push --sources linkedin,jobstreet
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import os
+from typing import Optional, Sequence
+
+import httpx
+
+from app.ingestion.dedup import dedupe_jobs
+from app.ingestion.jobstreet import fetch_jobstreet_id_jobs
+from app.ingestion.linkedin import fetch_linkedin_id_jobs
+from app.models import Job
+
+logger = logging.getLogger(__name__)
+
+
+async def push_jobs_to_server(
+    base_url: str,
+    admin_token: str,
+    jobs: Sequence[Job],
+    *,
+    source_prefix: str = "",
+    batch_size: int = 500,
+    timeout: float = 60.0,
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> dict[str, int]:
+    """POST normalized Job objects in chunks to ``POST /api/ingest/jobs``."""
+    totals = {
+        "fetched": 0,
+        "accepted_fresh_grad": 0,
+        "inserted": 0,
+        "updated": 0,
+    }
+    if not jobs:
+        return totals
+
+    endpoint = f"{base_url.rstrip('/')}/api/ingest/jobs"
+    headers = {
+        "Authorization": f"Bearer {admin_token.strip()}",
+        "Content-Type": "application/json",
+    }
+
+    async with httpx.AsyncClient(timeout=timeout, headers=headers, transport=transport) as client:
+        for i in range(0, len(jobs), batch_size):
+            chunk = jobs[i : i + batch_size]
+            payload = {
+                "jobs": [j.model_dump(mode="json") for j in chunk],
+                "source_prefix": source_prefix if i == 0 else "",
+            }
+            resp = await client.post(endpoint, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+            for key in totals:
+                totals[key] += int(data.get(key, 0))
+    return totals
+
+
+async def collect_external_jobs(sources: Sequence[str]) -> list[Job]:
+    """Fetch from the requested external sources concurrently and dedupe in-batch."""
+    normalized = {s.strip().lower() for s in sources if s.strip()}
+    tasks = []
+    if "linkedin" in normalized:
+        tasks.append(fetch_linkedin_id_jobs())
+    if "jobstreet" in normalized:
+        tasks.append(fetch_jobstreet_id_jobs())
+    if not tasks:
+        return []
+
+    batches = await asyncio.gather(*tasks, return_exceptions=True)
+    raw: list[Job] = []
+    for batch in batches:
+        if isinstance(batch, list):
+            raw.extend(batch)
+        else:
+            logger.warning("External source error: %s", batch)
+
+    unique, deduped = dedupe_jobs(raw)
+    if deduped:
+        logger.info("External push dedup: collapsed %d duplicate postings", deduped)
+    return unique
+
+
+async def _cli_main() -> None:
+    parser = argparse.ArgumentParser(description="Fetch external ID job boards and push to ShareLok.")
+    parser.add_argument(
+        "--sources",
+        default="linkedin,jobstreet",
+        help="Comma-separated sources to fetch: linkedin,jobstreet",
+    )
+    parser.add_argument(
+        "--url",
+        default=os.getenv("SHARELOK_BASE_URL", ""),
+        help="Target ShareLok base URL (defaults to SHARELOK_BASE_URL env var)",
+    )
+    parser.add_argument(
+        "--token",
+        default=os.getenv("ADMIN_API_TOKEN", ""),
+        help="Admin bearer token (defaults to ADMIN_API_TOKEN env var)",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="Fetch and print counts without pushing")
+    args = parser.parse_args()
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+    sources = [s.strip().lower() for s in args.sources.split(",") if s.strip()]
+    jobs = await collect_external_jobs(sources)
+    print(f"Collected {len(jobs)} unique candidate jobs from {sources}")
+
+    if args.dry_run:
+        return
+    if not args.url.strip() or not args.token.strip():
+        raise SystemExit("SHARELOK_BASE_URL and ADMIN_API_TOKEN are required unless --dry-run is set.")
+
+    prefix = f"{sources[0]}:" if len(sources) == 1 else "external:"
+    summary = await push_jobs_to_server(args.url, args.token, jobs, source_prefix=prefix)
+    print(f"Push summary: {summary}")
+
+
+if __name__ == "__main__":
+    asyncio.run(_cli_main())

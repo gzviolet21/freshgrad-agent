@@ -1,0 +1,48 @@
+name: Ingest External Indonesia Jobs
+
+on:
+  schedule:
+    - cron: "15 */4 * * *" # Every 4 hours
+  workflow_dispatch:
+    inputs:
+      sources:
+        description: "Comma-separated sources (linkedin,jobstreet)"
+        required: false
+        default: "linkedin,jobstreet"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ingest-external
+  cancel-in-progress: true
+
+jobs:
+  scrape-and-push:
+    name: Scrape LinkedIn & JobStreet Indonesia
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Fetch and push to ShareLok
+        env:
+          SHARELOK_BASE_URL: ${{ secrets.SHARELOK_BASE_URL }}
+          ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
+          SOURCES: ${{ inputs.sources || 'linkedin,jobstreet' }}
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          if [ -z "$SHARELOK_BASE_URL" ] || [ -z "$ADMIN_API_TOKEN" ]; then
+            echo "SHARELOK_BASE_URL or ADMIN_API_TOKEN secret not set — skipping push."
+            exit 0
+          fi
+          python -m app.ingestion.external_push --sources "$SOURCES"

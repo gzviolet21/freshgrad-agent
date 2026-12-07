@@ -636,6 +636,7 @@ async def fetch_all_live_ats_jobs(
         fetch_wp_id_portal_jobs,
     )
     from app.ingestion.jooble import fetch_jooble_id_jobs
+    from app.ingestion.jobstreet import fetch_jobstreet_id_jobs
     from app.ingestion.karirhub import DEFAULT_KARIRHUB_INDUSTRY_KEYWORDS, fetch_karirhub_id_jobs
     from app.ingestion.smartrecruiters import fetch_smartrecruiters_id_jobs
     from app.ingestion.workday import fetch_workday_id_jobs
@@ -659,6 +660,7 @@ async def fetch_all_live_ats_jobs(
         fetch_cdc_uns_jobs(),
         fetch_workday_id_jobs(),
         fetch_smartrecruiters_id_jobs(),
+        fetch_jobstreet_id_jobs(),
     ]
     if include_jsearch:
         tasks.append(fetch_jsearch_sea_jobs(cfg))

@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+import asyncio
+import httpx
+
+from app.ingestion.jobstreet import (
+    JOBSTREET_SOURCE_PREFIX,
+    fetch_jobstreet_id_jobs,
+    jobstreet_item_to_job,
+)
+
+
+def _sample_item(**overrides):
+    base = {
+        "id": "81234567",
+        "title": "Management Trainee - Operations",
+        "companyName": "PT Astra Agro Lestari Tbk",
+        "advertiser": {"id": "1234", "description": "PT Astra Agro Lestari Tbk"},
+        "locations": [{"label": "Jakarta Selatan, Jakarta Raya", "countryCode": "ID"}],
+        "listingDate": "2026-12-06T03:00:00Z",
+        "salaryLabel": "Rp 7.000.000 - Rp 9.000.000",
+        "workTypes": ["Full time"],
+        "workArrangements": {"data": [{"label": {"text": "Hybrid"}}]},
+        "classifications": [
+            {
+                "classification": {"description": "Manufacturing, Transport & Logistics"},
+                "subclassification": {"description": "Management"},
+            }
+        ],
+        "teaser": "Open for fresh graduates S1 Engineering or Management with max 1 year experience.",
+        "bulletPoints": [
+            "Competitive salary and BPJS",
+            "Structured 12-month rotation program",
+        ],
+    }
+    base.update(overrides)
+    return base
+
+
+def test_jobstreet_item_to_job_normalizes_valid_fresh_grad() -> None:
+    job = jobstreet_item_to_job(_sample_item())
+    assert job is not None
+    assert job.source == f"{JOBSTREET_SOURCE_PREFIX}id"
+    assert job.external_id == "81234567"
+    assert job.country == "Indonesia"
+    assert job.location == "Jakarta Selatan, Jakarta Raya"
+    assert job.work_mode == "hybrid"
+    assert job.is_remote is False
+    assert job.salary_text == "Rp 7.000.000 - Rp 9.000.000"
+    assert job.apply_url == "https://id.jobstreet.com/id/job/81234567"
+    assert job.industry == "Manufacturing, Transport & Logistics"
+    assert job.fresh_grad_hint is True
+    assert job.posted_at is not None
+
+
+def test_jobstreet_item_to_job_rejects_senior_intern_parttime_and_high_yoe() -> None:
+    assert jobstreet_item_to_job(_sample_item(title="Senior Finance Manager")) is None
+    assert jobstreet_item_to_job(_sample_item(title="Accounting Intern / Magang")) is None
+    assert jobstreet_item_to_job(_sample_item(workTypes=["Part time"])) is None
+    assert jobstreet_item_to_job(_sample_item(workTypes=["Contract/Temp"])) is None
+    assert jobstreet_item_to_job(
+        _sample_item(
+            title="Finance Staff",
+            teaser="Pengalaman minimal 4 tahun di bidang akuntansi.",
+            bulletPoints=[],
+        )
+    ) is None
+
+
+def test_jobstreet_item_to_job_rejects_non_indonesia_location() -> None:
+    item = _sample_item(
+        locations=[{"label": "Kuala Lumpur, Malaysia", "countryCode": "MY"}],
+    )
+    assert jobstreet_item_to_job(item) is None
+
+
+def test_fetch_jobstreet_id_jobs_dedupes_across_locations_and_pages() -> None:
+    calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        where = request.url.params.get("where", "")
+        page = request.url.params.get("page", "1")
+        calls.append((where, page))
+        if where == "Jakarta":
+            items = [
+                _sample_item(id="1001", title="Junior Data Analyst"),
+                _sample_item(id="1002", title="Senior Engineering Manager"),
+            ]
+        else:
+            # Duplicate 1001 plus one new Bekasi role
+            items = [
+                _sample_item(id="1001", title="Junior Data Analyst"),
+                _sample_item(
+                    id="1003",
+                    title="Supply Chain Staff",
+                    locations=[{"label": "Bekasi, Jawa Barat", "countryCode": "ID"}],
+                ),
+            ]
+        return httpx.Response(200, json={"data": items, "totalCount": len(items)})
+
+    jobs = asyncio.run(
+        fetch_jobstreet_id_jobs(
+            locations=("Jakarta", "Bekasi"),
+            max_pages_per_location=2,
+            page_size=50,
+            request_delay=0.0,
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    assert [j.external_id for j in jobs] == ["1001", "1003"]
+    assert ("Jakarta", "1") in calls
+    assert ("Bekasi", "1") in calls
+
+
+def test_fetch_jobstreet_id_jobs_circuit_breaker_on_403() -> None:
+    attempts = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(403, text="Cloudflare challenge")
+
+    jobs = asyncio.run(
+        fetch_jobstreet_id_jobs(
+            locations=("Jakarta", "Tangerang", "Bekasi", "Bandung", "Surabaya"),
+            max_pages_per_location=1,
+            max_blocked_responses=2,
+            request_delay=0.0,
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    assert jobs == []
+    assert attempts == 2

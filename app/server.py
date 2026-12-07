@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import os
 import secrets
@@ -8,14 +9,21 @@ from typing import Optional
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.ai.client import AIClient
 from app.channels.whatsapp_bot import WhatsAppBotService, verify_meta_signature
 from app.config import Settings, get_settings
 from app.db import Database
-from app.ingestion.pipeline import run_ingestion
+from app.ingestion.pipeline import ingest_jobs, run_ingestion
+from app.models import Job
 from app.web_routes import register_web_routes
+
+
+class BatchIngestRequest(BaseModel):
+    jobs: list[Job] = Field(default_factory=list, max_length=2000)
+    source_prefix: str = ""
+    clear_seed: bool = False
 
 
 class BaileysInbound(BaseModel):
@@ -202,6 +210,27 @@ def create_app(
             "accepted_fresh_grad": summary.accepted_fresh_grad,
             "inserted": summary.inserted,
             "updated": summary.updated,
+        }
+
+    @app.post("/api/ingest/jobs", dependencies=[Depends(require_admin)])
+    async def ingest_external_jobs(payload: BatchIngestRequest) -> dict[str, object]:
+        """Accept pre-normalized Job objects from external runners (e.g. GitHub Actions)."""
+        summary = await asyncio.to_thread(ingest_jobs, database, ai_client, payload.jobs)
+        if payload.source_prefix.strip():
+            database.mark_source_run(payload.source_prefix.strip())
+        if payload.clear_seed and summary.accepted_fresh_grad > 0:
+            summary.seed_cleared = database.delete_jobs_by_source("curated_sea")
+        return {
+            "fetched": summary.fetched,
+            "accepted_fresh_grad": summary.accepted_fresh_grad,
+            "inserted": summary.inserted,
+            "updated": summary.updated,
+            "deduped_in_batch": summary.deduped_in_batch,
+            "embedded_new": summary.embedded_new,
+            "reused_cached_embeddings": summary.reused_cached_embeddings,
+            "seed_cleared": summary.seed_cleared,
+            "by_country": summary.by_country,
+            "by_source": summary.by_source,
         }
 
     @app.get("/webhook/whatsapp")

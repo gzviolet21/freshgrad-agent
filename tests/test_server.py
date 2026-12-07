@@ -50,6 +50,7 @@ ADMIN_ROUTES = [
     ("get", "/api/stats"),
     ("get", "/api/metrics"),
     ("post", "/api/ingest?include_seed=true&include_live_ats=false"),
+    ("post", "/api/ingest/jobs"),
     ("get", "/health/ai"),
 ]
 
@@ -283,3 +284,41 @@ def test_stats_and_metrics_filter_stale_jobs_and_prune_preserves_matched(tmp_pat
     assert db.get_job(stale_unmatched.id) is None
     assert db.get_job(stale_matched.id) is not None
     assert db.get_job(fresh.id) is not None
+
+
+def test_batch_ingest_jobs_filters_dedupes_and_marks_source_run(tmp_path) -> None:
+    client, db = _client(tmp_path)
+    payload = {
+        "source_prefix": "jobstreet:",
+        "jobs": [
+            {
+                "external_id": "js-1",
+                "source": "jobstreet:id",
+                "title": "Junior Data Analyst",
+                "company": "PT Nusantara Data",
+                "location": "Jakarta Selatan",
+                "country": "Indonesia",
+                "apply_url": "https://id.jobstreet.com/id/job/101",
+                "description_text": "Fresh graduate S1 Teknik/Statistika, 0-2 years experience, SQL & Python.",
+            },
+            {
+                "external_id": "js-2",
+                "source": "jobstreet:id",
+                "title": "Senior Data Engineering Manager",
+                "company": "PT Nusantara Data",
+                "location": "Jakarta Selatan",
+                "country": "Indonesia",
+                "apply_url": "https://id.jobstreet.com/id/job/102",
+                "description_text": "Minimal 6 tahun pengalaman.",
+            },
+        ],
+    }
+    res = client.post("/api/ingest/jobs", json=payload, headers=AUTH)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["fetched"] == 2
+    assert body["accepted_fresh_grad"] == 1
+    assert body["inserted"] == 1
+    assert body["by_source"] == {"jobstreet": 1}
+    assert db.get_last_source_seen_at("jobstreet:") is not None
+
