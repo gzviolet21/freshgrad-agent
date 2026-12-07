@@ -194,6 +194,68 @@ def test_fantastic_prefers_indonesian_location_and_handles_dict_locations() -> N
     assert job is not None and job.location.startswith("Tangerang, Banten")
 
 
+def test_fantastic_prefers_ga_locations_normalized_over_derived() -> None:
+    job = fantastic_item_to_job(
+        _ft_item(
+            locations_normalized=["Bekasi, West Java, Indonesia"],
+            locations_derived=["Cikarang, West Java, Indonesia"],
+        )
+    )
+    assert job is not None and job.location == "Bekasi, West Java, Indonesia"
+
+    # Multi-country job: still pick the Indonesian normalized entry.
+    job = fantastic_item_to_job(
+        _ft_item(locations_normalized=["London, England, United Kingdom", "Jakarta, Jakarta, Indonesia"])
+    )
+    assert job is not None and job.location == "Jakarta, Jakarta, Indonesia"
+
+
+def test_fantastic_reads_locations_normalized_structured() -> None:
+    structured = [
+        {
+            "city": {"name": "South Tangerang", "city_gid": 1},
+            "region": {"name": "Banten", "region_gid": 2},
+            "country": {"name": "Indonesia", "country_gid": 3},
+            "continent": {"name": "Asia", "continent_gid": 4},
+            "lat": -6.29,
+            "lng": 106.71,
+        }
+    ]
+    job = fantastic_item_to_job(
+        _ft_item(
+            locations_derived=None,
+            countries_derived=None,
+            cities_derived=None,
+            locations_normalized_structured=structured,
+        )
+    )
+    assert job is not None and job.location == "South Tangerang, Banten, Indonesia"
+
+    # Flat string levels are accepted too.
+    job = fantastic_item_to_job(
+        _ft_item(
+            locations_derived=None,
+            locations_normalized_structured=[{"city": "Depok", "region": "West Java", "country": "Indonesia"}],
+        )
+    )
+    assert job is not None and job.location == "Depok, West Java, Indonesia"
+
+
+def test_fantastic_non_indonesian_normalized_location_rejected() -> None:
+    assert fantastic_item_to_job(
+        _ft_item(
+            locations_normalized=["Singapore, Singapore"],
+            locations_derived=None,
+            countries_derived=["Singapore"],
+        )
+    ) is None
+
+
+def test_fantastic_legacy_locations_derived_still_parses() -> None:
+    job = fantastic_item_to_job(_ft_item())  # payload with only locations_derived
+    assert job is not None and job.location == "Cikarang, West Java, Indonesia"
+
+
 def test_fantastic_missing_ai_fields_still_accepted_when_text_is_clean() -> None:
     job = fantastic_item_to_job(_ft_item(ai_experience_level=None, ai_employment_type=None))
     assert job is not None
