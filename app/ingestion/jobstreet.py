@@ -170,8 +170,15 @@ def jobstreet_item_to_job(item: dict[str, Any]) -> Optional[Job]:
             return None
 
     advertiser = item.get("advertiser") if isinstance(item.get("advertiser"), dict) else {}
+    raw_company = item.get("company")
+    company_from_dict = (
+        str(raw_company.get("name") or raw_company.get("description") or "").strip()
+        if isinstance(raw_company, dict)
+        else str(raw_company or "").strip()
+    )
     company = (
-        str(item.get("companyName") or item.get("company") or "").strip()
+        str(item.get("companyName") or "").strip()
+        or company_from_dict
         or str(advertiser.get("description") or advertiser.get("name") or "").strip()
         or "Confidential"
     )
@@ -244,11 +251,10 @@ async def fetch_jobstreet_apify_jobs(
     if not token:
         return []
     url = f"https://api.apify.com/v2/acts/{actor_id}/run-sync-get-dataset-items"
-    # Canonical JobStreet Indonesia URLs that do not redirect mid-page-evaluate in Puppeteer.
+    # Canonical URLs without `/id/` prefix (matching easyapi/jobstreet-job-scraper DOM selectors).
     search_urls = [
-        "https://id.jobstreet.com/id/fresh-graduate-jobs/full-time",
-        "https://id.jobstreet.com/id/management-trainee-jobs/full-time",
-        "https://id.jobstreet.com/id/jobs/full-time",
+        "https://id.jobstreet.com/jobs-in-indonesia",
+        "https://id.jobstreet.com/fresh-graduate-jobs/full-time",
     ]
     payload = {
         "jobSearchUrls": search_urls,

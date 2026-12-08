@@ -156,3 +156,23 @@ def test_fetch_jobstreet_apify_jobs_normalizes_and_dedupes() -> None:
     assert [j.external_id for j in jobs] == ["9001"]
     assert jobs[0].source == f"{JOBSTREET_SOURCE_PREFIX}id"
 
+
+def test_jobstreet_item_to_job_handles_easyapi_dict_company() -> None:
+    job = jobstreet_item_to_job(
+        {
+            "jobId": "778899",
+            "title": "Fresh Graduate Finance Staff",
+            "company": {"name": "PT Bank Mandiri Tbk"},
+            "location": "Jakarta Selatan",
+            "url": "https://id.jobstreet.com/job/778899",
+            "workType": "Full time",
+            "salary": "Rp 7.000.000 - Rp 9.000.000",
+            "description": "Open for fresh graduates S1 Accounting, 0-1 years experience.",
+        }
+    )
+    assert job is not None
+    assert job.external_id == "778899"
+    assert job.company == "PT Bank Mandiri Tbk"
+    assert job.fresh_grad_hint is True
+
+
