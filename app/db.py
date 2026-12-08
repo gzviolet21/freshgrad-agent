@@ -93,6 +93,12 @@ _MATCH_COLS = (
 )
 
 
+# Upper bound on the live pool the matcher scores per request. It used to be 600, which hid
+# more than half of prod's ~1,400 live jobs (Dec 2026 audit); this is now only a safety cap
+# for the e2-micro VM (scoring 1,400 jobs takes well under a second).
+ACTIVE_POOL_LIMIT = 3000
+
+
 class Database:
     """SQLite-backed repository designed for easy migration to PostgreSQL + pgvector."""
 
@@ -985,11 +991,11 @@ class Database:
     def _get_active_fresh_grad_jobs(
         self,
         max_stale_days: int = 7,
-        limit: int = 600,
+        limit: int = ACTIVE_POOL_LIMIT,
         conn: Optional[sqlite3.Connection] = None,
     ) -> list[Job]:
         now_dt = _utcnow()
-        use_cache = max_stale_days == 7 and limit == 600
+        use_cache = max_stale_days == 7 and limit == ACTIVE_POOL_LIMIT
 
         def _load(c: sqlite3.Connection) -> list[Job]:
             ver_row = c.execute("SELECT version FROM _cache_versions WHERE name = 'jobs'").fetchone() if use_cache else None

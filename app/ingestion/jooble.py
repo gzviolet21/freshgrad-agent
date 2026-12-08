@@ -149,11 +149,17 @@ def jooble_item_to_job(item: dict[str, Any], query_location: str = "") -> Option
 def jooble_query_plan(
     now: Optional[datetime] = None,
     max_requests: int = DEFAULT_JOOBLE_REQUESTS_PER_RUN,
+    demand_keywords: Iterable[str] = (),
+    max_demand: int = 4,
 ) -> list[tuple[str, str]]:
-    """``(keyword, location)`` pairs for one run: the core pairs, then a 12h-rotating slice
-    of the industry × region grid (deterministic for a given time slot)."""
+    """``(keyword, location)`` pairs for one run: the core pairs, up to ``max_demand`` searches
+    for roles users actually hold (nationwide), then a 12h-rotating slice of the industry ×
+    region grid (deterministic for a given time slot). Never more than ``max_requests``."""
     now = now or datetime.now(timezone.utc)
     core = list(JOOBLE_CORE_PAIRS)[:max_requests]
+    for kw in list(dict.fromkeys(k.strip() for k in demand_keywords if k and k.strip()))[:max_demand]:
+        if len(core) < max_requests:
+            core.append((f"{kw} fresh graduate", "Indonesia"))
     # Fixed-seed shuffle so each slice mixes industries and regions.
     grid = [(kw, loc) for kw in JOOBLE_INDUSTRY_KEYWORDS for loc in JOOBLE_REGIONS if (kw, loc) not in core]
     random.Random(20261206).shuffle(grid)
@@ -171,6 +177,7 @@ async def fetch_jooble_id_jobs(
     *,
     locations: Optional[Iterable[str]] = None,
     keywords: Optional[Iterable[str]] = None,
+    demand_keywords: Iterable[str] = (),
     results_per_page: int = 50,
     now: Optional[datetime] = None,
     timeout: float = 10.0,
@@ -188,7 +195,7 @@ async def fetch_jooble_id_jobs(
 
     url = f"{cfg.jooble_base_url.rstrip('/')}/{cfg.jooble_api_key.strip()}"
     if locations is None and keywords is None:
-        pairs = jooble_query_plan(now)
+        pairs = jooble_query_plan(now, demand_keywords=demand_keywords)
     else:
         locs = tuple(locations) if locations is not None else DEFAULT_JOOBLE_LOCATIONS
         kws = tuple(keywords) if keywords is not None else DEFAULT_JOOBLE_KEYWORDS

@@ -17,6 +17,7 @@ from app.config import Settings, get_settings
 from app.db import Database
 from app.ingestion.apply_backfill import backfill_direct_apply_links
 from app.ingestion.pipeline import ingest_jobs, run_ingestion
+from app.ingestion.source_utils import demand_search_terms
 from app.models import Job
 from app.web_routes import register_web_routes
 
@@ -193,6 +194,11 @@ def create_app(
         days: int = Query(default=30, ge=1, le=365, description="Lookback window in days"),
     ) -> dict[str, object]:
         return database.get_match_metrics(days=days)
+
+    @app.get("/api/demand", dependencies=[Depends(require_admin)])
+    def demand() -> dict[str, object]:
+        """Search keywords from users' confirmed CV roles (no user data), for off-VM scrapers."""
+        return {"roles": demand_search_terms(database.list_active_target_roles(limit=16), limit=8)}
 
     @app.post("/api/ingest", dependencies=[Depends(require_admin)])
     async def trigger_ingest(
