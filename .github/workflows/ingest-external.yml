@@ -2,13 +2,13 @@ name: Ingest External Indonesia Jobs
 
 on:
   schedule:
-    - cron: "15 */4 * * *" # Every 4 hours
+    - cron: "15 */8 * * *" # Every 8 hours (keeps Apify credits lasting all month)
   workflow_dispatch:
     inputs:
       sources:
-        description: "Comma-separated sources (linkedin,jobstreet)"
+        description: "Comma-separated sources (linkedin,jobstreet,indeed)"
         required: false
-        default: "linkedin,jobstreet"
+        default: "linkedin,jobstreet,indeed"
 
 permissions:
   contents: read
@@ -42,7 +42,8 @@ jobs:
           LINKEDIN_PROXY_URL: ${{ secrets.LINKEDIN_PROXY_URL }}
           APIFY_API_TOKEN: ${{ secrets.APIFY_API_TOKEN || secrets.APIFY_TOKEN }}
           APIFY_JOBSTREET_ACTOR_ID: ${{ secrets.APIFY_JOBSTREET_ACTOR_ID }}
-          SOURCES: ${{ inputs.sources || 'linkedin,jobstreet' }}
+          APIFY_INDEED_ACTOR_ID: ${{ secrets.APIFY_INDEED_ACTOR_ID }}
+          SOURCES: ${{ inputs.sources || 'linkedin,jobstreet,indeed' }}
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           if [ -z "$SHARELOK_BASE_URL" ] || [ -z "$ADMIN_API_TOKEN" ]; then

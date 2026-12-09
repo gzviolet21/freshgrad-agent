@@ -18,6 +18,7 @@ from typing import Optional, Sequence
 import httpx
 
 from app.ingestion.dedup import dedupe_jobs
+from app.ingestion.indeed import fetch_indeed_id_jobs
 from app.ingestion.jobstreet import fetch_jobstreet_id_jobs
 from app.ingestion.linkedin import DEFAULT_LINKEDIN_QUERIES, fetch_linkedin_id_jobs
 from app.models import Job
@@ -132,6 +133,8 @@ async def collect_external_jobs(sources: Sequence[str], demand_terms: Sequence[s
         tasks.append(fetch_linkedin_id_jobs(queries=linkedin_queries_with_demand(demand_terms)))
     if "jobstreet" in normalized:
         tasks.append(fetch_jobstreet_id_jobs())
+    if "indeed" in normalized:
+        tasks.append(fetch_indeed_id_jobs())
     if not tasks:
         return []
 
@@ -153,8 +156,8 @@ async def _cli_main() -> None:
     parser = argparse.ArgumentParser(description="Fetch external ID job boards and push to ShareLok.")
     parser.add_argument(
         "--sources",
-        default="linkedin,jobstreet",
-        help="Comma-separated sources to fetch: linkedin,jobstreet",
+        default="linkedin,jobstreet,indeed",
+        help="Comma-separated sources to fetch: linkedin,jobstreet,indeed",
     )
     parser.add_argument(
         "--url",
