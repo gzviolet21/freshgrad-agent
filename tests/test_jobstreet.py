@@ -176,3 +176,34 @@ def test_jobstreet_item_to_job_handles_easyapi_dict_company() -> None:
     assert job.fresh_grad_hint is True
 
 
+def test_jobstreet_item_to_job_handles_blackfalcondata_schema() -> None:
+    job = jobstreet_item_to_job(
+        {
+            "id": "77412345",
+            "title": "Junior Backend Engineer",
+            "company": "Tech Solutions Ltd",
+            "location": "Jakarta Selatan",
+            "country": "id",
+            "salary": {
+                "min": 8000000,
+                "max": 12000000,
+                "currency": "IDR",
+                "text": "IDR 8,000,000 - 12,000,000 / month",
+            },
+            "jobType": "Full time",
+            "workArrangement": "Hybrid",
+            "classification": "Information & Communication Technology",
+            "description": "Open for fresh graduate S1 Informatics, 0-2 years experience.",
+            "postedDate": "2026-12-08T10:00:00.000Z",
+            "url": "https://id.jobstreet.com/job/77412345",
+        }
+    )
+    assert job is not None
+    assert job.external_id == "77412345"
+    assert job.company == "Tech Solutions Ltd"
+    assert job.work_mode == "hybrid"
+    assert job.salary_text == "IDR 8,000,000 - 12,000,000 / month"
+    assert job.posted_at is not None
+
+
+

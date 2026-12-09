@@ -102,18 +102,22 @@ def _extract_location(item: dict[str, Any]) -> str:
 
 
 def _extract_work_mode(item: dict[str, Any]) -> str:
-    wa = item.get("workArrangements")
-    if isinstance(wa, dict):
-        items = wa.get("data") or []
-    elif isinstance(wa, list):
-        items = wa
+    raw_single = item.get("workArrangement")
+    if isinstance(raw_single, str) and raw_single.strip():
+        text = raw_single.lower()
     else:
-        items = []
-    text = " ".join(
-        str(entry.get("label", {}).get("text") if isinstance(entry.get("label"), dict) else entry.get("label") or "")
-        for entry in items
-        if isinstance(entry, dict)
-    ).lower()
+        wa = item.get("workArrangements")
+        if isinstance(wa, dict):
+            items = wa.get("data") or []
+        elif isinstance(wa, list):
+            items = wa
+        else:
+            items = []
+        text = " ".join(
+            str(entry.get("label", {}).get("text") if isinstance(entry.get("label"), dict) else entry.get("label") or "")
+            for entry in items
+            if isinstance(entry, dict)
+        ).lower()
     if "remote" in text or "jarak jauh" in text:
         return "remote"
     if "hybrid" in text or "hibrida" in text:
@@ -124,7 +128,7 @@ def _extract_work_mode(item: dict[str, Any]) -> str:
 
 
 def _is_fulltime(item: dict[str, Any]) -> bool:
-    work_types = item.get("workTypes")
+    work_types = item.get("workTypes") or item.get("jobType") or item.get("workType")
     if not work_types:
         return True
     if isinstance(work_types, str):
@@ -135,6 +139,22 @@ def _is_fulltime(item: dict[str, Any]) -> bool:
     if any(tok in joined for tok in ("part time", "part-time", "intern", "magang", "casual", "contract", "kontrak")):
         return False
     return True
+
+
+def _extract_salary_label(item: dict[str, Any]) -> str:
+    raw_sal = item.get("salaryLabel") or item.get("salary")
+    if isinstance(raw_sal, dict):
+        txt = str(raw_sal.get("text") or "").strip()
+        if txt:
+            return txt
+        lo, hi = raw_sal.get("min"), raw_sal.get("max")
+        cur = str(raw_sal.get("currency") or "IDR").strip()
+        if lo and hi:
+            return f"{cur} {int(float(lo)):,} - {int(float(hi)):,}"
+        if lo:
+            return f"{cur} {int(float(lo)):,}"
+        return ""
+    return str(raw_sal or "").strip()
 
 
 def _extract_industry(item: dict[str, Any]) -> str:
@@ -165,9 +185,7 @@ def jobstreet_item_to_job(item: dict[str, Any]) -> Optional[Job]:
     if not job_id or not title or title_is_excluded(title):
         return None
     if not _is_fulltime(item):
-        work_type_str = str(item.get("workType") or "").lower()
-        if not any(tok in work_type_str for tok in ("full time", "full-time", "penuh waktu")):
-            return None
+        return None
 
     advertiser = item.get("advertiser") if isinstance(item.get("advertiser"), dict) else {}
     raw_company = item.get("company")
@@ -193,7 +211,11 @@ def jobstreet_item_to_job(item: dict[str, Any]) -> Optional[Job]:
             for entry in locs
             if isinstance(entry, dict)
         }
-        if "ID" not in country_codes and "id.jobstreet.com" not in apply_url.lower():
+        if (
+            "ID" not in country_codes
+            and str(item.get("country") or "").lower() != "id"
+            and "id.jobstreet.com" not in apply_url.lower()
+        ):
             return None
 
     teaser = str(item.get("description") or item.get("teaser") or "").strip()
@@ -205,9 +227,11 @@ def jobstreet_item_to_job(item: dict[str, Any]) -> Optional[Job]:
     if not passes_fresh_grad_prefilter(title, description_text):
         return None
 
-    salary_text = str(item.get("salaryLabel") or item.get("salary") or "").strip() or extract_salary_text(description_text)
+    salary_text = _extract_salary_label(item) or extract_salary_text(description_text)
     deadline_at = extract_deadline(description_text)
-    posted_at = parse_iso_datetime(item.get("listingDate") or item.get("postedAt") or item.get("datePosted"))
+    posted_at = parse_iso_datetime(
+        item.get("listingDate") or item.get("postedDate") or item.get("postedAt") or item.get("datePosted")
+    )
     work_mode = _extract_work_mode(item)
     is_remote = work_mode == "remote" or "remote" in f"{title} {location}".lower()
 
@@ -240,7 +264,7 @@ def jobstreet_item_to_job(item: dict[str, Any]) -> Optional[Job]:
 async def fetch_jobstreet_apify_jobs(
     api_token: str,
     *,
-    actor_id: str = "easyapi~jobstreet-job-scraper",
+    actor_id: str = "blackfalcondata~jobstreet-scraper",
     locations: Iterable[str] = DEFAULT_JOBSTREET_LOCATIONS[:6],
     max_items: int = 100,
     timeout: float = 180.0,
@@ -251,18 +275,21 @@ async def fetch_jobstreet_apify_jobs(
     if not token:
         return []
     url = f"https://api.apify.com/v2/acts/{actor_id}/run-sync-get-dataset-items"
-    # Canonical URLs without `/id/` prefix (matching easyapi/jobstreet-job-scraper DOM selectors).
-    search_urls = [
-        "https://id.jobstreet.com/jobs-in-indonesia",
-        "https://id.jobstreet.com/fresh-graduate-jobs/full-time",
-    ]
     payload = {
-        "jobSearchUrls": search_urls,
-        "maxItems": max_items,
-        "scrapeJobDescription": False,
+        "country": "id",
+        "queries": [
+            "fresh graduate",
+            "management trainee",
+            "junior",
+            "staff",
+            "analyst",
+            "engineer",
+        ],
+        "locations": list(locations),
+        "maxResults": max_items,
+        "incrementalMode": False,
         "proxyConfiguration": {
             "useApifyProxy": True,
-            "apifyProxyGroups": ["RESIDENTIAL"],
         },
     }
     try:
@@ -311,7 +338,7 @@ async def fetch_jobstreet_id_jobs(
     if transport is None:
         apify_token = os.getenv("APIFY_API_TOKEN", "").strip()
         if apify_token and not apify_token.lower().startswith("your_"):
-            actor_id = os.getenv("APIFY_JOBSTREET_ACTOR_ID", "").strip() or "easyapi~jobstreet-job-scraper"
+            actor_id = os.getenv("APIFY_JOBSTREET_ACTOR_ID", "").strip() or "blackfalcondata~jobstreet-scraper"
             return await fetch_jobstreet_apify_jobs(
                 apify_token,
                 actor_id=actor_id,
