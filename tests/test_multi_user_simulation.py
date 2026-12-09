@@ -134,11 +134,19 @@ def test_export_writes_every_cv(tmp_path) -> None:
 # ── Known gaps found by the simulation ───────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="Heuristic parser takes the degree (and university) from a profile "
-                   "sentence like 'Fresh graduate S1 X from Universitas Y.' instead of the education section")
-def test_degree_comes_from_education_section(offline_run) -> None:
-    sari = _by_key(offline_run)["SIM-02"]
-    assert H.parse_checks(sari)["degree"], sari.parsed["degree"]
+def test_degree_university_and_name_come_out_clean(offline_run) -> None:
+    # Every CV opens with "Fresh graduate <degree> from <university>." and an all-caps name
+    # banner; the degree must come from the education section and the name in Title Case.
+    for r in offline_run.results:
+        if not r.parsed:
+            continue
+        checks = H.parse_checks(r)
+        assert checks["degree"] and checks["university"], (r.persona.key, r.parsed["degree"], r.parsed["university"])
+        assert r.parsed["full_name"] == r.persona.name, r.parsed["full_name"]
+        tailored = r.tailored_text
+        if tailored:
+            assert "Fresh graduate" not in tailored, r.persona.key
+            assert r.persona.name.upper() not in tailored, r.persona.key
 
 
 @pytest.mark.xfail(strict=True, reason="Offline heuristic has no nursing / law skills or roles, so these grads "
@@ -149,8 +157,6 @@ def test_offline_nursing_and_law_grads_get_their_field(offline_run) -> None:
     assert "Legal Staff" in results["SIM-10"].matches
 
 
-@pytest.mark.xfail(strict=True, reason="WhatsApp has no per-user in-flight guard (Telegram has _matching_users): "
-                   "tapping 'next' twice before the reply arrives sends the same job twice")
 def test_whatsapp_concurrent_next_does_not_repeat_a_job(tmp_path, monkeypatch) -> None:
     import time
 
@@ -186,12 +192,51 @@ def test_whatsapp_concurrent_next_does_not_repeat_a_job(tmp_path, monkeypatch) -
     assert len(titles) == len(set(titles)), titles
 
 
-@pytest.mark.xfail(strict=True, reason="WhatsApp location menu has 5 options; Telegram and the Web UI have 11 "
-                   "(Bandung, Semarang, Surabaya, Bali, Sumatera, Kalimantan/Sulawesi are missing)")
 def test_whatsapp_location_menu_matches_telegram() -> None:
+    from app.channels.core import BotReply
     from app.channels.telegram_bot import LOCATION_CHOICES
-    from app.channels.whatsapp_bot import _location_buttons
+    from app.channels.whatsapp_bot import _location_buttons, build_wa_payloads
 
-    wa = {b.callback_data for row in _location_buttons("id") for b in row}
-    tg = {f"loc:{value}" for _, value in LOCATION_CHOICES}
-    assert wa == tg
+    buttons = _location_buttons("id")
+    wa = [b.callback_data for row in buttons for b in row]
+    assert wa == [f"loc:{value}" for _, value in LOCATION_CHOICES]
+
+    # Meta lists hold 10 rows max: the 11th region continues in a second list.
+    payloads = build_wa_payloads("62812", BotReply(text_html="Lokasi?", buttons=buttons), lang="id")
+    rows = [
+        row["id"]
+        for p in payloads
+        for section in p["interactive"]["action"]["sections"]
+        for row in section["rows"]
+    ]
+    assert rows == wa
+    assert all(len(sec["rows"]) <= 10 for p in payloads for sec in p["interactive"]["action"]["sections"])
+
+
+def test_whatsapp_bandung_user_can_pick_bandung(tmp_path) -> None:
+    from app.channels.whatsapp_bot import WhatsAppBotService
+    from app.db import Database
+
+    async def run():
+        settings = H._settings(tmp_path / "wa.db")
+        db = Database(tmp_path / "wa.db")
+        ai = H.AIClient(settings)
+        for job in H.build_job_pool(ai):
+            db.upsert_job(job)
+        wa = WhatsAppBotService(db=db, ai=ai, settings=settings)
+        phone = H.WhatsAppPhone(wa, H.Outbox(), "6281277777012", "Kartika")
+        kartika = _by_persona("SIM-12")
+        await phone.send_file(*build_cv_file(kartika))
+        await phone.choose("cv_ok")
+        await phone.choose("loc:Bandung/Jabar")
+        await phone.choose("deal:skip")
+        user, _ = db.get_or_create_user("6281277777012", channel="whatsapp")
+        return user, [job.title for _, job in db.list_user_matches(user.id)]
+
+    user, titles = asyncio.run(run())
+    assert user.target_locations == ["Bandung/Jabar"]
+    assert titles and all(t in ("Junior UI/UX Designer", "Graphic Designer") for t in titles), titles
+
+
+def _by_persona(key: str):
+    return next(p for p in PERSONAS if p.key == key)
