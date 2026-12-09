@@ -762,7 +762,7 @@ function renderLoker() {
         <div class="secondary-bar">
           <a class="btn-bar" href="${esc(job.apply_url)}" target="_blank" rel="noopener">
             ${ICONS.external}
-            <span>${esc(applyLabel(job.apply_url))}</span>
+            <span>${esc(applyLabel(job.apply_target_url || job.apply_url))}</span>
           </a>
           <button type="button" class="btn-bar ${isSaved ? "is-saved" : ""}" id="btn-save">
             ${isSaved ? ICONS.bookmarkFilled : ICONS.bookmark}
@@ -1120,7 +1120,7 @@ function renderSaved() {
           <button class="chip ${st === "interviewing" ? "selected" : ""}" data-status="interviewing" data-jid="${job.id}">${esc(tr("status_interviewing"))}</button>
         </div>
         <div class="action-grid" style="margin-top:0">
-          <a class="btn btn-outline" href="${esc(job.apply_url)}" target="_blank" rel="noopener">${ICONS.external} ${esc(applyLabel(job.apply_url))}</a>
+          <a class="btn btn-outline" href="${esc(job.apply_url)}" target="_blank" rel="noopener">${ICONS.external} ${esc(applyLabel(job.apply_target_url || job.apply_url))}</a>
           <button class="btn btn-primary" data-tailor-id="${job.id}">${ICONS.spark} ${esc(tr("btn_tailor_short"))}</button>
         </div>
       </div>`;

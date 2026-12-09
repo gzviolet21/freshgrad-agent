@@ -361,3 +361,46 @@ def test_prune_stale_jobs_removes_expired_unmatched_deadline(tmp_path) -> None:
     assert db.get_job(active.id) is not None
 
 
+def test_resolve_apply_link_skips_mailto_and_metrics_reports_per_source_clicks(tmp_path) -> None:
+    from app.channels.base import resolve_apply_link
+    from app.models import Job
+
+    client, db = _client(tmp_path)
+    mailto_job = Job(
+        external_id="m-1",
+        source="disnakerja:id",
+        title="Staff Admin",
+        company="PT Email",
+        location="Jakarta",
+        country="Indonesia",
+        apply_url="mailto:hr@example.com?subject=Lamaran",
+        short_code="abc123",
+    )
+    assert resolve_apply_link(mailto_job, 1, "https://sharelok.example.com", track_clicks=True).startswith("mailto:")
+
+    web_job, _ = db.upsert_job(
+        Job(
+            external_id="js-click-1",
+            source="jobstreet:id",
+            title="Junior Analyst",
+            company="PT Klik",
+            location="Jakarta",
+            country="Indonesia",
+            apply_url="https://id.jobstreet.com/job/999",
+        )
+    )
+    user, _ = db.get_or_create_user("777", name="Clicker")
+    assert web_job.id is not None
+    db.create_match(user.id, web_job.id, 0.9, ["Fit"])
+    res = client.get(f"/j/{web_job.short_code}?u={user.id}", follow_redirects=False)
+    assert res.status_code == 302
+
+    metrics = client.get("/api/metrics", headers=AUTH).json()
+    assert metrics["overall"]["clicks_total"] == 1
+    assert metrics["overall"]["ctr_pct"] == 100.0
+    by_fam = {r["source_family"]: r for r in metrics["by_source_family"]}
+    assert by_fam["jobstreet"]["clicks"] == 1
+    assert by_fam["jobstreet"]["ctr_pct"] == 100.0
+
+
+

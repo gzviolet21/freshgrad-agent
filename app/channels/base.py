@@ -26,7 +26,12 @@ def resolve_apply_link(
 
     Only routes through /j/{short_code} when track_clicks=True and public_base_url is public.
     """
-    if not track_clicks or is_local_url(public_base_url) or not job.short_code:
+    if (
+        not track_clicks
+        or is_local_url(public_base_url)
+        or not job.short_code
+        or (job.apply_url or "").strip().lower().startswith("mailto:")
+    ):
         return job.apply_url
     return f"{public_base_url.rstrip('/')}/j/{job.short_code}?u={user_id}"
 

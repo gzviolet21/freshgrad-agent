@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     jooble_interval_hours: int = 12
 
     public_base_url: str = "http://localhost:8000"
-    track_apply_links: bool = False
+    track_apply_links: bool = True
     database_path: str = "./data/freshgrad.db"
 
     # Shared secret for the admin endpoints (/api/stats, /api/ingest, /health/ai).

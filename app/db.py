@@ -1401,6 +1401,17 @@ class Database:
                 (cutoff,),
             ).fetchall()
 
+            click_rows = conn.execute(
+                """
+                SELECT j.source, COUNT(*) AS cnt
+                FROM click_events c
+                JOIN jobs j ON j.id = c.job_id
+                WHERE c.clicked_at >= ?
+                GROUP BY j.source
+                """,
+                (cutoff,),
+            ).fetchall()
+
             neg_rows = conn.execute(
                 "SELECT negative_keywords FROM users WHERE negative_keywords IS NOT NULL AND negative_keywords != '[]'"
             ).fetchall()
@@ -1415,6 +1426,13 @@ class Database:
         active_by_family: Counter[str] = Counter()
         for r in active_rows:
             active_by_family[_family(r["source"])] += int(r["cnt"])
+
+        clicks_by_family: Counter[str] = Counter()
+        overall_clicks = 0
+        for r in click_rows:
+            cnt = int(r["cnt"])
+            clicks_by_family[_family(r["source"])] += cnt
+            overall_clicks += cnt
 
         stats_by_family: dict[str, dict[str, float]] = {}
         overall_total = 0
@@ -1444,19 +1462,22 @@ class Database:
             else:
                 overall_pending += 1
 
-        all_families = set(active_by_family.keys()) | set(stats_by_family.keys())
+        all_families = set(active_by_family.keys()) | set(stats_by_family.keys()) | set(clicks_by_family.keys())
         by_source_family: list[dict[str, object]] = []
         for fam in all_families:
             b = stats_by_family.get(fam, {"sent": 0, "pos": 0, "dismissed": 0, "score_sum": 0.0})
             sent = int(b["sent"])
             pos = int(b["pos"])
             dis = int(b["dismissed"])
+            clicks = clicks_by_family.get(fam, 0)
             rated = pos + dis
             by_source_family.append(
                 {
                     "source_family": fam,
                     "active_jobs": active_by_family.get(fam, 0),
                     "matches_sent": sent,
+                    "clicks": clicks,
+                    "ctr_pct": round((clicks / sent) * 100, 1) if sent else 0.0,
                     "saved_or_applied": pos,
                     "dismissed": dis,
                     "positive_rate_pct": round((pos / rated) * 100, 1) if rated else None,
@@ -1485,6 +1506,8 @@ class Database:
             "window_days": max(1, days),
             "overall": {
                 "matches_total": overall_total,
+                "clicks_total": overall_clicks,
+                "ctr_pct": round((overall_clicks / overall_total) * 100, 1) if overall_total else 0.0,
                 "saved_or_applied": overall_pos,
                 "dismissed": overall_dismissed,
                 "pending": overall_pending,

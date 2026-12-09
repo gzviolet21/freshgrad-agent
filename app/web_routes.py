@@ -304,6 +304,7 @@ def _serialize_job(
         "freshness_badge": format_freshness_badge(job.posted_at, lang),
         "deadline_text": format_deadline(job.deadline_at, lang),
         "apply_url": apply_url,
+        "apply_target_url": job.apply_url,
         "hr_email": hr_email,
         "fit_reasons": reasons or [],
         "score_pct": max(0, min(99, int(round(score * 100)))) if score is not None else None,
