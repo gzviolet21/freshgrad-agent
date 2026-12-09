@@ -292,12 +292,13 @@ def test_baileys_bridge_endpoint_auth_and_end_to_end_flow(tmp_path) -> None:
     assert "CV kamu" in r2.json()["replies"][0]
     assert "1. Konfirmasi Posisi" in r2.json()["replies"][0]
 
-    # Reply "1" -> location menu (2 = Solo / Jogja)
+    # Reply "1" -> location menu, same 11 regions as Telegram (3 = Solo / Jogja, 11 = SEA)
     r3 = client.post("/internal/whatsapp/baileys", json={"message_id": "b3", "sender": sender, "text": "1"}, headers=hdr)
-    assert "2. 🏛️ Solo / Jogja" in r3.json()["replies"][0]
+    assert "3. 🏛️ Solo / Jogja" in r3.json()["replies"][0]
+    assert "\n11. " in r3.json()["replies"][0]
 
-    # Reply "2" -> Solo/Jogja selected -> dealbreaker menu
-    r4 = client.post("/internal/whatsapp/baileys", json={"message_id": "b4", "sender": sender, "text": "2"}, headers=hdr)
+    # Reply "3" -> Solo/Jogja selected -> dealbreaker menu
+    r4 = client.post("/internal/whatsapp/baileys", json={"message_id": "b4", "sender": sender, "text": "3"}, headers=hdr)
     assert "1. 🚫" in r4.json()["replies"][0]
 
     # Reply "2" -> deal:skip -> returns live HR match card in Jogja with 1/2/3 actions

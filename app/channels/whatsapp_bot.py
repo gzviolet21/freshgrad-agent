@@ -171,26 +171,30 @@ def build_wa_payloads(to: str, reply: BotReply, lang: Lang = "id") -> list[dict[
             },
         }
     else:
-        rows = [
-            {
-                "id": b.callback_data[:200],
-                "title": _wa_clip(b.label, 24),
-            }
-            for b in btns[:10]
-        ]
-        interactive = {
-            "type": "list",
-            "body": {"text": interactive_body},
-            "action": {
-                "button": "Pilih Opsi" if lang == "id" else "Choose Option",
-                "sections": [
-                    {
-                        "title": "Menu ShareLok",
-                        "rows": rows,
-                    }
-                ],
-            },
-        }
+        # A Meta list message holds at most 10 rows, so longer menus (the 11-region
+        # location picker) continue in a second list instead of silently losing options.
+        interactives = []
+        for start in range(0, len(btns), 10):
+            chunk = btns[start : start + 10]
+            text = interactive_body if start == 0 else ("Opsi lainnya:" if lang == "id" else "More options:")
+            interactives.append(
+                {
+                    "type": "list",
+                    "body": {"text": text},
+                    "action": {
+                        "button": "Pilih Opsi" if lang == "id" else "Choose Option",
+                        "sections": [
+                            {
+                                "title": "Menu ShareLok",
+                                "rows": [{"id": b.callback_data[:200], "title": _wa_clip(b.label, 24)} for b in chunk],
+                            }
+                        ],
+                    },
+                }
+            )
+        for item in interactives:
+            payloads.append({"messaging_product": "whatsapp", "to": to, "type": "interactive", "interactive": item})
+        return payloads
 
     payloads.append(
         {
@@ -214,7 +218,7 @@ def format_wa_bridge_text(reply: BotReply, lang: Lang = "id") -> tuple[str, dict
 
     choices: dict[str, str] = {}
     lines = [body, ""]
-    for idx, btn in enumerate(btns[:9], start=1):
+    for idx, btn in enumerate(btns[:12], start=1):  # 11-region location menu fits
         key = str(idx)
         choices[key] = btn.callback_data
         lines.append(f"{idx}. {btn.label}")
@@ -228,13 +232,12 @@ def format_wa_bridge_text(reply: BotReply, lang: Lang = "id") -> tuple[str, dict
 
 
 def _location_buttons(lang: Lang) -> list[list[ActionButton]]:
-    return [
-        [ActionButton(label=t(lang, "btn_loc_jabodetabek"), callback_data="loc:Jabodetabek")],
-        [ActionButton(label=t(lang, "btn_loc_solo_jogja"), callback_data="loc:Solo/Jogja")],
-        [ActionButton(label=t(lang, "btn_loc_indonesia"), callback_data="loc:Indonesia")],
-        [ActionButton(label=t(lang, "btn_loc_remote"), callback_data="loc:Jabodetabek,Remote")],
-        [ActionButton(label=t(lang, "btn_loc_sea"), callback_data="loc:SEA,Remote")],
-    ]
+    # Same 11 regions as Telegram (LOCATION_CHOICES) and the Web UI. Meta's list message
+    # holds at most 10 rows, so build_wa_payloads splits longer menus in two; the
+    # Baileys bridge renders them as one numbered list.
+    from app.channels.telegram_bot import LOCATION_CHOICES
+
+    return [[ActionButton(label=t(lang, key), callback_data=f"loc:{value}")] for key, value in LOCATION_CHOICES]
 
 
 def _cv_confirm_buttons(lang: Lang, cv: Optional[StructuredCV]) -> list[list[ActionButton]]:
@@ -291,6 +294,9 @@ class WhatsAppBotService:
         self._transport = transport
         self._seen_msg_ids: OrderedDict[str, None] = OrderedDict()
         self._pending_choices: dict[str, dict[str, str]] = {}
+        # Users with a match search in flight: repeated "next" taps while the ranker /
+        # Gemini judge runs would otherwise rank the same unseen pool and repeat a job.
+        self._matching_users: set[int] = set()
 
     def _is_duplicate(self, msg_id: str) -> bool:
         if not msg_id:
@@ -409,6 +415,19 @@ class WhatsAppBotService:
             lang=lang,
         )
 
+    async def _send_next_match(self, to: str, user: User, lang: Lang) -> None:
+        matching: set[int] = getattr(self, "_matching_users", None)
+        if matching is None:
+            matching = self._matching_users = set()
+        if user.id in matching:
+            return
+        matching.add(user.id)
+        try:
+            _, reply = await asyncio.to_thread(self.core.find_next_match_reply, user)
+            await self.send_reply(to, reply, lang=lang)
+        finally:
+            matching.discard(user.id)
+
     async def _handle_interactive(self, user: User, data: str) -> None:
         lang = lang_of(user)
         to = user.channel_user_id
@@ -424,8 +443,7 @@ class WhatsAppBotService:
             if user.target_locations and user.needs_visa is not None:
                 user = self.db.update_user(user.id, onboarding_step="ready")
                 await self.send_text(to, t(lang, "cv_refreshed"), parse_html=False, lang=lang)
-                _, reply = await asyncio.to_thread(self.core.find_next_match_reply, user)
-                await self.send_reply(to, reply, lang=lang)
+                await self._send_next_match(to, user, lang)
             else:
                 self.db.update_user(user.id, onboarding_step="awaiting_location")
                 await self.send_reply(
@@ -512,8 +530,7 @@ class WhatsAppBotService:
                 prefix = f"{t(lang, 'deal_saved')}\n\n"
             user = self.db.update_user(user.id, onboarding_step="ready")
             await self.send_text(to, f"{prefix}{t(lang, 'all_set')}", parse_html=False, lang=lang)
-            _, reply = await asyncio.to_thread(self.core.find_next_match_reply, user)
-            await self.send_reply(to, reply, lang=lang)
+            await self._send_next_match(to, user, lang)
             return
 
         if data.startswith("skip_reason:"):
@@ -533,8 +550,7 @@ class WhatsAppBotService:
                     user = self.db.update_user(user.id, negative_keywords=negs)
                     text = t(lang, "skip_learned_domain", keyword=escape(kw))
             await self.send_text(to, text, lang=lang)
-            _, reply = await asyncio.to_thread(self.core.find_next_match_reply, user)
-            await self.send_reply(to, reply, lang=lang)
+            await self._send_next_match(to, user, lang)
             return
 
         if ":" in data:
@@ -564,8 +580,7 @@ class WhatsAppBotService:
                 res = vet_tailoring(user, cv, job, res)
                 await self.send_text(to, format_tailoring_html(job, res, lang), lang=lang)
             elif action == "more":
-                _, reply = await asyncio.to_thread(self.core.find_next_match_reply, user)
-                await self.send_reply(to, reply, lang=lang)
+                await self._send_next_match(to, user, lang)
             elif action == "skip":
                 self.db.update_match_status(user.id, job_id, "dismissed")
                 await self.send_reply(

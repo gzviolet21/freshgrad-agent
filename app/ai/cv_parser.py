@@ -661,15 +661,56 @@ def _infer_roles(lower: str) -> list[str]:
     return [r for _, _, r in scored[:3]] or ["Management Trainee / Graduate Associate"]
 
 
+_EDU_HEADER_RE = re.compile(r"^(?:education|pendidikan|riwayat pendidikan|academic background)\s*:?$", re.IGNORECASE)
+_PROFILE_HEADER_RE = re.compile(r"^(?:summary|profil|profile|about me|tentang saya|ringkasan)\s*:?$", re.IGNORECASE)
+
+
+def _section_indices(lines: list[str], header_re: re.Pattern[str]) -> list[int]:
+    """Indices of the lines under a section header, up to the next section header."""
+    out: list[int] = []
+    inside = False
+    for i, line in enumerate(lines):
+        if header_re.match(line):
+            inside = True
+            continue
+        if inside and _ANY_HEADER_RE.match(line):
+            inside = False
+        if inside:
+            out.append(i)
+    return out
+
+
+def _education_first(lines: list[str]) -> list[str]:
+    """Education-section lines first, profile/summary sentences last.
+
+    A profile line like "Fresh graduate S1 Psikologi from Universitas X." names the
+    degree too, but it is a sentence, not the degree.
+    """
+    edu = _section_indices(lines, _EDU_HEADER_RE)
+    profile = set(_section_indices(lines, _PROFILE_HEADER_RE)) - set(edu)
+    rest = [i for i in range(len(lines)) if i not in profile and i not in set(edu)]
+    return [lines[i] for i in [*edu, *rest, *sorted(profile)]]
+
+
+def _tidy_name(name: str) -> str:
+    """'ANDI CONTOH' -> 'Andi Contoh' (all-caps CV banners); mixed case is left alone."""
+    name = " ".join((name or "").split())
+    if name.isupper() and any(c.isalpha() for c in name):
+        return " ".join(w if len(w) <= 1 else w[0] + w[1:].lower() for w in name.split(" "))
+    return name
+
+
 def _heuristic_parse_cv(raw_text: str) -> StructuredCV:
     lower = raw_text.lower()
-    lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
+    raw_lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
+    lines = raw_lines[:]
+    ordered = _education_first(raw_lines)
 
     degree = ""
-    for line in lines[:60]:
+    for line in ordered[:60]:
         if _DEGREE_RE.search(line) and len(line) <= 160:
             # Table rows ("Universitas X | S1 Akuntansi | IPK 3,71 | 2020 - 2024"): keep the degree cell.
-            segment = next((seg for seg in line.split(" | ") if _DEGREE_RE.search(seg)), line)
+            segment = next((seg for seg in re.split(r"\s*\|\s*", line) if _DEGREE_RE.search(seg)), line)
             degree = segment.strip()[:120]
             break
     if not degree:  # legacy fallback: a descriptive education line near the top
@@ -707,16 +748,16 @@ def _heuristic_parse_cv(raw_text: str) -> StructuredCV:
 
     summary = f"{degree or 'Fresh graduate'} skilled in {', '.join(skills[:6]) or 'generalist problem solving'}."
     return StructuredCV(
-        full_name=_guess_name(lines),
+        full_name=_tidy_name(_guess_name(lines)),
         degree=degree,
-        university=_first_match(_UNI_RES, lines[:80]),
+        university=_first_match(_UNI_RES, ordered[:80]),
         graduation_year=grad_year,
         skills=skills[:20],
         inferred_roles=_infer_roles(lower),
         projects_and_experience=projects,
         languages=_extract_languages(lower),
         summary=summary,
-        major=_first_match(_MAJOR_RES, lines[:80]),
+        major=_first_match(_MAJOR_RES, ordered[:80]),
         gpa=gpa,
         certifications=_extract_certifications(raw_text, lines),
         industries=_extract_industries(lower),
@@ -777,6 +818,7 @@ def _finalize(structured: StructuredCV, raw_text: str, method: str, heuristic: O
     for field in ("full_name", "degree", "university", "major", "summary"):
         if not str(getattr(s, field) or "").strip():
             setattr(s, field, getattr(h, field))
+    s.full_name = _tidy_name(s.full_name)
     if s.graduation_year is None or not (1990 <= s.graduation_year <= 2035):
         s.graduation_year = h.graduation_year
     if not (s.gpa or "").strip():

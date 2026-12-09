@@ -806,3 +806,25 @@ def test_bot_docx_upload_end_to_end(tmp_path) -> None:
     assert "🎓 <b>Pendidikan:</b> S1 Akuntansi (Lulusan 2024) · IPK 3.71/4.00" in text
     assert "Jurusan" not in text
     assert "Brevet A &amp; B" in text
+
+
+def test_heuristic_degree_skips_profile_sentence_and_tidies_caps_name() -> None:
+    raw = (
+        "M. RIZKY CONTOH\n"
+        "rizky@example.com | Jakarta\n"
+        "PROFIL\n"
+        "Lulusan S1 Teknik Kimia dari Universitas Contoh dengan minat di proses.\n"
+        "PENDIDIKAN\n"
+        "Universitas Contoh Nusantara | S1 Teknik Kimia | IPK 3.50/4.00 | 2020 - 2024\n"
+        "KEAHLIAN\n"
+        "Aspen HYSYS, HAZOP, Microsoft Excel\n"
+    )
+    structured, _ = parse_cv(raw, OFFLINE)
+    assert structured.degree == "S1 Teknik Kimia"
+    assert structured.university == "Universitas Contoh Nusantara"
+    assert structured.full_name == "M. Rizky Contoh"
+
+
+def test_mixed_case_names_are_left_alone() -> None:
+    structured, _ = parse_cv("Dewi van der Berg\nS1 Akuntansi Universitas Contoh 2024\nSkills: Excel, SAP, Accurate", OFFLINE)
+    assert structured.full_name == "Dewi van der Berg"
