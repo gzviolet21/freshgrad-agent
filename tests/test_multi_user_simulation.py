@@ -3,9 +3,8 @@
 See tests/multiuser_sim/ for the personas, CV renderers and the harness, and
 scripts/simulate_users.py for the CLI report. Everything runs offline.
 
-Tests marked xfail(strict=True) pin down known gaps found by the simulation; when one
-gets fixed the test starts passing, pytest reports XPASS as a failure, and the marker
-should be removed.
+The tests under "Gaps found by the simulation" started as strict xfails and were fixed
+in follow-ups; if a new gap turns up, pin it the same way with xfail(strict=True).
 """
 from __future__ import annotations
 
@@ -19,8 +18,7 @@ from multiuser_sim.cv_files import build_cv_file, export_all
 from multiuser_sim.personas import BAD_UPLOADS, PERSONAS
 
 IMAGE_FORMATS = {"photo_jpeg", "photo_png", "scanned_pdf"}
-# Offline heuristic can't place these majors yet (see the xfail below).
-OFFLINE_ROLE_GAPS = {"SIM-09", "SIM-10"}
+OFFLINE_ROLE_GAPS: set[str] = set()
 
 
 @pytest.fixture(scope="module")
@@ -131,7 +129,7 @@ def test_export_writes_every_cv(tmp_path) -> None:
     assert (tmp_path / f"{PERSONAS[0].key}_{name}").read_bytes() == data
 
 
-# ── Known gaps found by the simulation ───────────────────────────────────
+# ── Gaps found by the simulation (now fixed) ────────────────────────────────
 
 
 def test_degree_university_and_name_come_out_clean(offline_run) -> None:
@@ -149,12 +147,12 @@ def test_degree_university_and_name_come_out_clean(offline_run) -> None:
             assert r.persona.name.upper() not in tailored, r.persona.key
 
 
-@pytest.mark.xfail(strict=True, reason="Offline heuristic has no nursing / law skills or roles, so these grads "
-                   "fall back to Management Trainee and their own field's job scores under the cut-off")
 def test_offline_nursing_and_law_grads_get_their_field(offline_run) -> None:
     results = _by_key(offline_run)
-    assert "Perawat Pelaksana" in results["SIM-09"].matches
-    assert "Legal Staff" in results["SIM-10"].matches
+    assert results["SIM-09"].parsed["roles"][0] == "Perawat / Nurse"
+    assert results["SIM-10"].parsed["roles"][0] == "Legal Staff / Legal Officer"
+    assert results["SIM-09"].matches[:1] == ["Perawat Pelaksana"]
+    assert results["SIM-10"].matches[:1] == ["Legal Staff"]
 
 
 def test_whatsapp_concurrent_next_does_not_repeat_a_job(tmp_path, monkeypatch) -> None:

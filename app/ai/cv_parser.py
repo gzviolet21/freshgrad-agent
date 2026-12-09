@@ -85,6 +85,10 @@ _KNOWN_SKILLS = [
     "CRM", "Sales", "Business Development", "Key Account Management", "Consulting",
     "Figma", "UI/UX", "User Research", "Product Management", "Canva", "Adobe Photoshop", "Adobe Illustrator",
     "Project Management", "Data Analysis", "Public Speaking",
+    # Health / law / laboratory (so these grads aren't left with no skills offline)
+    "Nursing Care", "Basic Life Support", "Medical Records", "Midwifery", "Pharmacy",
+    "Legal Drafting", "Contract Review", "Legal Research", "Litigation",
+    "Good Laboratory Practice", "PCR", "Microbiology",
 ]
 
 _SKILL_ALIASES: dict[str, list[str]] = {
@@ -162,6 +166,18 @@ _SKILL_ALIASES: dict[str, list[str]] = {
     "REST API": ["rest api", "restful", "rest apis"],
     "Primavera P6": ["primavera", "primavera p6"],
     "Civil 3D": ["civil 3d", "autocad civil"],
+    "Nursing Care": ["nursing care", "asuhan keperawatan", "askep"],
+    "Basic Life Support": ["basic life support", "bls", "btcls", "bhd", "bantuan hidup dasar", "ppgd", "acls"],
+    "Medical Records": ["medical records", "rekam medis", "rekam medik"],
+    "Midwifery": ["midwifery", "kebidanan", "asuhan kebidanan"],
+    "Pharmacy": ["pharmacy", "kefarmasian", "pelayanan farmasi", "compounding", "dispensing"],
+    "Legal Drafting": ["legal drafting", "contract drafting", "penyusunan kontrak", "drafting perjanjian", "drafting kontrak"],
+    "Contract Review": ["contract review", "review kontrak", "telaah kontrak", "review perjanjian"],
+    "Legal Research": ["legal research", "riset hukum", "penelitian hukum"],
+    "Litigation": ["litigation", "litigasi"],
+    "Good Laboratory Practice": ["good laboratory practice", "glp"],
+    "PCR": ["pcr", "qpcr", "rt-pcr"],
+    "Microbiology": ["microbiology", "mikrobiologi", "analisis mikrobiologi", "uji mikrobiologi"],
 }
 
 _SKILL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -217,6 +233,11 @@ _ROLE_HINTS: list[tuple[str, list[str]]] = [
     ("Junior UI/UX Designer", ["figma", "ui/ux", "wireframe", "prototyping", "ux design", "ui design"]),
     ("Graduate Growth / Marketing Associate", ["marketing", "pemasaran", "seo", "google analytics", "copywriting", "campaign", "digital marketing", "social media", "content", "meta ads", "brand"]),
     ("Sales / Business Development Associate", ["sales", "penjualan", "business development", "key account", "crm"]),
+    ("Perawat / Nurse", ["keperawatan", "perawat", "nursing", "ners", "asuhan keperawatan", "askep", "str perawat", "btcls", "ppgd", "rumah sakit"]),
+    ("Bidan / Midwife", ["kebidanan", "bidan", "midwife", "midwifery", "str bidan"]),
+    ("Pharmacy Staff / Asisten Apoteker", ["farmasi", "apoteker", "pharmacy", "pharmacist", "kefarmasian", "tenaga teknis kefarmasian"]),
+    ("Legal Staff / Legal Officer", ["ilmu hukum", "sarjana hukum", "fakultas hukum", "faculty of law", "bachelor of law", "llb", "legal", "legal drafting", "contract review", "paralegal", "litigasi", "litigation", "perjanjian", "advokat"]),
+    ("Laboratory Analyst", ["laboratorium", "laboratory", "mikrobiologi", "microbiology", "pcr", "biologi", "biology", "analis kimia", "good laboratory practice"]),
     ("Junior Civil / Site Engineer", ["teknik sipil", "civil engineering", "sap2000", "etabs", "civil 3d", "revit", "primavera", "konstruksi", "construction"]),
 ]
 _ROLE_HINT_PATTERNS = [
