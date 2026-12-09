@@ -276,7 +276,7 @@ async def fetch_jobstreet_apify_jobs(
         return []
     url = f"https://api.apify.com/v2/acts/{actor_id}/run-sync-get-dataset-items"
     payload = {
-        "country": "id",
+        "country": "ID",
         "queries": [
             "fresh graduate",
             "management trainee",
