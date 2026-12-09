@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import asyncio
 import httpx
 
@@ -7,6 +8,7 @@ from app.ingestion.indeed import (
     INDEED_SOURCE_PREFIX,
     fetch_indeed_id_jobs,
     indeed_item_to_job,
+    indeed_rotating_position,
 )
 
 
@@ -69,3 +71,10 @@ def test_fetch_indeed_id_jobs_normalizes_and_dedupes() -> None:
         )
     )
     assert [j.external_id for j in jobs] == ["job1"]
+
+
+def test_indeed_rotating_position_varies_by_8h_slot() -> None:
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=timezone.utc)
+    t1 = datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc)
+    assert indeed_rotating_position(now=t0) != indeed_rotating_position(now=t1)
+

@@ -132,9 +132,9 @@ async def collect_external_jobs(sources: Sequence[str], demand_terms: Sequence[s
     if "linkedin" in normalized:
         tasks.append(fetch_linkedin_id_jobs(queries=linkedin_queries_with_demand(demand_terms)))
     if "jobstreet" in normalized:
-        tasks.append(fetch_jobstreet_id_jobs())
+        tasks.append(fetch_jobstreet_id_jobs(demand_terms=demand_terms))
     if "indeed" in normalized:
-        tasks.append(fetch_indeed_id_jobs())
+        tasks.append(fetch_indeed_id_jobs(demand_terms=demand_terms))
     if not tasks:
         return []
 

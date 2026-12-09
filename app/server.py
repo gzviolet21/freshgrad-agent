@@ -227,6 +227,9 @@ def create_app(
             database.mark_source_run(payload.source_prefix.strip())
         if payload.clear_seed and summary.accepted_fresh_grad > 0:
             summary.seed_cleared = database.delete_jobs_by_source("curated_sea")
+        pruned = 0
+        if summary.accepted_fresh_grad > 0:
+            pruned = await asyncio.to_thread(database.prune_stale_jobs, 14)
         return {
             "fetched": summary.fetched,
             "accepted_fresh_grad": summary.accepted_fresh_grad,
@@ -236,6 +239,7 @@ def create_app(
             "embedded_new": summary.embedded_new,
             "reused_cached_embeddings": summary.reused_cached_embeddings,
             "seed_cleared": summary.seed_cleared,
+            "pruned": pruned,
             "by_country": summary.by_country,
             "by_source": summary.by_source,
         }

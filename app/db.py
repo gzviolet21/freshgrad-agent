@@ -1310,19 +1310,23 @@ class Database:
             )
             return int(cur.rowcount or 0)
 
-    def prune_stale_jobs(self, max_stale_days: int = 30) -> int:
-        """Delete unmatched non-seed jobs not seen within ``max_stale_days``."""
-        cutoff = _to_iso(_utcnow() - timedelta(days=max_stale_days))
+    def prune_stale_jobs(self, max_stale_days: int = 14, expired_grace_days: int = 3) -> int:
+        """Delete unmatched non-seed jobs not seen within ``max_stale_days`` or past deadline."""
+        now_dt = _utcnow()
+        cutoff = _to_iso(now_dt - timedelta(days=max_stale_days))
+        expired_cutoff = _to_iso(now_dt - timedelta(days=expired_grace_days))
         with self._conn() as conn:
             cur = conn.execute(
                 """
                 DELETE FROM jobs
                 WHERE source != ?
-                  AND last_seen_at IS NOT NULL
-                  AND last_seen_at < ?
+                  AND (
+                    (last_seen_at IS NOT NULL AND last_seen_at < ?)
+                    OR (deadline_at IS NOT NULL AND deadline_at != '' AND deadline_at < ?)
+                  )
                   AND id NOT IN (SELECT DISTINCT job_id FROM matches)
                 """,
-                (SEED_SOURCE, cutoff),
+                (SEED_SOURCE, cutoff, expired_cutoff),
             )
             pruned = int(cur.rowcount or 0)
         if pruned:

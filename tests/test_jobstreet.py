@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import asyncio
 import httpx
 
@@ -8,6 +9,8 @@ from app.ingestion.jobstreet import (
     fetch_jobstreet_apify_jobs,
     fetch_jobstreet_id_jobs,
     jobstreet_item_to_job,
+    jobstreet_queries_with_demand,
+    jobstreet_rotating_locations,
 )
 
 
@@ -229,6 +232,19 @@ def test_jobstreet_item_to_job_handles_live_blackfalcondata_payload() -> None:
     assert job.industry == "Accounting"
     assert job.fresh_grad_hint is True
     assert "Financial Accounting" in job.description_text
+
+
+def test_jobstreet_rotation_and_demand_queries() -> None:
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=timezone.utc)
+    t1 = datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc)
+    t2 = datetime(2026, 12, 10, 16, 0, tzinfo=timezone.utc)
+    s0, s1, s2 = jobstreet_rotating_locations(t0), jobstreet_rotating_locations(t1), jobstreet_rotating_locations(t2)
+    assert len({s0, s1, s2}) == 3
+    assert all("Jakarta" in s for s in (s0, s1, s2))
+    q = jobstreet_queries_with_demand(["Chemical Engineer", "staff", "Data Scientist"])
+    assert "Chemical Engineer" in q and "Data Scientist" in q
+    assert q.count("staff") == 1
+
 
 
 

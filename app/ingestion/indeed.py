@@ -8,10 +8,11 @@ with the Indeed listing stored in ``Job.source_url``.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import logging
 import os
 import re
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 import httpx
 
@@ -29,6 +30,34 @@ logger = logging.getLogger(__name__)
 
 INDEED_SOURCE_PREFIX = "indeed:"
 DEFAULT_INDEED_ACTOR_ID = "misceres~indeed-scraper"
+
+DEFAULT_INDEED_POSITIONS: tuple[str, ...] = (
+    "fresh graduate",
+    "management trainee",
+    "junior",
+    "staff",
+    "analyst",
+    "engineer",
+    "finance accounting",
+    "marketing",
+)
+
+
+def indeed_rotating_position(
+    demand_terms: Sequence[str] = (),
+    now: Optional[datetime] = None,
+) -> str:
+    """Rotate one position keyword per 8-hour UTC slot (including user-demanded roles)."""
+    pool = list(DEFAULT_INDEED_POSITIONS)
+    seen = {p.lower() for p in pool}
+    for term in demand_terms:
+        clean = str(term).strip()
+        if clean and clean.lower() not in seen:
+            seen.add(clean.lower())
+            pool.append(clean)
+    ref = now or datetime.now(timezone.utc)
+    slot = int(ref.timestamp() // (8 * 3600)) % len(pool)
+    return pool[slot]
 
 _FRESH_GRAD_HINT_RE = re.compile(
     r"\b(fresh\s*grad(?:uate)?s?|lulusan\s+baru|management\s+trainee|entry[\s-]+level|"
@@ -127,9 +156,11 @@ async def fetch_indeed_id_jobs(
     api_token: Optional[str] = None,
     *,
     actor_id: Optional[str] = None,
-    position: str = "fresh graduate",
+    position: Optional[str] = None,
+    demand_terms: Sequence[str] = (),
     location: str = "Indonesia",
-    max_items: int = 60,
+    max_items: int = 50,
+    fromage: int = 7,
     timeout: float = 300.0,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> list[Job]:
@@ -144,12 +175,14 @@ async def fetch_indeed_id_jobs(
         if actor_id is not None
         else (os.getenv("APIFY_INDEED_ACTOR_ID", "").strip() or DEFAULT_INDEED_ACTOR_ID)
     )
+    chosen_position = (position or "").strip() or indeed_rotating_position(demand_terms)
     url = f"https://api.apify.com/v2/acts/{resolved_actor}/run-sync-get-dataset-items"
     payload = {
-        "position": position,
+        "position": chosen_position,
         "country": "ID",
         "location": location,
         "maxItems": max_items,
+        "fromage": fromage,
         "parseCompanyDetails": False,
         "saveOnlyUniqueItems": True,
         "followApplyRedirects": False,

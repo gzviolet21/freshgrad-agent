@@ -227,9 +227,9 @@ async def run_ingestion(
             logger.warning("Apply-link backfill failed: %s", exc)
 
     if include_live_ats and summary.accepted_fresh_grad > 0:
-        pruned = await asyncio.to_thread(db.prune_stale_jobs, 30)
+        pruned = await asyncio.to_thread(db.prune_stale_jobs, 14)
         if pruned:
-            logger.info("Pruned %d stale unmatched jobs older than 30 days.", pruned)
+            logger.info("Pruned %d stale/expired unmatched jobs.", pruned)
 
     return summary
 

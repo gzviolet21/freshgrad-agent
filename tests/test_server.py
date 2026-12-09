@@ -321,5 +321,43 @@ def test_batch_ingest_jobs_filters_dedupes_and_marks_source_run(tmp_path) -> Non
     assert body["accepted_fresh_grad"] == 1
     assert body["inserted"] == 1
     assert body["by_source"] == {"jobstreet": 1}
+    assert body["pruned"] == 0
     assert db.get_last_source_seen_at("jobstreet:") is not None
+
+
+def test_prune_stale_jobs_removes_expired_unmatched_deadline(tmp_path) -> None:
+    from datetime import datetime, timedelta, timezone
+    from app.models import Job
+
+    _, db = _client(tmp_path)
+    expired, _ = db.upsert_job(
+        Job(
+            external_id="exp-1",
+            source="kalibrr:id",
+            title="Expired Role",
+            company="PT Lama",
+            location="Jakarta",
+            country="Indonesia",
+            deadline_at=datetime.now(timezone.utc) - timedelta(days=5),
+            apply_url="https://example.com/exp-1",
+        )
+    )
+    active, _ = db.upsert_job(
+        Job(
+            external_id="act-1",
+            source="kalibrr:id",
+            title="Open Role",
+            company="PT Baru",
+            location="Jakarta",
+            country="Indonesia",
+            deadline_at=datetime.now(timezone.utc) + timedelta(days=5),
+            apply_url="https://example.com/act-1",
+        )
+    )
+    assert expired.id and active.id
+    pruned = db.prune_stale_jobs(max_stale_days=14, expired_grace_days=3)
+    assert pruned == 1
+    assert db.get_job(expired.id) is None
+    assert db.get_job(active.id) is not None
+
 

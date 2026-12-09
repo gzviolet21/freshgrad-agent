@@ -14,10 +14,11 @@ failing the rest of the ingestion pipeline.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import logging
 import os
 import re
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Optional, Sequence
 
 import httpx
 
@@ -284,12 +285,54 @@ def jobstreet_item_to_job(item: dict[str, Any]) -> Optional[Job]:
     )
 
 
+DEFAULT_JOBSTREET_QUERIES: tuple[str, ...] = (
+    "fresh graduate",
+    "management trainee",
+    "junior",
+    "staff",
+    "analyst",
+    "engineer",
+)
+
+_JOBSTREET_LOCATION_SLOTS: tuple[tuple[str, ...], ...] = (
+    ("Jakarta", "Tangerang", "Bekasi", "Depok", "Bogor", "Karawang"),
+    ("Jakarta", "Bandung", "Surabaya", "Semarang", "Cikarang"),
+    ("Jakarta", "Yogyakarta", "Surakarta", "Medan", "Makassar", "Balikpapan", "Denpasar"),
+)
+
+
+def jobstreet_rotating_locations(now: Optional[datetime] = None) -> tuple[str, ...]:
+    """Pick one regional city bucket per 8-hour UTC slot so nationwide cities rotate cheaply."""
+    ref = now or datetime.now(timezone.utc)
+    slot = int(ref.timestamp() // (8 * 3600)) % len(_JOBSTREET_LOCATION_SLOTS)
+    return _JOBSTREET_LOCATION_SLOTS[slot]
+
+
+def jobstreet_queries_with_demand(demand_terms: Sequence[str] = (), max_extra: int = 3) -> list[str]:
+    """Default fresh-grad queries plus up to ``max_extra`` user-demanded roles (deduped)."""
+    queries = list(DEFAULT_JOBSTREET_QUERIES)
+    seen = {q.lower() for q in queries}
+    added = 0
+    for term in demand_terms:
+        clean = str(term).strip()
+        if not clean or clean.lower() in seen:
+            continue
+        seen.add(clean.lower())
+        queries.append(clean)
+        added += 1
+        if added >= max_extra:
+            break
+    return queries
+
+
 async def fetch_jobstreet_apify_jobs(
     api_token: str,
     *,
     actor_id: str = "blackfalcondata~jobstreet-scraper",
-    locations: Iterable[str] = DEFAULT_JOBSTREET_LOCATIONS[:6],
-    max_items: int = 100,
+    locations: Optional[Iterable[str]] = None,
+    demand_terms: Sequence[str] = (),
+    max_items: int = 80,
+    incremental: bool = True,
     timeout: float = 420.0,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> list[Job]:
@@ -298,20 +341,14 @@ async def fetch_jobstreet_apify_jobs(
     if not token:
         return []
     url = f"https://api.apify.com/v2/acts/{actor_id}/run-sync-get-dataset-items"
+    chosen_locations = list(locations) if locations is not None else list(jobstreet_rotating_locations())
     payload = {
         "country": "ID",
-        "queries": [
-            "fresh graduate",
-            "management trainee",
-            "junior",
-            "staff",
-            "analyst",
-            "engineer",
-        ],
-        "locations": list(locations),
+        "queries": jobstreet_queries_with_demand(demand_terms),
+        "locations": chosen_locations,
         "maxResults": max_items,
         "includeDetails": False,
-        "incrementalMode": False,
+        "incrementalMode": incremental,
         "proxyConfiguration": {
             "useApifyProxy": True,
         },
@@ -349,6 +386,7 @@ async def fetch_jobstreet_id_jobs(
     locations: Iterable[str] = DEFAULT_JOBSTREET_LOCATIONS,
     *,
     keywords: str = "",
+    demand_terms: Sequence[str] = (),
     max_pages_per_location: int = 2,
     page_size: int = 50,
     daterange: int = 7,
@@ -366,7 +404,8 @@ async def fetch_jobstreet_id_jobs(
             return await fetch_jobstreet_apify_jobs(
                 apify_token,
                 actor_id=actor_id,
-                locations=list(locations)[:6],
+                locations=jobstreet_rotating_locations(),
+                demand_terms=demand_terms,
             )
 
     proxy_url = (proxy if proxy is not None else os.getenv("JOBSTREET_PROXY_URL", "")).strip() or None
