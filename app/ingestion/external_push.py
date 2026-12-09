@@ -19,7 +19,7 @@ import httpx
 
 from app.ingestion.dedup import dedupe_jobs
 from app.ingestion.jobstreet import fetch_jobstreet_id_jobs
-from app.ingestion.linkedin import fetch_linkedin_id_jobs
+from app.ingestion.linkedin import DEFAULT_LINKEDIN_QUERIES, fetch_linkedin_id_jobs
 from app.models import Job
 
 logger = logging.getLogger(__name__)
@@ -79,12 +79,57 @@ async def push_jobs_to_server(
     return totals
 
 
-async def collect_external_jobs(sources: Sequence[str]) -> list[Job]:
+async def fetch_demand_terms(
+    base_url: str,
+    admin_token: str,
+    *,
+    timeout: float = 20.0,
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> list[str]:
+    """Role keywords users actually hold, from ``GET /api/demand``; ``[]`` on any failure."""
+    if not base_url.strip() or not admin_token.strip():
+        return []
+    try:
+        async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
+            resp = await client.get(
+                f"{base_url.rstrip('/')}/api/demand",
+                headers={"Authorization": f"Bearer {admin_token.strip()}"},
+            )
+        if resp.status_code != 200:
+            logger.warning("Demand terms unavailable (HTTP %s); using default queries.", resp.status_code)
+            return []
+        roles = resp.json().get("roles") or []
+        return [str(r).strip() for r in roles if str(r).strip()]
+    except Exception as exc:  # never fail a scrape over demand terms
+        logger.warning("Demand terms unavailable (%s); using default queries.", type(exc).__name__)
+        return []
+
+
+def linkedin_queries_with_demand(
+    demand_terms: Sequence[str], max_extra: int = 6
+) -> list[tuple[str, str]]:
+    """Default LinkedIn queries plus one nationwide search per demanded role (deduped)."""
+    queries = list(DEFAULT_LINKEDIN_QUERIES)
+    seen = {kw.lower() for kw, _ in queries}
+    added = 0
+    for term in demand_terms:
+        key = term.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        queries.append((term, "Indonesia"))
+        added += 1
+        if added >= max_extra:
+            break
+    return queries
+
+
+async def collect_external_jobs(sources: Sequence[str], demand_terms: Sequence[str] = ()) -> list[Job]:
     """Fetch from the requested external sources concurrently and dedupe in-batch."""
     normalized = {s.strip().lower() for s in sources if s.strip()}
     tasks = []
     if "linkedin" in normalized:
-        tasks.append(fetch_linkedin_id_jobs())
+        tasks.append(fetch_linkedin_id_jobs(queries=linkedin_queries_with_demand(demand_terms)))
     if "jobstreet" in normalized:
         tasks.append(fetch_jobstreet_id_jobs())
     if not tasks:
@@ -128,7 +173,10 @@ async def _cli_main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
     sources = [s.strip().lower() for s in args.sources.split(",") if s.strip()]
-    jobs = await collect_external_jobs(sources)
+    # Logs of this runner can be public: print only how many demand terms were used.
+    demand_terms = await fetch_demand_terms(args.url, args.token)
+    print(f"Demand-driven searches: {len(demand_terms)} role keywords from ShareLok users")
+    jobs = await collect_external_jobs(sources, demand_terms)
     print(f"Collected {len(jobs)} unique candidate jobs from {sources}")
 
     if args.dry_run:

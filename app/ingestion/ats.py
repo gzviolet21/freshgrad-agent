@@ -642,6 +642,7 @@ async def fetch_all_live_ats_jobs(
     from app.ingestion.workday import fetch_workday_id_jobs
 
     cfg = settings or get_settings()
+    extra_queries = list(extra_queries)  # iterated by several sources
     kalibrr_queries = merge_board_queries(DEFAULT_KALIBRR_QUERIES, extra_queries)
     dealls_queries = merge_board_queries(DEFAULT_DEALLS_QUERIES, extra_queries, max_extra=5)
     tasks = [
@@ -653,7 +654,11 @@ async def fetch_all_live_ats_jobs(
         fetch_adzuna_sg_jobs(cfg),
         fetch_kalibrr_id_jobs(queries=kalibrr_queries),
         fetch_dealls_id_jobs(queries=dealls_queries),
-        fetch_karirhub_id_jobs(industry_keywords=DEFAULT_KARIRHUB_INDUSTRY_KEYWORDS),
+        fetch_karirhub_id_jobs(
+            industry_keywords=tuple(
+                merge_board_queries(DEFAULT_KARIRHUB_INDUSTRY_KEYWORDS, extra_queries, max_extra=6)
+            )
+        ),
         fetch_loker_id_jobs(categories=DEFAULT_LOKER_ID_CATEGORIES),
         fetch_lokerjogja_jobs(),
         fetch_wp_id_portal_jobs(),
@@ -669,7 +674,7 @@ async def fetch_all_live_ats_jobs(
     if include_fantastic:
         tasks.append(fetch_fantastic_jobs_id(cfg))
     if include_jooble:
-        tasks.append(fetch_jooble_id_jobs(cfg))
+        tasks.append(fetch_jooble_id_jobs(cfg, demand_keywords=extra_queries))
     batches = await asyncio.gather(*tasks, return_exceptions=True)
     results: list[Job] = []
     for batch in batches:

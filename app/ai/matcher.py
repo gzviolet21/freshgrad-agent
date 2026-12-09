@@ -356,8 +356,10 @@ _ROLE_FAMILIES: list[tuple[str, str, str]] = [
     ),
     (
         "hr_ld_od",
-        r"learning.*development|\bl&d\b|training|organization.*development|people analytics|performance management|talent management",
-        r"learning.*development|\bl&d\b|training|organization.*development|\bod\b|people analytics|performance management|talent management",
+        r"learning.*development|\bl&d\b|training|organization.*development|people analytics|performance management|talent management"
+        r"|(?:people|talent|employee|hr|human capital) development|pengembangan (?:sdm|karyawan)",
+        r"learning.*development|\bl&d\b|training|organization.*development|\bod\b|people analytics|performance management|talent management"
+        r"|(?:people|talent|employee|hr|human capital) development|pengembangan (?:sdm|karyawan)",
     ),
     (
         "hr_ga_ir",
@@ -379,6 +381,19 @@ _ROLE_FAMILIES: list[tuple[str, str, str]] = [
     ("mt", r"management trainee|graduate (?:program|trainee)|officer development|\bodp\b",
      r"management trainee|\bmt\b|officer development program|\bodp\b|graduate (?:development )?program|graduate trainee|\bgdp\b"),
     ("business_analyst", r"business analyst", r"business analyst"),
+    (
+        "plant_ops",
+        r"plant engineer|operations? engineer|(?<!site )reliability|asset (?:integrity|reliability|management)"
+        r"|energy (?:management|engineer|efficiency)|utilit(?:y|ies) engineer|commissioning",
+        r"plant (?:engineer|operations?)|(?<!cloud )(?<!it )(?<!network )operations? engineer|(?<!site )reliability engineer"
+        r"|asset (?:integrity|reliability)|energy (?:management|engineer|efficiency)|utilit(?:y|ies) engineer"
+        r"|commissioning engineer",
+    ),
+    (
+        "rnd",
+        r"new product development|\bnpd\b|\br&d\b|research (?:and|&) development|formulat",
+        r"new product development|\bnpd\b|\br&d\b|research (?:and|&) development|formulat|product development (?:staff|officer|specialist|scientist|technologist)",
+    ),
     ("civil", r"civil|site engineer|structural|teknik sipil",
      r"civil engineer|site engineer|structural engineer|teknik sipil|quantity surveyor"),
 ]
@@ -427,9 +442,11 @@ def _phrase_regex(phrase: str) -> re.Pattern[str]:
 # Neighbouring tracks that commonly hire from the same degree (e.g. Teknik Kimia grads into
 # production/QC). They earn partial role credit but are never named as "your track".
 _ADJACENT_FAMILIES: dict[str, set[str]] = {
-    "process": {"production_quality"},
-    "mechanical": {"production_quality"},
-    "production_quality": {"process"},
+    "process": {"production_quality", "plant_ops", "rnd"},
+    "mechanical": {"production_quality", "plant_ops"},
+    "production_quality": {"process", "rnd"},
+    "plant_ops": {"process", "mechanical", "production_quality"},
+    "rnd": {"process", "production_quality"},
     "accounting": {"finance"},
     "finance": {"accounting"},
     "software": {"data"},
@@ -447,6 +464,16 @@ _FAMILY_TITLE = {name: title_pat for name, _, title_pat in _ROLE_FAMILY_PATTERNS
 _ROLE_EXACT, _ROLE_ADJACENT, _ROLE_IN_DESC = 1.0, 0.6, 0.4
 
 
+@functools.lru_cache(maxsize=512)
+def _role_profile(role: str) -> tuple[tuple[re.Pattern[str], ...], frozenset[str], frozenset[str]]:
+    """Compiled phrase regexes, families and adjacent families of one inferred role (cached:
+    the matcher scores every live job against the same few roles)."""
+    phrases = tuple(_phrase_regex(p) for p in _role_phrases(role))
+    families = frozenset(_role_families(role))
+    adjacent = frozenset(set().union(*(_ADJACENT_FAMILIES.get(f, set()) for f in families)) - families)
+    return phrases, families, adjacent
+
+
 def _role_families(role: str) -> set[str]:
     matched = {name for name, trig, _ in _ROLE_FAMILY_PATTERNS if trig.search(role)}
     if (matched & _HR_SPECIALIST_FAMILIES) and "generalist" not in (role or "").lower():
@@ -454,11 +481,12 @@ def _role_families(role: str) -> set[str]:
     return matched
 
 
-def _title_families(title: str) -> set[str]:
+@functools.lru_cache(maxsize=8192)
+def _title_families(title: str) -> frozenset[str]:
     matched = {name for name, pat in _FAMILY_TITLE.items() if pat.search(title)}
     if (matched & _HR_SPECIALIST_FAMILIES) and "generalist" not in (title or "").lower():
         matched.discard("hr_generalist")
-    return matched
+    return frozenset(matched)
 
 
 def _match_role(roles: list[str], job: Job) -> tuple[float, str | None]:
@@ -474,11 +502,9 @@ def _match_role(roles: list[str], job: Job) -> tuple[float, str | None]:
     title_fams = _title_families(title)
     best = 0.0
     for role in roles:
-        phrases = [_phrase_regex(p) for p in _role_phrases(role)]
-        families = _role_families(role)
+        phrases, families, adjacent = _role_profile(role)
         if any(p.search(title) for p in phrases) or bool(families & title_fams):
             return _ROLE_EXACT, role
-        adjacent = set().union(*(_ADJACENT_FAMILIES.get(f, set()) for f in families)) - families
         if bool(adjacent & title_fams):
             best = max(best, _ROLE_ADJACENT)
         elif any(p.search(desc_head) for p in phrases):

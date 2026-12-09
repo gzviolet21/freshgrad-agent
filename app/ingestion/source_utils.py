@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from app.ai.classifier import _INTERN_TITLE_RE, _SENIOR_TITLE_RE, required_yoe_from_text
 
@@ -88,3 +88,30 @@ def source_is_due(
     if last_run.tzinfo is None:
         last_run = last_run.replace(tzinfo=timezone.utc)
     return ref - last_run >= timedelta(hours=interval_hours)
+
+
+# Words that narrow a board search without naming the job ("People Development Staff" finds
+# far less than "People Development" on Kalibrr / Karirhub / Jooble / LinkedIn).
+_DEMAND_FILLER = frozenset(
+    {"junior", "jr", "jr.", "staff", "graduate", "fresh", "entry", "level", "entry-level", "associate"}
+)
+
+
+def demand_search_terms(roles: Iterable[str], limit: int = 8) -> list[str]:
+    """Board search keywords from users' confirmed CV roles, most-demanded first.
+
+    Drops seniority/filler words and duplicates; keeps "Management Trainee" style phrases whole.
+    """
+    terms: list[str] = []
+    seen: set[str] = set()
+    for role in roles:
+        words = [w for w in " ".join(str(role).split()).split(" ") if w and w.lower() not in _DEMAND_FILLER]
+        term = " ".join(words).strip(" -/,")
+        key = term.lower()
+        if len(term) < 3 or key in seen:
+            continue
+        seen.add(key)
+        terms.append(term)
+        if len(terms) >= limit:
+            break
+    return terms

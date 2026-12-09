@@ -16,7 +16,7 @@ from app.ingestion.apply_backfill import backfill_direct_apply_links
 from app.ingestion.ats import fetch_all_live_ats_jobs
 from app.ingestion.dedup import dedupe_jobs, job_fingerprint
 from app.ingestion.seed_sea import get_sea_seed_jobs
-from app.ingestion.source_utils import api_key_is_set, source_is_due
+from app.ingestion.source_utils import api_key_is_set, demand_search_terms, source_is_due
 
 logger = logging.getLogger(__name__)
 
@@ -192,7 +192,7 @@ async def run_ingestion(
         raw_jobs.extend(get_sea_seed_jobs())
     if include_live_ats:
         cfg = settings or get_settings()
-        demand_roles = db.list_active_target_roles(limit=8)
+        demand_roles = demand_search_terms(db.list_active_target_roles(limit=16), limit=8)
         if demand_roles:
             logger.info("Demand-driven ingestion roles: %s", demand_roles)
 

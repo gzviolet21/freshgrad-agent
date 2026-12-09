@@ -99,6 +99,7 @@ A small Node.js sidecar (`deploy/wa-baileys/`) links a regular WhatsApp number a
 - `GET /j/{short_code}?u={user_id}`: tracked redirect to the employer's apply URL
 - `GET /api/stats` 🔒: live funnel metrics (CV upload rate, matches sent, saves, CTR)
 - `GET /api/metrics?days=30` 🔒: match quality metrics over a lookback window
+- `GET /api/demand` 🔒: search keywords from users' CV roles (no user data); the LinkedIn/JobStreet Actions runner uses it
 - `POST /api/ingest?include_live_ats=true` 🔒: run live ingestion
 - `GET /health/ai` 🔒: live Gemini probe (spends API quota)
 - `GET|POST /webhook/whatsapp`: Meta Cloud API webhook (verify + messages)
