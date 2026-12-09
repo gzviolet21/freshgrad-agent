@@ -206,4 +206,30 @@ def test_jobstreet_item_to_job_handles_blackfalcondata_schema() -> None:
     assert job.posted_at is not None
 
 
+def test_jobstreet_item_to_job_handles_live_blackfalcondata_payload() -> None:
+    job = jobstreet_item_to_job(
+        {
+            "title": "Billing Analyst Officer (Accounting Fresh Graduate)",
+            "company": "PT SMART,Tbk",
+            "location": "Jakarta",
+            "salaryText": "Rp\u00a07.000.000 – Rp\u00a09.000.000 per month",
+            "employmentType": "Full time",
+            "workArrangement": "onsite",
+            "category": "Accounting",
+            "subCategory": "Financial Accounting & Reporting",
+            "postedDate": "2026-12-04T06:38:09.106Z",
+            "isExpired": False,
+            "canonicalUrl": "https://id.jobstreet.com/job/96301960",
+        }
+    )
+    assert job is not None
+    assert job.external_id == "96301960"
+    assert job.apply_url == "https://id.jobstreet.com/job/96301960"
+    assert job.salary_text == "Rp 7.000.000 – Rp 9.000.000 per month"
+    assert job.industry == "Accounting"
+    assert job.fresh_grad_hint is True
+    assert "Financial Accounting" in job.description_text
+
+
+
 

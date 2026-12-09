@@ -128,7 +128,12 @@ def _extract_work_mode(item: dict[str, Any]) -> str:
 
 
 def _is_fulltime(item: dict[str, Any]) -> bool:
-    work_types = item.get("workTypes") or item.get("jobType") or item.get("workType")
+    work_types = (
+        item.get("workTypes")
+        or item.get("employmentType")
+        or item.get("jobType")
+        or item.get("workType")
+    )
     if not work_types:
         return True
     if isinstance(work_types, str):
@@ -142,7 +147,7 @@ def _is_fulltime(item: dict[str, Any]) -> bool:
 
 
 def _extract_salary_label(item: dict[str, Any]) -> str:
-    raw_sal = item.get("salaryLabel") or item.get("salary")
+    raw_sal = item.get("salaryLabel") or item.get("salaryText") or item.get("salary")
     if isinstance(raw_sal, dict):
         txt = str(raw_sal.get("text") or "").strip()
         if txt:
@@ -154,7 +159,7 @@ def _extract_salary_label(item: dict[str, Any]) -> str:
         if lo:
             return f"{cur} {int(float(lo)):,}"
         return ""
-    return str(raw_sal or "").strip()
+    return str(raw_sal or "").replace("\u00a0", " ").strip()
 
 
 def _extract_industry(item: dict[str, Any]) -> str:
@@ -174,9 +179,17 @@ def _extract_industry(item: dict[str, Any]) -> str:
 
 
 def jobstreet_item_to_job(item: dict[str, Any]) -> Optional[Job]:
-    """Normalize one SEEK/JobStreet v5 or Apify easyapi item into a Job (None if unusable/non-FG)."""
+    """Normalize one SEEK/JobStreet v5 or Apify item into a Job (None if unusable/non-FG)."""
+    if item.get("isExpired") is True:
+        return None
     job_id = str(item.get("id") or item.get("jobId") or item.get("job_id") or "").strip()
-    apply_url = str(item.get("jobUrl") or item.get("url") or item.get("link") or "").strip()
+    apply_url = str(
+        item.get("canonicalUrl")
+        or item.get("jobUrl")
+        or item.get("url")
+        or item.get("link")
+        or ""
+    ).strip()
     if not job_id and apply_url:
         m = re.search(r"/job/(\d+)", apply_url)
         if m:
@@ -221,7 +234,17 @@ def jobstreet_item_to_job(item: dict[str, Any]) -> Optional[Job]:
     teaser = str(item.get("description") or item.get("teaser") or "").strip()
     bullets = [str(b).strip() for b in (item.get("bulletPoints") or []) if str(b).strip()]
     industry = _extract_industry(item) or str(item.get("classification") or item.get("category") or "").strip()
+    sub_cat = str(item.get("subCategory") or item.get("subClassification") or "").strip()
     desc_parts = [p for p in (teaser, "\n".join(f"- {b}" for b in bullets)) if p]
+    if not desc_parts:
+        # Synthesize compact context when actor omits full description text.
+        meta_bits = [
+            f"Category: {industry}" if industry else "",
+            f"Subcategory: {sub_cat}" if sub_cat else "",
+            f"Location: {location}" if location else "",
+            f"Employment: {item.get('employmentType') or 'Full time'}",
+        ]
+        desc_parts = [" · ".join(b for b in meta_bits if b)]
     description_text = "\n\n".join(desc_parts)
 
     if not passes_fresh_grad_prefilter(title, description_text):
@@ -267,7 +290,7 @@ async def fetch_jobstreet_apify_jobs(
     actor_id: str = "blackfalcondata~jobstreet-scraper",
     locations: Iterable[str] = DEFAULT_JOBSTREET_LOCATIONS[:6],
     max_items: int = 100,
-    timeout: float = 180.0,
+    timeout: float = 420.0,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> list[Job]:
     """Fetch JobStreet Indonesia jobs via an Apify actor (bypasses Cloudflare 403)."""
@@ -287,6 +310,7 @@ async def fetch_jobstreet_apify_jobs(
         ],
         "locations": list(locations),
         "maxResults": max_items,
+        "includeDetails": False,
         "incrementalMode": False,
         "proxyConfiguration": {
             "useApifyProxy": True,
