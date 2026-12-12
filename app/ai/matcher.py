@@ -17,7 +17,7 @@ from app.ai.eligibility import check_eligibility
 from app.ai.id_extract import classify_industry, parse_salary_monthly_idr
 from app.i18n import DEFAULT_LANG, Lang, lang_of, t
 from app.ingestion.dedup import normalize_company, normalize_title
-from app.models import Job, TailoringResult, User, UserCV
+from app.models import Job, TailoringResult, User, UserCV, is_placeholder_company
 
 
 _SOLO_JOGJA_ALIASES: list[str] = [
@@ -166,6 +166,11 @@ def _location_matches(user: User, job: Job) -> bool:
 
 def _passes_hard_filters(user: User, job: Job) -> bool:
     if not job.is_fresh_grad or job.max_yoe > 2:
+        return False
+    # Cards with a missing field look broken ("Employer" with an "EM" avatar): skip them.
+    if is_placeholder_company(job.company) or not (job.title or "").strip() or not (job.apply_url or "").strip():
+        return False
+    if job.link_status == "dead":
         return False
     if user.needs_visa is True and not job.visa_sponsored:
         return False

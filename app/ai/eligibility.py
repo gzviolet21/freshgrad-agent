@@ -44,6 +44,9 @@ class JobRequirements:
     major_related_ok: bool = False  # "or related / atau terkait / or equivalent" next to the major list
     min_gpa: float | None = None
     requires_masters: bool = False
+    # Highest education level the JD names (1 = SMA/SMK, 2 = D1/D2, 3 = D3, 4 = S1/D4, 5 = S2),
+    # or None when it names none. Used to drop jobs a degree holder is overqualified for.
+    max_education_level: int | None = None
 
 
 MAJOR_MISMATCH_PENALTY = 0.10
@@ -388,6 +391,39 @@ def _jd_requires_masters(text: str) -> bool:
     return False
 
 
+# Levels named in a JD ("Pendidikan min. SMA/SMK", "Lulusan D3", "S1 Teknik Kimia").
+_JD_LEVELS: list[tuple[int, re.Pattern[str]]] = [
+    (5, re.compile(rf"\b{_MASTERS}\b", re.IGNORECASE)),
+    (4, re.compile(r"\bs-?1\b|\bd-?iv\b|\bd-?4\b|sarjana|bachelor'?s?|\bundergraduate\b|\bstrata[ -]?1\b"
+                   r"|university (?:degree|graduate)|\bdegree in\b|\bdegree\b", re.IGNORECASE)),
+    (3, re.compile(r"\bd-?3\b|\bd-?iii\b|diploma (?:3|iii)\b|ahli madya", re.IGNORECASE)),
+    (2, re.compile(r"\bd-?[12]\b|\bd-?i{1,2}\b|diploma (?:1|2|i|ii)\b", re.IGNORECASE)),
+    (1, re.compile(r"\bsma\b|\bsmk\b|\bstm\b|\bslta\b|\bsmu\b|\bma\s*/|sederajat|high school|\bpaket c\b", re.IGNORECASE)),
+]
+
+
+def _jd_max_education_level(text: str) -> int | None:
+    found = [level for level, pat in _JD_LEVELS if pat.search(text or "")]
+    return max(found) if found else None
+
+
+_CV_LEVELS: list[tuple[int, re.Pattern[str]]] = [
+    (5, _CV_MASTERS),
+    (4, re.compile(r"\bs-?1\b|\bd-?4\b|\bd-?iv\b|bachelor|sarjana|\bb\.?sc\b|\bb\.?eng\b|\bs\.t\b|\bs\.kom\b"
+                   r"|\bs\.e\b|\bs\.si\b|\bs\.h\b|\bs\.psi\b|\bs\.ked\b|\bs\.ikom\b|\bs\.pd\b|\bs\.farm\b|\bs\.kep\b",
+                   re.IGNORECASE)),
+    (3, re.compile(r"\bd-?3\b|\bd-?iii\b|diploma|ahli madya|\ba\.md\b", re.IGNORECASE)),
+]
+
+
+def cv_education_rank(cv: UserCV) -> int | None:
+    text = f"{cv.structured.degree} {cv.structured.major}"
+    for level, pat in _CV_LEVELS:
+        if pat.search(text):
+            return level
+    return None
+
+
 def _cv_education_level(cv: UserCV) -> str | None:
     """'S2', 'S1_OR_BELOW', or None when unknown."""
     text = f"{cv.structured.degree} {cv.structured.major}"
@@ -412,6 +448,7 @@ def _cached_extract_job_requirements(title: str, description: str) -> JobRequire
         major_related_ok=related,
         min_gpa=parse_min_gpa(description),
         requires_masters=_jd_requires_masters(f"{title}\n{description}"),
+        max_education_level=_jd_max_education_level(f"{title}\n{description}"),
     )
 
 
@@ -435,6 +472,13 @@ def check_eligibility(cv: UserCV, job: Job, reqs: JobRequirements | None = None)
     # (d) Education level.
     if reqs.requires_masters and _cv_education_level(cv) == "S1_OR_BELOW":
         return fail("Requires a Master's degree (S2)")
+
+    # (e) Overqualified: an SMA/SMK/D1/D2-level job (operator, helper) shown to a degree holder
+    # scored as a "90% fit" (Vi's recording: an SMK/D1 production job for a Chemical Engineering S1).
+    # "Min. D3" stays open to S1 grads: that's normal for staff roles in Indonesia.
+    cv_rank = cv_education_rank(cv)
+    if cv_rank is not None and cv_rank >= 4 and reqs.max_education_level is not None and reqs.max_education_level <= 2:
+        return fail("Asks for SMA/SMK/D1-level education; you're overqualified")
 
     # (b) Major family.
     user_fams = _user_major_families(cv)

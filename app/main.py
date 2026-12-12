@@ -12,6 +12,7 @@ from app.channels.telegram_bot import TelegramBotService
 from app.config import get_settings
 from app.db import Database
 from app.ingestion.apply_backfill import PROMOTER_URL_NEEDLES, backfill_direct_apply_links
+from app.ingestion.link_check import check_pool_links
 from app.ingestion.pipeline import run_ingestion
 from app.server import create_app
 
@@ -162,6 +163,16 @@ async def run_all() -> None:
             )
         )
     )
+
+    if settings.verify_apply_links:
+        async def _sweep_apply_links() -> None:
+            await asyncio.to_thread(check_pool_links, db)
+
+        tasks.append(
+            asyncio.create_task(
+                _periodic_loop(db, settings.link_check_interval_hours, "apply_link_sweep", _sweep_apply_links)
+            )
+        )
 
     async def _startup_apply_backfill() -> None:
         try:

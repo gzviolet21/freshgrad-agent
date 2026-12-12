@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
@@ -102,6 +102,9 @@ class Job(BaseModel):
     # classifier to rescue valid entry-level titles our regex taxonomy doesn't know;
     # never persisted, since `is_fresh_grad` is the stored verdict.
     fresh_grad_hint: bool = False
+    # Result of the last apply-link check (app/ingestion/link_check.py):
+    # "" = never checked, "ok", "dead" (404/410/expired page; hidden from users), "unknown".
+    link_status: str = ""
 
 
 class Match(BaseModel):
@@ -126,3 +129,38 @@ class TailoringResult(BaseModel):
     # whether rewrites were fact-checked against the CV (the card then never shows unchecked ones).
     unbacked_keywords: list[str] = Field(default_factory=list)
     vetted: bool = False
+
+
+def sanitize_posted_at(posted_at: Optional[datetime], now: Optional[datetime] = None) -> Optional[datetime]:
+    """Repair a posting date that lands in the future.
+
+    Boards often print dates without a year ("23 Des"); parsing assumes the current year, so a
+    post from last December shows up as "posted 23 Dec" eleven days from now. More than a day
+    ahead means: last year if that lands in the past, otherwise unknown (None).
+    """
+    if posted_at is None:
+        return None
+    ref = now or datetime.now(timezone.utc)
+    dt = posted_at if posted_at.tzinfo else posted_at.replace(tzinfo=timezone.utc)
+    if dt <= ref + timedelta(days=1):
+        return posted_at
+    try:
+        last_year = dt.replace(year=dt.year - 1)
+    except ValueError:  # 29 Feb
+        last_year = dt.replace(year=dt.year - 1, day=28)
+    return last_year if last_year <= ref else None
+
+
+# Company names that are really a missing field ("Employer" with an "EM" avatar on the card).
+PLACEHOLDER_COMPANIES = frozenset(
+    {
+        "", "-", "--", "n/a", "na", "none", "null", "unknown", "tba", "tbd",
+        "employer", "company", "the company", "hiring company", "our client", "client",
+        "confidential", "confidential company", "undisclosed", "anonymous", "private company",
+        "perusahaan", "perusahaan swasta", "dirahasiakan", "rahasia", "pt", "pt.", "cv",
+    }
+)
+
+
+def is_placeholder_company(company: str) -> bool:
+    return " ".join((company or "").lower().split()).strip(" .,:;") in PLACEHOLDER_COMPANIES

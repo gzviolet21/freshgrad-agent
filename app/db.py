@@ -15,7 +15,7 @@ from typing import Iterator, Optional
 
 from app.i18n import SUPPORTED_LANGS, normalize_lang
 from app.ingestion.dedup import SEED_SOURCE, job_fingerprint, merge_jobs
-from app.models import ChannelType, Job, Match, MatchStatus, StructuredCV, User, UserCV
+from app.models import ChannelType, Job, Match, MatchStatus, StructuredCV, User, UserCV, sanitize_posted_at
 from app.referral import REFERRAL_SOURCE
 
 # When two duplicate rows both have a match for the same user, keep the most
@@ -303,6 +303,10 @@ class Database:
                 conn.execute("ALTER TABLE jobs ADD COLUMN source_url TEXT NOT NULL DEFAULT ''")
             if "apply_checked_at" not in columns:
                 conn.execute("ALTER TABLE jobs ADD COLUMN apply_checked_at TEXT")
+            if "link_status" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN link_status TEXT NOT NULL DEFAULT ''")
+            if "link_checked_at" not in columns:
+                conn.execute("ALTER TABLE jobs ADD COLUMN link_checked_at TEXT")
 
             cv_columns = {r["name"] for r in conn.execute("PRAGMA table_info(user_cvs)").fetchall()}
             if "embedding_blob" not in cv_columns:
@@ -732,7 +736,8 @@ class Database:
             is_fresh_grad=bool(row[f"{prefix}is_fresh_grad"]),
             visa_sponsored=bool(row[f"{prefix}visa_sponsored"]),
             salary_text=row[f"{prefix}salary_text"],
-            posted_at=_from_iso(row[f"{prefix}posted_at"]) if f"{prefix}posted_at" in keys else None,
+            # Repaired on read too, so rows stored before the fix never show a future date.
+            posted_at=sanitize_posted_at(_from_iso(row[f"{prefix}posted_at"])) if f"{prefix}posted_at" in keys else None,
             deadline_at=_from_iso(row[f"{prefix}deadline_at"]),
             recruiter_contact=row[f"{prefix}recruiter_contact"],
             apply_url=row[f"{prefix}apply_url"],
@@ -746,11 +751,17 @@ class Database:
             created_at=_from_iso(row[f"{prefix}created_at"]),
             fingerprint=row[f"{prefix}fingerprint"] or "",
             source_url=(row[f"{prefix}source_url"] or "") if f"{prefix}source_url" in keys else "",
+            link_status=(row[f"{prefix}link_status"] or "") if f"{prefix}link_status" in keys else "",
         )
 
     @staticmethod
     def _write_job_content(conn: sqlite3.Connection, job_id: int, job: Job) -> None:
         """Overwrite a row's content columns (identity columns are left untouched)."""
+        # A new apply link needs a new check; keep the verdict when the link is unchanged.
+        conn.execute(
+            "UPDATE jobs SET link_status = '', link_checked_at = NULL WHERE id = ? AND apply_url != ?",
+            (job_id, job.apply_url),
+        )
         conn.execute(
             """
             UPDATE jobs SET
@@ -962,12 +973,56 @@ class Database:
         checked_at = _to_iso(_utcnow()) if checked else None
         with self._conn() as conn:
             conn.execute(
+                "UPDATE jobs SET link_status = '', link_checked_at = NULL WHERE id = ? AND apply_url != ?",
+                (job_id, apply_url),
+            )
+            conn.execute(
                 "UPDATE jobs SET apply_url = ?, source_url = ?, "
                 "recruiter_contact = COALESCE(?, recruiter_contact), "
                 "apply_checked_at = COALESCE(?, apply_checked_at) WHERE id = ?",
                 (apply_url, source_url, recruiter_contact, checked_at, job_id),
             )
         self._invalidate_jobs_cache()
+
+    def set_link_status(self, job_id: int, status: str) -> None:
+        """Store an apply-link check verdict ("ok" / "dead" / "unknown"). Dead jobs leave the pool."""
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE jobs SET link_status = ?, link_checked_at = ? WHERE id = ?",
+                (status, _to_iso(_utcnow()), job_id),
+            )
+        if status == "dead":
+            self._invalidate_jobs_cache()
+
+    def link_checked_at(self, job_ids: list[int]) -> dict[int, Optional[datetime]]:
+        if not job_ids:
+            return {}
+        marks = ",".join("?" * len(job_ids))
+        with self._conn() as conn:
+            rows = conn.execute(
+                f"SELECT id, link_checked_at FROM jobs WHERE id IN ({marks})", list(job_ids)
+            ).fetchall()
+        return {r["id"]: _from_iso(r["link_checked_at"]) for r in rows}
+
+    def list_jobs_for_link_check(self, limit: int = 300, max_age_hours: int = 24) -> list[Job]:
+        """Active jobs whose apply link was never checked or was checked over ``max_age_hours`` ago.
+
+        Jobs already sent to someone come first (they are the ones people open), then the newest.
+        """
+        cutoff = _to_iso(_utcnow() - timedelta(hours=max_age_hours))
+        active = self._get_active_fresh_grad_jobs()
+        if not active:
+            return []
+        ids = [j.id for j in active if j.id is not None]
+        checked = self.link_checked_at(ids)
+        with self._conn() as conn:
+            matched = {r[0] for r in conn.execute("SELECT DISTINCT job_id FROM matches").fetchall()}
+        due = [
+            j for j in active
+            if j.id is not None and (checked.get(j.id) is None or _to_iso(checked[j.id]) < cutoff)
+        ]
+        due.sort(key=lambda j: 0 if j.id in matched else 1)  # stable: newest first within each group
+        return due[:limit]
 
     def delete_jobs_by_source(self, source: str) -> int:
         with self._conn() as conn:
@@ -1081,6 +1136,7 @@ class Database:
                 SELECT j.* FROM jobs j
                 WHERE j.is_fresh_grad = 1
                   AND j.max_yoe <= 2
+                  AND COALESCE(j.link_status, '') != 'dead'
                   AND (j.source = ? OR j.last_seen_at IS NULL OR j.last_seen_at >= ?)
                 ORDER BY j.created_at DESC
                 LIMIT ?
