@@ -17,6 +17,11 @@ T = TypeVar("T", bound=BaseModel)
 
 _TOKEN_RE = re.compile(r"[a-zA-Z0-9+#.]{2,}")
 
+try:
+    import numpy as _np  # type: ignore[import-not-found]
+except ImportError:
+    _np = None
+
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:
     if not a or not b:
@@ -24,6 +29,13 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
     if len(a) != len(b):
         logger.warning("Embedding dimension mismatch: %d vs %d", len(a), len(b))
         return 0.0
+    if _np is not None:
+        va = _np.asarray(a, dtype=_np.float32)
+        vb = _np.asarray(b, dtype=_np.float32)
+        denom = float(_np.linalg.norm(va) * _np.linalg.norm(vb))
+        if denom == 0.0:
+            return 0.0
+        return max(0.0, min(1.0, float(_np.dot(va, vb)) / denom))
     dot = sum(x * y for x, y in zip(a, b))
     na = math.sqrt(sum(x * x for x in a))
     nb = math.sqrt(sum(y * y for y in b))

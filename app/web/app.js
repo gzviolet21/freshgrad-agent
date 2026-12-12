@@ -1196,7 +1196,7 @@ async function prefetchDeck(replaceCurrent = false) {
     const res = await api("/api/web/match/batch", {
       method: "POST",
       body: JSON.stringify({
-        limit: 3,
+        limit: 8,
         exclude_ids: Array.from(excludeSet),
         mark_first_sent: replaceCurrent || !state.currentJob,
       }),
@@ -1254,11 +1254,18 @@ async function completeSwipe(job, action, keepIfSaveButton = false, reason = nul
 }
 
 async function advanceDeck(job, _mode) {
+  if (job?.id) {
+    state.actedIds.add(job.id);
+    state.jobQueue = (state.jobQueue || []).filter((j) => j?.id !== job.id);
+    if (_mode === "next") {
+      actOnJob(job.id, "seen", false, null, job);
+    }
+  }
   if (state.jobQueue.length > 0) {
     state.currentJob = state.jobQueue.shift();
     state.cardEnter = true;
     renderAll();
-    if (state.jobQueue.length < 2) prefetchDeck(false);
+    if (state.jobQueue.length <= 2) prefetchDeck(false);
     return;
   }
   await prefetchDeck(true);

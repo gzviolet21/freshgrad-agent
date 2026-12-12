@@ -52,6 +52,7 @@ from app.channels.core import AgentCore
 from app.config import Settings
 from app.db import Database
 from app.i18n import SUPPORTED_LANGS, Lang, lang_of, t
+from app.ingestion.dedup import normalize_company, normalize_title
 from app.models import Job, MatchStatus, User, UserCV
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -159,7 +160,7 @@ class WebPreferencesPatch(BaseModel):
 
 
 class WebMatchAction(BaseModel):
-    action: Literal["save", "saved", "applied", "interviewing", "dismiss", "undo"]
+    action: Literal["save", "saved", "applied", "interviewing", "dismiss", "undo", "seen"]
     reason: Optional[Literal["domain", "senior", "location"]] = None
     score: Optional[float] = None
     fit_reasons: Optional[list[str]] = None
@@ -178,6 +179,7 @@ _ACTION_STATUS_MAP: dict[str, MatchStatus] = {
     "interviewing": "interviewing",
     "dismiss": "dismissed",
     "undo": "sent",
+    "seen": "sent",
 }
 
 
@@ -601,13 +603,23 @@ def register_web_routes(
             return resp
 
         req = body or WebMatchBatchRequest()
-        limit = max(1, min(5, req.limit))
+        limit = max(1, min(10, req.limit))
         excluded = set(req.exclude_ids or [])
-        candidates = [
-            j
-            for j in db.list_unmatched_fresh_grad_jobs(user.id)
-            if j.id is not None and j.id not in excluded
-        ]
+        seen_role_keys: set[tuple[str, str]] = set()
+        for _m, mj in db.list_user_matches(user.id, limit=200):
+            comp = normalize_company(mj.company)
+            title = normalize_title(mj.title)
+            if comp and title:
+                seen_role_keys.add((comp, title))
+        candidates = []
+        for j in db.list_unmatched_fresh_grad_jobs(user.id):
+            if j.id is None or j.id in excluded:
+                continue
+            comp = normalize_company(j.company)
+            title = normalize_title(j.title)
+            if comp and title and (comp, title) in seen_role_keys:
+                continue
+            candidates.append(j)
         ranked = rank_jobs_for_user(user, cv_obj, candidates, ai, limit)
         if not ranked:
             resp = JSONResponse({"jobs": [], "message": t(lang, "caught_up")})
@@ -637,13 +649,24 @@ def register_web_routes(
             raise HTTPException(status_code=404, detail="Job not found")
 
         status: MatchStatus = _ACTION_STATUS_MAP[body.action]
-        updated = db.update_match_status(user.id, job_id, status)
-        if updated is None:
-            raw_score = body.score if body.score is not None else 0.75
-            db.create_match(user.id, job_id, raw_score, body.fit_reasons or [])
-            if status != "sent":
-                db.update_match_status(user.id, job_id, status)
-            db.update_match_status(user.id, job_id, status)
+        if body.action == "seen":
+            # Record queued card as sent without overwriting an existing saved/dismissed status.
+            existing = next(
+                (m for m, j in db.list_user_matches(user.id, limit=200) if j.id == job_id),
+                None,
+            )
+            if existing is None:
+                raw_score = body.score if body.score is not None else 0.75
+                db.create_match(user.id, job_id, raw_score, body.fit_reasons or [])
+            else:
+                status = existing.status
+        else:
+            updated = db.update_match_status(user.id, job_id, status)
+            if updated is None:
+                raw_score = body.score if body.score is not None else 0.75
+                db.create_match(user.id, job_id, raw_score, body.fit_reasons or [])
+                if status != "sent":
+                    db.update_match_status(user.id, job_id, status)
 
         learned_keyword = ""
         if body.action == "dismiss" and body.reason == "domain":

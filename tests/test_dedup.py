@@ -479,3 +479,10 @@ def test_migration_adds_column_backfills_and_merges_legacy_duplicates(tmp_path):
     Database(path)
     with sqlite3.connect(path) as c:
         assert c.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 2
+
+
+def test_normalize_title_strips_indonesian_loker_prefixes():
+    assert normalize_title("Lowongan Kerja Junior Subsea Engineer - For Fresh Graduate") == normalize_title(
+        "Junior Subsea Engineer"
+    )
+

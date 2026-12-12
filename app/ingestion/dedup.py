@@ -64,6 +64,7 @@ _TITLE_NOISE_TOKENS = {
     "new", "open", "for", "and", "or", "in", "at", "the", "entry", "level", "s1", "s2",
     "d3", "d4", "sma", "smk", "all", "jurusan", "major", "majors", "years", "year",
     "experience", "tahun", "pengalaman", "banten", "jawa", "java",
+    "lowongan", "kerja", "loker", "rekrutmen", "dibutuhkan", "welcome", "preferred", "diutamakan",
     "jakarta", "jkt", "bogor", "depok", "tangerang", "tangsel", "bsd", "serpong", "bekasi",
     "cikarang", "karawaci", "bandung", "surabaya", "yogyakarta", "jogja", "yogya", "sleman",
     "bantul", "diy", "solo", "surakarta", "sukoharjo", "karanganyar", "boyolali", "klaten", "semarang",
@@ -78,7 +79,7 @@ _TITLE_ABBREVIATIONS = {
 }
 
 _TITLE_CORE_NOISE = re.compile(
-    r"\b(?:fresh\s*grad(?:uate)?s?|urgent(?:ly)?(?:\s+hiring)?|full\s*time)\b"
+    r"\b(?:lowongan\s+kerja|loker|dibutuhkan|fresh\s*grad(?:uate)?s?(?:\s+welcome)?|urgent(?:ly)?(?:\s+hiring)?|full\s*time)\b"
 )
 
 

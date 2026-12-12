@@ -16,7 +16,7 @@ from app.ai.cv_parser import find_known_skills
 from app.ai.eligibility import check_eligibility
 from app.ai.id_extract import classify_industry, parse_salary_monthly_idr
 from app.i18n import DEFAULT_LANG, Lang, lang_of, t
-from app.ingestion.dedup import normalize_title
+from app.ingestion.dedup import normalize_company, normalize_title
 from app.models import Job, TailoringResult, User, UserCV
 
 
@@ -765,6 +765,23 @@ def rank_jobs_for_user(
             notes_by_job[id(job)] = eligibility.soft_notes
 
     scored.sort(key=lambda item: item[1], reverse=True)
+    # Collapse cross-city / cross-source near-duplicates (same company + normalized title)
+    # so the user never sees the same posting twice in a batch or wastes LLM judge slots.
+    deduped_scored: list[tuple[Job, float, list[str]]] = []
+    seen_role_keys: set[tuple[str, str]] = set()
+    for item in scored:
+        j = item[0]
+        comp = normalize_company(j.company)
+        ntitle = normalize_title(j.title)
+        if comp and ntitle:
+            rk = (comp, ntitle)
+            if rk in seen_role_keys:
+                continue
+            seen_role_keys.add(rk)
+        deduped_scored.append(item)
+    scored = deduped_scored
+    if not scored:
+        return []
 
     if ai.is_live and scored:
         judged = _rerank_with_llm(

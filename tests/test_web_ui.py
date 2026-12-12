@@ -348,3 +348,72 @@ def test_dismiss_uncreated_queued_job_persists_dismissed(tmp_path) -> None:
     me_after = client.get("/api/web/me").json()
     assert me_after["last_job"] is None
 
+
+def test_seen_action_and_cross_city_dedup_in_match_batch(tmp_path) -> None:
+    """Clicking Lanjut ('seen') persists sent without clobbering saved, and cross-city dupes are skipped."""
+    client, db = _make_web_client(tmp_path)
+    from app.ai.client import AIClient
+    from app.config import Settings
+
+    ai = AIClient(Settings(gemini_api_key=""))
+    # Clear seed-like setup jobs? No, just add cross-city duplicates for HR Generalist.
+    j_id, _ = db.upsert_job(
+        Job(
+            external_id="dup-city-1",
+            source="disnakerja:id",
+            title="Lowongan Kerja Junior Data Analyst - Fresh Graduate",
+            company="PT Analitik Nusantara",
+            location="Indonesia",
+            country="Indonesia",
+            apply_url="https://example.com/da-id",
+            description_text="Fresh graduate S1 Statistika/Informatika Python SQL Excel.",
+            skills_required=["Python", "SQL", "Excel"],
+            embedding=ai.embed("Junior Data Analyst Python SQL Excel Indonesia"),
+        )
+    )
+    j_jkt, _ = db.upsert_job(
+        Job(
+            external_id="dup-city-2",
+            source="jobstreet:id",
+            title="Junior Data Analyst",
+            company="PT Analitik Nusantara Tbk",
+            location="Jakarta Selatan",
+            country="Indonesia",
+            apply_url="https://id.jobstreet.com/job/999001",
+            description_text="Fresh graduate S1 Statistika/Informatika Python SQL Excel.",
+            skills_required=["Python", "SQL", "Excel"],
+            embedding=ai.embed("Junior Data Analyst Python SQL Excel Jakarta"),
+        )
+    )
+    assert j_id.id is not None and j_jkt.id is not None
+
+    cv_bytes = (
+        b"BUDI SANTOSO\nbudi@example.com\n"
+        b"S1 Statistika, Universitas Indonesia (2025), IPK 3.60/4.00\n"
+        b"Target: Junior Data Analyst\nSkills: Python, SQL, Excel\n"
+    )
+    assert client.post("/api/web/cv", content=cv_bytes, headers={"X-Filename": "cv_budi.txt"}).status_code == 200
+    assert client.patch(
+        "/api/web/preferences",
+        json={"target_locations": ["Indonesia"], "inferred_roles": ["Junior Data Analyst"]},
+    ).status_code == 200
+
+    # Batch of limit=8 must collapse the two cross-city copies into at most 1 item.
+    batch1 = client.post("/api/web/match/batch", json={"limit": 8, "exclude_ids": [], "mark_first_sent": False})
+    assert batch1.status_code == 200
+    ids1 = [j["id"] for j in batch1.json()["jobs"]]
+    assert not ({j_id.id, j_jkt.id}.issubset(set(ids1)))
+
+    # Mark j_id as saved, then send 'seen' -> must stay 'saved'.
+    assert client.post(f"/api/web/matches/{j_id.id}/action", json={"action": "save"}).status_code == 200
+    seen_res = client.post(f"/api/web/matches/{j_id.id}/action", json={"action": "seen"})
+    assert seen_res.status_code == 200
+    assert seen_res.json()["status"] == "saved"
+
+    # Next batch must NOT return the Jakarta copy of the same company + title.
+    batch2 = client.post("/api/web/match/batch", json={"limit": 8, "exclude_ids": [], "mark_first_sent": False})
+    assert batch2.status_code == 200
+    ids2 = [j["id"] for j in batch2.json()["jobs"]]
+    assert j_jkt.id not in ids2
+
+
