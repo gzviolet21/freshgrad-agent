@@ -59,6 +59,9 @@ class Settings(BaseSettings):
 
     public_base_url: str = "http://localhost:8000"
     track_apply_links: bool = True
+    # Fetch apply links before showing a job and hide dead ones (app/ingestion/link_check.py).
+    verify_apply_links: bool = True
+    link_check_interval_hours: int = 6
     database_path: str = "./data/freshgrad.db"
 
     # Shared secret for the admin endpoints (/api/stats, /api/ingest, /health/ai).

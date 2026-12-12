@@ -41,6 +41,7 @@ from app.channels.base import (
     vet_tailoring,
 )
 from app.channels.core import _NO_VISA_LOCATIONS, ActionButton, AgentCore, BotReply
+from app.ingestion.link_check import filter_dead_links
 from app.config import Settings
 from app.db import Database
 from app.i18n import DEFAULT_LANG, SUPPORTED_LANGS, Lang, lang_of, normalize_lang, t
@@ -310,7 +311,11 @@ class TelegramBotService:
             candidates = self.db.list_unmatched_fresh_grad_jobs(user.id)
             # Before onboarding picks a location, match Indonesia-wide + remote.
             rank_user = with_preview_locations(user)
-            ranked = await asyncio.to_thread(rank_jobs_for_user, rank_user, cv, candidates, self.ai, count)
+            ranked = await asyncio.to_thread(rank_jobs_for_user, rank_user, cv, candidates, self.ai, count + 3)
+            ranked = await asyncio.to_thread(
+                filter_dead_links, self.db, ranked, lambda r: r[0], enabled=self.settings.verify_apply_links
+            )
+            ranked = ranked[:count]
             if not ranked:
                 if wait_msg is not None and hasattr(wait_msg, "edit_text"):
                     await wait_msg.edit_text(t(lang, "caught_up"))

@@ -21,6 +21,7 @@ from app.channels.base import (
 from app.config import Settings
 from app.db import Database
 from app.i18n import Lang, lang_of, t
+from app.ingestion.link_check import filter_dead_links
 from app.models import Job, StructuredCV, User
 
 # Indonesian regions (same keys as the Web UI's location picker) + remote: no visa question.
@@ -126,7 +127,8 @@ class AgentCore:
                 return None, BotReply(text_html=msg, parse_html=True)
             candidates = filtered
 
-        ranked = rank_jobs_for_user(effective_user, cv, candidates, self.ai, top_k=1)
+        ranked = rank_jobs_for_user(effective_user, cv, candidates, self.ai, top_k=4)
+        ranked = filter_dead_links(self.db, ranked, lambda r: r[0], enabled=self.settings.verify_apply_links)[:1]
         if not ranked:
             return None, BotReply(text_html=t(lang, "caught_up"), parse_html=False)
 
