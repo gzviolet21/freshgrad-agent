@@ -73,7 +73,7 @@ _APPLY_TEXT_RE = re.compile(
 )
 _APPLY_CONTEXT_RE = re.compile(
     r"cara\s+(?:melamar|mendaftar|daftar|apply)|link\s+(?:pendaftaran|lamaran|apply)|"
-    r"silahkan|silakan|melalui|kunjungi|how\s+to\s+apply|apply\s+(?:via|here|now|online)|"
+    r"\bsila(?:h)?kan\b|melalui|kunjungi|how\s+to\s+apply|apply\s+(?:via|here|now|online)|"
     r"lamar(?:an)?\s+(?:online|melalui)|pendaftaran\s+(?:online|dilakukan)",
     re.I,
 )
@@ -87,6 +87,9 @@ _COMPANY_NOISE = {
 }
 
 MIN_SCORE = 30
+# A link to the employer's own site that isn't a careers page only counts when the post
+# says to apply there (link text "daftar di sini" or a "Cara Melamar" lead-in).
+MIN_COMPANY_SCORE = 40
 
 
 @dataclass(frozen=True)
@@ -193,6 +196,8 @@ def find_direct_apply(body_html: str, *, page_url: str = "", company: str = "") 
         context = _TAG_RE.sub(" ", body_html[max(0, pos - 300):pos])
         if _APPLY_CONTEXT_RE.search(context):
             score += 10
+        if kind == "company" and score < MIN_COMPANY_SCORE:
+            return  # a plain company page ("Divisi Distribusi") isn't where you apply
         if score >= MIN_SCORE:
             candidates.append((score, pos, ApplyLink(url=url, kind=kind, score=score)))
 
@@ -215,6 +220,8 @@ def find_direct_apply(body_html: str, *, page_url: str = "", company: str = "") 
         if _APPLY_CONTEXT_RE.search(before):
             score += 10
         seen.add(_normalize_url(url))
+        if kind == "company" and score < MIN_COMPANY_SCORE:
+            continue
         if score >= MIN_SCORE:
             candidates.append((score, len(body_html), ApplyLink(url=_normalize_url(url), kind=kind, score=score)))
 

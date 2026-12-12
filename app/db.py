@@ -941,8 +941,9 @@ class Database:
 
     def list_unchecked_promoter_jobs(self, host_needles: tuple[str, ...], limit: int = 60) -> list[Job]:
         """Jobs whose apply link was never resolved against the live promoter page
-        (``apply_checked_at`` NULL) and that still open the promoter post or only an
-        email found in it, newest first."""
+        (``apply_checked_at`` NULL) and that open the promoter post or came from one
+        (an email or a link picked from the post at ingest, which may be a plain company
+        page rather than the job), newest first."""
         if not host_needles:
             return []
         likes = [f"%{h}%" for h in host_needles]
@@ -951,7 +952,7 @@ class Database:
         with self._conn() as conn:
             rows = conn.execute(
                 f"SELECT * FROM jobs WHERE apply_checked_at IS NULL AND "
-                f"(({on_post}) OR (apply_url LIKE 'mailto:%' AND ({from_post}))) "
+                f"(({on_post}) OR ({from_post})) "
                 f"ORDER BY id DESC LIMIT ?",
                 (*likes, *likes, int(limit)),
             ).fetchall()

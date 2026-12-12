@@ -404,7 +404,7 @@ def test_offline_fit_reasons_indonesian() -> None:
     _, r = _skill_and_role_overlap(bare_cv, _job(), "id")
     assert r == ["Full-time terverifikasi untuk fresh graduate (0–1 thn pengalaman)"]
     _, r = _skill_and_role_overlap(bare_cv, _job(min_yoe=1), "id")
-    assert r == ["Profil kamu secara umum cocok untuk PT Maju Jaya"]
+    assert r == []  # no company blurb posing as a fit reason (Vi, 2026-12-12)
 
 
 def test_rank_jobs_offline_uses_user_language(offline_ai) -> None:
