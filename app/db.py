@@ -1188,6 +1188,10 @@ class Database:
             ).fetchone()
         return int(row[0]) if row else 0
 
+    def matched_job_ids(self, user_id: int) -> set[int]:
+        with self._conn() as conn:
+            return {r[0] for r in conn.execute("SELECT job_id FROM matches WHERE user_id = ?", (user_id,)).fetchall()}
+
     def list_unmatched_fresh_grad_jobs(self, user_id: int, max_stale_days: int = 7) -> list[Job]:
         with self._conn() as conn:
             active = self._get_active_fresh_grad_jobs(max_stale_days=max_stale_days, conn=conn)

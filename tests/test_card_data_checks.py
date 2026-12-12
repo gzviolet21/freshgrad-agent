@@ -151,6 +151,14 @@ def test_web_batch_skips_dead_links(tmp_path, monkeypatch) -> None:
     client = TestClient(create_app(db=db, ai=AI, settings=cfg))
     cv = b"BUDI\nbudi@example.com\nS1 Teknik Kimia, ITB (2025)\nSkills: HYSYS, Process Control\n"
     assert client.post("/api/web/cv", content=cv, headers={"X-Filename": "cv.txt"}).status_code == 200
+    client.post("/api/web/match/batch", json={"limit": 8, "mark_first_sent": False})
+    # Link checks run in the background (off the request path); the next batch hides the dead one.
+    import time
+    for _ in range(50):
+        if db.get_job(gone.id).link_status == "dead":
+            break
+        time.sleep(0.05)
+    assert db.get_job(gone.id).link_status == "dead"
     ids = [j["id"] for j in client.post("/api/web/match/batch", json={"limit": 8}).json()["jobs"]]
     assert good.id in ids and gone.id not in ids
 

@@ -1332,7 +1332,8 @@ async function completeSwipe(job, action, keepIfSaveButton = false, reason = nul
   }
 
   await actOnJob(job.id, action, false, reason, job);
-  if (!state.currentJob || state.jobQueue.length < 2) {
+  // Preload early: with the server-side deck cache a batch is instant, so ask while 4 are left.
+  if (!state.currentJob || state.jobQueue.length < 4) {
     prefetchDeck(!state.currentJob);
   }
 }
@@ -1349,7 +1350,7 @@ async function advanceDeck(job, _mode) {
     state.currentJob = state.jobQueue.shift();
     state.cardEnter = true;
     renderAll();
-    if (state.jobQueue.length <= 2) prefetchDeck(false);
+    if (state.jobQueue.length <= 4) prefetchDeck(false);
     return;
   }
   state.currentJob = null;
