@@ -40,6 +40,7 @@ from app.ai.cv_docx import (
     build_tailored_cv_docx,
 )
 from app.ai.cv_pdf import build_tailored_cv_pdf
+from app.deck_cache import DeckCache
 from app.ingestion.link_check import filter_dead_links
 from app.channels.base import (
     _compact_company_summary,
@@ -334,6 +335,19 @@ def register_web_routes(
     app.state.web_rate_limiter = limiter
     app.state.web_daily_limiter = daily_limiter
 
+    def _check_links_in_background(ranked: list[tuple[Job, float, list[str]]]) -> None:
+        # Link checks stay off the request path: dead links found here are hidden from the
+        # next batch (and the 6-hourly sweep covers the rest of the pool).
+        if not cfg.verify_apply_links or not ranked:
+            return
+        threading.Thread(
+            target=filter_dead_links, args=(db, list(ranked), lambda r: r[0]), daemon=True,
+            name="deck-link-check",
+        ).start()
+
+    deck_cache = DeckCache(on_new_items=_check_links_in_background)
+    app.state.deck_cache = deck_cache
+
     def _check_ai_limits(request: Request, user_id: Optional[int] = None) -> None:
         limiter.check(f"ip:{_client_ip(request)}")
         if user_id is not None and user_id != 0:
@@ -609,23 +623,51 @@ def register_web_routes(
         req = body or WebMatchBatchRequest()
         limit = max(1, min(10, req.limit))
         excluded = set(req.exclude_ids or [])
-        seen_role_keys: set[tuple[str, str]] = set()
+
+        def compute(extra_exclude: set[int]) -> list[tuple[Job, float, list[str]]]:
+            # One ranking (and one Gemini judge call) fills the user's deck; see app/deck_cache.py.
+            seen_role_keys: set[tuple[str, str]] = set()
+            for _m, mj in db.list_user_matches(user.id, limit=200):
+                comp = normalize_company(mj.company)
+                title = normalize_title(mj.title)
+                if comp and title:
+                    seen_role_keys.add((comp, title))
+            candidates = []
+            for j in db.list_unmatched_fresh_grad_jobs(user.id):
+                if j.id is None or j.id in extra_exclude or j.link_status == "dead":
+                    continue
+                comp = normalize_company(j.company)
+                title = normalize_title(j.title)
+                if comp and title and (comp, title) in seen_role_keys:
+                    continue
+                candidates.append(j)
+            size = deck_cache.fill_size
+            return rank_jobs_for_user(
+                with_preview_locations(user), cv_obj, candidates, ai, size, judge_pool_size=size
+            )
+
+        matched_ids = db.matched_job_ids(user.id)
+        matched_role_keys: set[tuple[str, str]] = set()
         for _m, mj in db.list_user_matches(user.id, limit=200):
-            comp = normalize_company(mj.company)
-            title = normalize_title(mj.title)
+            comp, title = normalize_company(mj.company), normalize_title(mj.title)
             if comp and title:
-                seen_role_keys.add((comp, title))
-        candidates = []
-        for j in db.list_unmatched_fresh_grad_jobs(user.id):
-            if j.id is None or j.id in excluded:
-                continue
-            comp = normalize_company(j.company)
-            title = normalize_title(j.title)
-            if comp and title and (comp, title) in seen_role_keys:
-                continue
-            candidates.append(j)
-        ranked = rank_jobs_for_user(with_preview_locations(user), cv_obj, candidates, ai, limit + 3)
-        ranked = filter_dead_links(db, ranked, lambda r: r[0], enabled=cfg.verify_apply_links)[:limit]
+                matched_role_keys.add((comp, title))
+
+        def is_available(job_id: int) -> Optional[Job]:
+            # Re-checked on every batch: the deck may be minutes old.
+            if job_id in matched_ids:
+                return None
+            job = db.get_job(job_id)
+            if job is None or job.link_status == "dead":
+                return None
+            comp, title = normalize_company(job.company), normalize_title(job.title)
+            if comp and title and (comp, title) in matched_role_keys:
+                return None  # another city's copy of a role the user already saw
+            return job
+
+        ranked = deck_cache.take(
+            user, cv_obj, limit=limit, exclude_ids=excluded, compute=compute, is_available=is_available
+        )
         if not ranked:
             resp = JSONResponse({"jobs": [], "message": t(lang, "caught_up")})
             _attach_cookie(resp, cookie_val, is_new)
