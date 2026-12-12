@@ -44,6 +44,8 @@ const I18N = {
     go_profile: "Upload CV Sekarang",
     choose_loc_first: "Pilih Lokasi Kerjamu",
     choose_loc_desc: "Pilih minimal 1 area kerja agar rekomendasi loker langsung akurat.",
+    refine_loc_title: "Biar makin pas, kamu mau kerja di mana?",
+    preview_loc_label: "Seluruh Indonesia + Remote",
     finding_match: "Menyiapkan kartu loker paling cocok...",
     match_pct: "{pct}% Cocok",
     verified_yoe: "{min}–{max} thn pengalaman",
@@ -164,6 +166,8 @@ const I18N = {
     go_profile: "Upload CV Now",
     choose_loc_first: "Pick Your Target Locations",
     choose_loc_desc: "Select at least 1 area to unlock tailored job cards.",
+    refine_loc_title: "Want sharper matches? Where do you want to work?",
+    preview_loc_label: "All Indonesia + Remote",
     finding_match: "Preparing your best CV-aligned cards...",
     match_pct: "{pct}% Fit",
     verified_yoe: "{min}–{max} YOE full-time",
@@ -628,6 +632,17 @@ function attachSwipeHandlers(card, job) {
   card.onpointercancel = finishDrag;
 }
 
+function attachRefineLoc(root, html) {
+  // Below the card on purpose: the job is the first thing a new user sees.
+  root.insertAdjacentHTML("beforeend", html);
+  root.querySelectorAll("#quick-loc-chips [data-loc]").forEach((btn) => {
+    btn.onclick = async () => {
+      await updatePrefs({ target_locations: [btn.dataset.loc] });
+      await prefetchDeck(true);
+    };
+  });
+}
+
 function renderLoker() {
   const root = $("#tab-loker");
   if (!state.cv) {
@@ -639,25 +654,6 @@ function renderLoker() {
         <button class="btn btn-primary" id="cta-go-profile">${ICONS.upload} ${esc(tr("go_profile"))}</button>
       </div>`;
     $("#cta-go-profile").onclick = () => setTab("profile");
-    return;
-  }
-
-  if (!state.user?.target_locations?.length) {
-    root.innerHTML = `
-      <div class="card empty-card">
-        <div class="empty-badge">${ICONS.pin}</div>
-        <h2 class="empty-title">${esc(tr("choose_loc_first"))}</h2>
-        <p class="empty-desc">${esc(tr("choose_loc_desc"))}</p>
-        <div class="chip-group" id="quick-loc-chips">
-          ${LOCATIONS.map((l) => `<button class="chip" data-loc="${esc(l.key)}">${esc(l[lang()])}</button>`).join("")}
-        </div>
-      </div>`;
-    root.querySelectorAll("[data-loc]").forEach((btn) => {
-      btn.onclick = async () => {
-        await updatePrefs({ target_locations: [btn.dataset.loc] });
-        await prefetchDeck(true);
-      };
-    });
     return;
   }
 
@@ -676,7 +672,19 @@ function renderLoker() {
   }
   stopLoadingStages("match");
 
-  const locSummary = (state.user?.target_locations || []).join(", ");
+  const hasLocs = !!state.user?.target_locations?.length;
+  const locSummary = hasLocs ? state.user.target_locations.join(", ") : tr("preview_loc_label");
+  // First match comes before setup: with no location yet the deck runs Indonesia-wide + remote,
+  // and this card asks for an area so the next cards get sharper.
+  const refineLoc = hasLocs
+    ? ""
+    : `
+    <div class="card refine-loc-card">
+      <div class="refine-loc-title">${ICONS.pin} ${esc(tr("refine_loc_title"))}</div>
+      <div class="chip-group" id="quick-loc-chips">
+        ${LOCATIONS.map((l) => `<button class="chip" data-loc="${esc(l.key)}">${esc(l[lang()])}</button>`).join("")}
+      </div>
+    </div>`;
   const atsBadge = state.atsScore
     ? `<button type="button" class="context-ats" id="ctx-ats-btn">${esc(tr("ats_short", { s: state.atsScore.score }))}</button>`
     : "";
@@ -699,6 +707,7 @@ function renderLoker() {
           <button class="btn btn-primary" id="btn-retry-match">${esc(tr("btn_next_full"))} ${ICONS.arrowRight}</button>
         </div>
       </div>`;
+    if (refineLoc) attachRefineLoc(root, refineLoc);
     $("#ctx-loc-btn").onclick = () => setTab("profile");
     if ($("#ctx-ats-btn")) $("#ctx-ats-btn").onclick = () => setTab("profile");
     $("#btn-to-profile").onclick = () => setTab("profile");
@@ -784,6 +793,7 @@ function renderLoker() {
       ${state.lastSwiped ? `<button type="button" class="btn-undo" id="btn-undo">${ICONS.undo} ${esc(tr("undo_btn"))}</button>` : ""}
     </div>`;
 
+  if (refineLoc) attachRefineLoc(root, refineLoc);
   $("#ctx-loc-btn").onclick = () => setTab("profile");
   if ($("#ctx-ats-btn")) $("#ctx-ats-btn").onclick = () => setTab("profile");
   $("#btn-tailor").onclick = () => openTailoringSheet(job.id);
@@ -1181,7 +1191,7 @@ function resetDeckCache() {
 
 async function prefetchDeck(replaceCurrent = false) {
   if (state.prefetching) return;
-  if (!state.cv || !state.user?.target_locations?.length) return;
+  if (!state.cv) return;
   state.prefetching = true;
   if (replaceCurrent || !state.currentJob) {
     state.loadingMatch = true;
@@ -1410,6 +1420,7 @@ async function openTailoringSheet(jobId) {
 }
 
 async function uploadCvFile(file) {
+  let goToFirstMatch = false;
   state.uploadingCv = true;
   renderProfile();
   startLoadingStages("cv", "#cv-upload-stage", tr("loading_cv_stages"));
@@ -1428,12 +1439,18 @@ async function uploadCvFile(file) {
     state.atsScore = data.ats_score;
     resetDeckCache();
     showToast(tr("cv_parsed_toast"));
+    // First upload (no location yet): go straight to the first match instead of setup.
+    goToFirstMatch = !state.user?.target_locations?.length;
   } catch (err) {
     showToast(err.message);
   } finally {
     stopLoadingStages("cv");
     state.uploadingCv = false;
     renderAll();
+  }
+  if (goToFirstMatch) {
+    setTab("loker");
+    prefetchDeck(true);
   }
 }
 
@@ -1520,9 +1537,7 @@ async function boot() {
       setTab("profile");
     } else {
       renderAll();
-      if (state.user?.target_locations?.length) {
-        prefetchDeck(!state.currentJob);
-      }
+      prefetchDeck(!state.currentJob);
     }
   } catch (err) {
     showToast(err.message);

@@ -210,6 +210,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "dealbreaker_prompt": "🚫 <b>Last tap (optional):</b> Any dealbreakers? I'll hide those roles for you.",
         "deal_saved": "🚫 Got it — no sales, canvassing or telemarketing roles.",
         "cv_roles_hint": "<i>👇 Tap a role to turn it on/off, then confirm.</i>",
+        "first_match_intro": "🎯 <b>Got your CV!</b> Here's a role that already fits it:",
+        "first_match_refine": "✨ <b>Want sharper matches?</b> Check your target roles below and tap Confirm. Then I'll ask where you want to work (2 taps).",
         "role_min_one": "Keep at least 1 target role selected 🙂",
         "all_set": "You're all set! Checking verified 0–2 YOE full-time matches aligned to your CV...",
         "saved_ack": (
@@ -415,6 +417,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "dealbreaker_prompt": "🚫 <b>Terakhir (opsional):</b> Ada posisi yang pasti kamu hindari? Nanti aku sembunyikan.",
         "deal_saved": "🚫 Oke — lowongan sales, canvassing, atau telemarketing nggak akan aku tampilkan.",
         "cv_roles_hint": "<i>👇 Klik posisi untuk pilih/batal, lalu konfirmasi.</i>",
+        "first_match_intro": "🎯 <b>CV kamu sudah terbaca!</b> Ini 1 lowongan yang sudah cocok:",
+        "first_match_refine": "✨ <b>Mau rekomendasi yang lebih pas?</b> Cek posisi incaran di bawah lalu klik Konfirmasi. Setelah itu aku tanya lokasi kerjamu (2 tap).",
         "role_min_one": "Pilih minimal 1 posisi incaran ya 🙂",
         "all_set": "Siap! Aku cek lowongan full-time 0–2 tahun pengalaman yang cocok dengan CV kamu...",
         "saved_ack": (

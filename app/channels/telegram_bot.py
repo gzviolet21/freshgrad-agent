@@ -29,6 +29,7 @@ from app.ai.matcher import (
     negative_keyword_from_title,
     rank_jobs_for_user,
     tailor_cv_and_dm,
+    with_preview_locations,
 )
 from app.channels.base import (
     format_cv_summary_html,
@@ -280,7 +281,11 @@ class TelegramBotService:
         count: int = 1,
         show_loading: bool = False,
         notify_if_empty: bool = True,
+        intro_msg=None,
+        intro_text: str = "",
     ) -> int:
+        """Send up to ``count`` match cards. With ``intro_msg``, that message is edited to
+        ``intro_text`` just before the first card (only when there is a card to show)."""
         matching_users: set[int] = getattr(self, "_matching_users", None)
         if matching_users is None:
             matching_users = set()
@@ -302,13 +307,18 @@ class TelegramBotService:
                 )
 
             candidates = self.db.list_unmatched_fresh_grad_jobs(user.id)
-            ranked = await asyncio.to_thread(rank_jobs_for_user, user, cv, candidates, self.ai, count)
+            # Before onboarding picks a location, match Indonesia-wide + remote.
+            rank_user = with_preview_locations(user)
+            ranked = await asyncio.to_thread(rank_jobs_for_user, rank_user, cv, candidates, self.ai, count)
             if not ranked:
                 if wait_msg is not None and hasattr(wait_msg, "edit_text"):
                     await wait_msg.edit_text(t(lang, "caught_up"))
                 elif notify_if_empty:
                     await self.app.bot.send_message(chat_id=chat_id, text=t(lang, "caught_up"))
                 return 0
+
+            if intro_msg is not None and intro_text:
+                await intro_msg.edit_text(intro_text, parse_mode=ParseMode.HTML)
 
             for idx, (job, score, reasons) in enumerate(ranked):
                 assert job.id is not None
@@ -540,8 +550,28 @@ class TelegramBotService:
         structured.role_options = list(structured.inferred_roles[:MAX_ROLE_PILLS])
         self.db.upsert_user_cv(user.id, filename, raw_text, structured, embedding)
 
+        first_time = user.onboarding_step != "ready" and not user.target_locations
         next_step = "confirm_cv" if user.onboarding_step != "ready" else "ready"
         self.db.update_user(user.id, onboarding_step=next_step)
+
+        if first_time:
+            # Value first: show one real match from the CV before asking for location /
+            # dealbreakers. The CV summary (role pills + confirm) comes last as the next step.
+            chat_id = getattr(update.message, "chat_id", None) or update.effective_user.id
+            shown = await self._send_top_matches(
+                chat_id,
+                user,
+                count=1,
+                notify_if_empty=False,
+                intro_msg=status_msg,
+                intro_text=t(lang, "first_match_intro"),
+            )
+            if shown:
+                await update.message.reply_html(
+                    f"{t(lang, 'first_match_refine')}\n\n{_cv_summary_text(structured, lang)}",
+                    reply_markup=_cv_confirm_keyboard(lang, structured),
+                )
+                return
 
         await status_msg.edit_text(
             _cv_summary_text(structured, lang),

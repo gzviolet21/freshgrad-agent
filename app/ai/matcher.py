@@ -724,6 +724,19 @@ def _freshness_adjustment(job: Job) -> float:
     return 0.0
 
 
+# Locations used before a new user has picked any, so the first match can be shown
+# right after the CV is read (Telegram + web). Indonesia-wide plus remote: never a
+# Singapore/Malaysia role for someone who hasn't asked for one.
+PREVIEW_LOCATIONS: tuple[str, ...] = ("indonesia", "remote")
+
+
+def with_preview_locations(user: User) -> User:
+    """``user`` unchanged if they picked locations, else a copy using ``PREVIEW_LOCATIONS``."""
+    if user.target_locations:
+        return user
+    return user.model_copy(update={"target_locations": list(PREVIEW_LOCATIONS)})
+
+
 def rank_jobs_for_user(
     user: User,
     cv: UserCV,
