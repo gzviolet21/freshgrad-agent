@@ -610,7 +610,10 @@ def test_quota_gates_missing_keys_never_run(tmp_path) -> None:
 
 def test_quota_gates_respect_each_interval(tmp_path) -> None:
     db = Database(tmp_path / "gates.db")
-    cfg = _settings(rapidapi_key="rk", fantastic_jobs_api_key="fk", jooble_api_key="jk")
+    cfg_default = _settings(rapidapi_key="rk", fantastic_jobs_api_key="fk", jooble_api_key="jk")
+    assert pipeline.quota_source_gates(db, cfg_default, now=NOW)["jooble:"] is False
+
+    cfg = _settings(rapidapi_key="rk", fantastic_jobs_api_key="fk", jooble_api_key="jk", jooble_enabled=True)
     assert all(pipeline.quota_source_gates(db, cfg, now=NOW).values())
 
     for prefix in ("jsearch:", "activejobs:", "fantastic:", "jooble:"):
@@ -625,7 +628,7 @@ def test_quota_gates_respect_each_interval(tmp_path) -> None:
 
 def test_run_ingestion_passes_gates_and_marks_runs(tmp_path, monkeypatch) -> None:
     db = Database(tmp_path / "pipe.db")
-    cfg = _settings(rapidapi_key="", fantastic_jobs_api_key="fk", jooble_api_key="jk")
+    cfg = _settings(rapidapi_key="", fantastic_jobs_api_key="fk", jooble_api_key="jk", jooble_enabled=True)
     captured: dict = {}
 
     async def fake_fetch(**kwargs):
@@ -691,3 +694,49 @@ def test_fetch_all_live_isolates_new_source_errors(monkeypatch) -> None:
 
     jobs = _run(ats.fetch_all_live_ats_jobs(settings=_settings(), include_jsearch=False, include_fantastic=True))
     assert len(jobs) == 1 and jobs[0].source == "fantastic:greenhouse"
+
+
+def test_delete_unmatched_jobs_by_source_prefix_preserves_matched(tmp_path) -> None:
+    db = Database(tmp_path / "prune_jooble.db")
+    user, _ = db.get_or_create_user("1", name="Azmi")
+    j_unmatched, _ = db.upsert_job(
+        Job(
+            external_id="jb-1",
+            source="jooble:id",
+            title="Junior Analyst",
+            company="PT Satu",
+            location="Jakarta",
+            country="Indonesia",
+            apply_url="https://id.jooble.org/desc/1",
+        )
+    )
+    j_matched, _ = db.upsert_job(
+        Job(
+            external_id="jb-2",
+            source="jooble:id",
+            title="Junior Data",
+            company="PT Dua",
+            location="Jakarta",
+            country="Indonesia",
+            apply_url="https://id.jooble.org/desc/2",
+        )
+    )
+    j_other, _ = db.upsert_job(
+        Job(
+            external_id="kl-1",
+            source="kalibrr:id",
+            title="Process Engineer",
+            company="PT Tiga",
+            location="Jakarta",
+            country="Indonesia",
+            apply_url="https://www.kalibrr.com/c/tiga/jobs/1/x",
+        )
+    )
+    assert j_unmatched.id and j_matched.id and j_other.id
+    db.create_match(user.id, j_matched.id, 0.85, ["fit"])
+
+    deleted = db.delete_unmatched_jobs_by_source_prefix("jooble:")
+    assert deleted == 1
+    assert db.get_job(j_unmatched.id) is None
+    assert db.get_job(j_matched.id) is not None
+    assert db.get_job(j_other.id) is not None

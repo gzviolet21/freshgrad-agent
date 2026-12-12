@@ -5,6 +5,7 @@ import html
 import logging
 import re
 from typing import Iterable, Optional
+from urllib.parse import urlparse
 
 import httpx
 
@@ -574,27 +575,40 @@ async def fetch_jsearch_sea_jobs(
     return jobs
 
 
+def _is_jooble_url(url: str) -> bool:
+    if not url:
+        return False
+    try:
+        host = (urlparse(url.strip()).hostname or "").lower()
+    except ValueError:
+        return False
+    return host == "jooble.org" or host.endswith(".jooble.org")
+
+
 def jsearch_apply_link(item: dict) -> tuple[str, str]:
     """Pick the most direct apply link from a JSearch job. Returns ``(apply_url, source_url)``.
 
     ``job_apply_link`` is often LinkedIn / Jooble / a promoter repost; ``apply_options``
     lists every publisher with an ``is_direct`` flag (employer site / ATS). Order: the
     main link when JSearch marks it direct, else the first direct option, else the
-    option with the best host (ATS / employer > job board > aggregator). ``source_url``
+    option with the best host (ATS / employer > job board > aggregator). Jooble wrapper
+    links are never selected, and Jooble-only items return ``("", "")``. ``source_url``
     keeps the main link when we chose a different one.
     """
     from app.ingestion.dedup import apply_url_score
 
     main = str(item.get("job_apply_link") or "").strip()
-    if main and item.get("job_apply_is_direct"):
+    if main and item.get("job_apply_is_direct") and not _is_jooble_url(main):
         return main, ""
     options = [
         o for o in (item.get("apply_options") or [])
-        if isinstance(o, dict) and str(o.get("apply_link") or "").startswith(("http://", "https://"))
+        if isinstance(o, dict)
+        and str(o.get("apply_link") or "").startswith(("http://", "https://"))
+        and not _is_jooble_url(str(o.get("apply_link") or ""))
     ]
     best = next((str(o["apply_link"]).strip() for o in options if o.get("is_direct")), "")
     if not best:
-        best = main
+        best = main if (main and not _is_jooble_url(main)) else ""
         for o in options:
             link = str(o["apply_link"]).strip()
             if apply_url_score(link) > apply_url_score(best):
