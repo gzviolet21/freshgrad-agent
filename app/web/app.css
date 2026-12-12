@@ -1324,3 +1324,13 @@ input, textarea, select {
     scroll-behavior: auto !important;
   }
 }
+
+/* Location ask shown under the first match until the user picks an area */
+.refine-loc-card { margin-top: 12px; }
+.refine-loc-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}

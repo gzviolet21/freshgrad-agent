@@ -32,6 +32,7 @@ from app.ai.matcher import (
     negative_keyword_from_title,
     rank_jobs_for_user,
     tailor_cv_and_dm,
+    with_preview_locations,
 )
 from app.ai.cv_docx import (
     DOCX_MIME,
@@ -570,7 +571,8 @@ def register_web_routes(
             return resp
 
         candidates = db.list_unmatched_fresh_grad_jobs(user.id)
-        ranked = rank_jobs_for_user(user, cv_obj, candidates, ai, 1)
+        # No locations picked yet: match Indonesia-wide + remote so the deck shows right after upload.
+        ranked = rank_jobs_for_user(with_preview_locations(user), cv_obj, candidates, ai, 1)
         if not ranked:
             resp = JSONResponse({"job": None, "message": t(lang, "caught_up")})
             _attach_cookie(resp, cookie_val, is_new)
@@ -620,7 +622,7 @@ def register_web_routes(
             if comp and title and (comp, title) in seen_role_keys:
                 continue
             candidates.append(j)
-        ranked = rank_jobs_for_user(user, cv_obj, candidates, ai, limit)
+        ranked = rank_jobs_for_user(with_preview_locations(user), cv_obj, candidates, ai, limit)
         if not ranked:
             resp = JSONResponse({"jobs": [], "message": t(lang, "caught_up")})
             _attach_cookie(resp, cookie_val, is_new)
