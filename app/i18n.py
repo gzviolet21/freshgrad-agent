@@ -42,6 +42,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "card_header": "{greeting} {name}, 1 new match 🎯 <b>({pct}% CV fit)</b>",
         "card_yoe": "✅ {min_yoe}–{max_yoe} YOE verified",
         "card_why": "<b>✨ Why it fits your CV:</b>",
+        "card_source": "📄 Original post: {url}",
         # Deadlines
         "deadline_rolling": "Rolling applications",
         "deadline_today": "Closes today ({date})",
@@ -260,6 +261,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "card_header": "{greeting} {name}, ada 1 lowongan baru yang cocok 🎯 <b>({pct}% sesuai CV)</b>",
         "card_yoe": "✅ Terverifikasi {min_yoe}–{max_yoe} thn pengalaman",
         "card_why": "<b>✨ Kenapa cocok dengan CV kamu:</b>",
+        "card_source": "📄 Postingan asli: {url}",
         "deadline_rolling": "Dibuka sampai posisi terisi",
         "deadline_today": "Ditutup hari ini ({date})",
         "deadline_tomorrow": "Ditutup besok ({date})",
