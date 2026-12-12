@@ -24,6 +24,7 @@ import asyncio
 import html
 import logging
 import re
+from urllib.parse import urlparse
 from collections import Counter
 from typing import Optional
 
@@ -34,6 +35,7 @@ from app.ingestion.apply_links import (
     email_apply_url,
     extract_download_links,
     extract_redirect_target,
+    classify_apply_url,
     find_direct_apply,
 )
 from app.ingestion.ats import _strip_html
@@ -51,6 +53,23 @@ PROMOTER_URL_NEEDLES: tuple[str, ...] = (
 )
 _WP_URL_BY_SOURCE = {p.source: p.url for p in DEFAULT_WP_PORTALS}
 MAX_BUTTONS = 4
+# Links resolved before this time could be a plain company page picked from the post
+# body ("Divisi Distribusi"); those rows are resolved once more with the current rules.
+WEAK_LINK_RECHECK_BEFORE = "2026-12-12T13:00:00+00:00"
+
+
+def is_weak_apply_link(url: str, job: Job) -> bool:
+    """True for an apply link that today's rules reject: a company profile / division page
+    ("/id/info-perusahaan/divisi-distribusi") or a bare homepage. Other unknown hosts
+    (e.g. a Lark form behind the APPLY button) are left alone."""
+    u = (url or "").strip()
+    if not u.lower().startswith(("http://", "https://")) or any(n in u for n in PROMOTER_URL_NEEDLES):
+        return False
+    kind = classify_apply_url(u, job.company)
+    if kind is None:
+        return True
+    path = (urlparse(u).path or "/").rstrip("/").lower()
+    return kind == "company" and path in ("", "/id", "/en", "/home", "/index.html", "/index.php")
 
 
 class _Retry(Exception):
@@ -159,11 +178,15 @@ async def resolve_job(client: httpx.AsyncClient, job: Job, *, delay: float = 0.3
     if body is None:
         return "gone", job.apply_url, ""
     direct = find_direct_apply(body, page_url=page_url, company=job.company)
-    if direct:
+    if direct and direct.kind != "company":
         return "direct", direct.url, ""
+    # A plain link to the employer's site is weaker than the post's own APPLY button,
+    # which leads to the vacancy itself (e.g. temposcangroup.com/.../marketing-administration-staff).
     target = await _apply_button_target(client, page_url, delay, title=job.title)
     if target:
         return ("email" if target.startswith("mailto:") else "apply_button"), target, ""
+    if direct:
+        return "direct", direct.url, ""
     mailto, email = _email_fallback(job, body)
     if mailto:
         return "email", mailto, email
@@ -181,6 +204,11 @@ async def backfill_direct_apply_links(
 ) -> dict[str, int]:
     """Resolve up to ``limit`` unchecked promoter jobs. Returns counts by outcome."""
     jobs = db.list_unchecked_promoter_jobs(PROMOTER_URL_NEEDLES, limit=limit)
+    if len(jobs) < limit:
+        jobs += [
+            j for j in db.list_promoter_jobs_checked_before(PROMOTER_URL_NEEDLES, WEAK_LINK_RECHECK_BEFORE, limit=limit * 4)
+            if is_weak_apply_link(j.apply_url, j)
+        ][: limit - len(jobs)]
     if not jobs:
         return {}
     counts: Counter[str] = Counter()
