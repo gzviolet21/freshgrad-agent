@@ -1334,3 +1334,81 @@ input, textarea, select {
   font-size: var(--fs-sm);
   font-weight: 700;
 }
+
+/* ── Card fits one screen (Vi's recording #5–#8) ─────────────────────── */
+.swipe-card .company-monogram { width: 36px; height: 36px; font-size: var(--fs-sm); }
+.swipe-card .job-title {
+  font-size: var(--fs-base);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.swipe-card .job-company {
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Facts two per row instead of one chip per line. */
+.meta-pills.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 10px 0;
+}
+.meta-grid .meta-pill { min-width: 0; }
+.meta-grid .pill-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swipe-card .reasons-box { padding: 9px 11px; margin: 8px 0 10px; }
+.swipe-card .reasons-title { margin-bottom: 5px; }
+.swipe-card .reasons-list { gap: 4px; }
+.swipe-card .reason-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.swipe-card .btn-primary { min-height: 44px; }
+
+/* "Lewati" is an action, not a disabled button. */
+.btn-bar.is-skip { color: var(--danger); }
+
+/* One-time swipe demo: nudge right, then left, with the hint on the card. */
+.swipe-card.swipe-demo { animation: swipeDemo 2.4s ease-in-out; }
+@keyframes swipeDemo {
+  0%, 100% { transform: none; }
+  20% { transform: translate3d(46px, 0, 0) rotate(3deg); }
+  40% { transform: none; }
+  60% { transform: translate3d(-46px, 0, 0) rotate(-3deg); }
+  80% { transform: none; }
+}
+.swipe-demo-tip {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  transform: translate(-50%, -50%);
+  background: rgba(20, 20, 19, 0.86);
+  color: #FFFFFF;
+  padding: 8px 14px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* Profile: the search button stays reachable above the bottom nav. */
+.sticky-cta {
+  position: sticky;
+  bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+  z-index: 20;
+  margin-bottom: 10px;
+  box-shadow: 0 6px 18px rgba(20, 20, 19, 0.18);
+}
+
+/* Short phones: tighten further so the action row stays above the nav. */
+@media (max-height: 760px) {
+  .swipe-card .reasons-list li:nth-child(n + 2) { display: none; }
+  .meta-pills.meta-grid { margin: 8px 0; }
+}

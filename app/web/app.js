@@ -124,7 +124,7 @@ const I18N = {
     deal_title: "Filter Blokir (Dealbreaker)",
     nosales_btn: "Tanpa Sales / Canvassing",
     add_neg_label: "Tambah kata kunci blokir",
-    add_neg_ph: "Mis. shift malam, outbound",
+    add_neg_ph: "Mis. outbound",
     start_hunting: "Cari Loker Sekarang",
     reset_btn: "Reset Feed Loker",
     reset_confirm_title: "Reset Feed Loker?",
@@ -249,7 +249,7 @@ const I18N = {
     deal_title: "Blocked Roles / Dealbreakers",
     nosales_btn: "No Sales / Canvassing",
     add_neg_label: "Add blocked keyword",
-    add_neg_ph: "e.g. night shift, outbound",
+    add_neg_ph: "e.g. outbound",
     start_hunting: "Start Finding Matches",
     reset_btn: "Reset Job Feed",
     reset_confirm_title: "Reset Job Feed?",
@@ -280,7 +280,7 @@ const I18N = {
 };
 
 const LOCATIONS = [
-  { key: "Jabodetabek", id: "Jabodetabek", en: "Jabodetabek" },
+  { key: "Jabodetabek", id: "Jabodetabek + Karawang, Serang", en: "Jabodetabek + Karawang, Serang" },
   { key: "Bandung/Jabar", id: "Bandung / Jabar", en: "Bandung / West Java" },
   { key: "Solo/Jogja", id: "Solo / Jogja", en: "Solo / Jogja" },
   { key: "Semarang/Jateng", id: "Semarang / Jateng", en: "Semarang / Central Java" },
@@ -413,12 +413,32 @@ function findJobUrl(jobId) {
   return saved?.apply_url || "";
 }
 
-const _PORTAL_HOST_RE = /(?:disnakerja\.com|lokerbumn\.com|bursakerjadepnaker\.com|loker\.id|lokerjogja\.id|kalibrr\.com|dealls\.com|glints\.com|jobstreet\.|karir\.com|karirhub\.kemnaker\.go\.id|linkedin\.com|jooble\.org)/i;
+// Short forms for the two-per-row fact grid, so values aren't cut off mid-number.
+function compactSalary(text) {
+  const t = String(text || "");
+  const nums = (t.match(/\d[\d.,]*/g) || [])
+    .map((n) => Number(n.replace(/[.,](?=\d{3}(?:\D|$))/g, "").replace(",", ".")))
+    .filter((n) => n >= 100000);
+  if (!nums.length || !/rp|idr/i.test(t)) return t;
+  const jt = (n) => (n / 1e6).toFixed(n % 1e6 === 0 ? 0 : 1).replace(".", ",");
+  const suffix = /tahun|year|annum/i.test(t) ? (lang() === "id" ? "/thn" : "/yr") : "";
+  return nums.length > 1 && nums[1] !== nums[0]
+    ? `Rp ${jt(nums[0])}–${jt(nums[1])} jt${suffix}`
+    : `Rp ${jt(nums[0])} jt${suffix}`;
+}
+
+function compactLocation(text) {
+  return String(text || "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 2).join(", ");
+}
+
+function compactDeadline(text) {
+  return String(text || "").replace(/\s*\([^)]*\)\s*$/, "");
+}
+
 function applyLabel(url) {
-  const u = String(url || "");
-  if (u.startsWith("mailto:")) return tr("bar_email");
-  if (_PORTAL_HOST_RE.test(u)) return tr("bar_portal");
-  return tr("bar_apply");
+  // One label for every web link (it used to flip between "Lamar" and "Portal" with no
+  // explanation); only an email application reads differently.
+  return String(url || "").startsWith("mailto:") ? tr("bar_email") : tr("bar_apply");
 }
 
 function workModeBadge(job) {
@@ -580,6 +600,26 @@ function flyOutCard(dir, stampClass = null) {
   return new Promise((resolve) => setTimeout(resolve, reduced ? 0 : 200));
 }
 
+// Show the swipe gesture once (nudge right, then left, with the hint), instead of relying on
+// the small grey hint text under the card.
+function maybePlaySwipeDemo() {
+  let seen = false;
+  try { seen = localStorage.getItem("sl_swipe_demo") === "1"; } catch {}
+  const card = $("#swipe-card");
+  if (seen || !card) return;
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  try { localStorage.setItem("sl_swipe_demo", "1"); } catch {}
+  const tip = document.createElement("div");
+  tip.className = "swipe-demo-tip";
+  tip.textContent = tr("swipe_hint");
+  card.appendChild(tip);
+  card.classList.add("swipe-demo");
+  setTimeout(() => {
+    card.classList.remove("swipe-demo");
+    tip.remove();
+  }, 2600);
+}
+
 function attachSwipeHandlers(card, job) {
   if (!card || !job) return;
   let startX = 0;
@@ -691,9 +731,8 @@ function renderLoker() {
         ${LOCATIONS.map((l) => `<button class="chip" data-loc="${esc(l.key)}">${esc(l[lang()])}</button>`).join("")}
       </div>
     </div>`;
-  const atsBadge = state.atsScore
-    ? `<button type="button" class="context-ats" id="ctx-ats-btn">${esc(tr("ats_short", { s: state.atsScore.score }))}</button>`
-    : "";
+  // One score on the feed: the card's "% Cocok". The CV's ATS score lives in Profile.
+  const atsBadge = "";
   const contextBar = `
     <div class="feed-context-bar">
       <button type="button" class="context-pill" id="ctx-loc-btn">${ICONS.pin} ${esc(locSummary)}</button>
@@ -727,7 +766,7 @@ function renderLoker() {
     ? `<div class="reasons-box">
         <h3 class="reasons-title">${esc(tr("why_match"))}</h3>
         <ul class="reasons-list">
-          ${job.fit_reasons.slice(0, 3).map((r) => `<li><span class="check-ic">${ICONS.check}</span><span>${esc(r)}</span></li>`).join("")}
+          ${job.fit_reasons.slice(0, 2).map((r) => `<li><span class="check-ic">${ICONS.check}</span><span class="reason-text">${esc(r)}</span></li>`).join("")}
         </ul>
       </div>`
     : "";
@@ -735,8 +774,8 @@ function renderLoker() {
   const isSaved = job.status === "saved" || job.status === "applied" || job.status === "interviewing";
   const mode = workModeBadge(job);
   const salaryPill = job.has_salary && job.salary_text
-    ? `<span class="meta-pill salary-yes">${ICONS.wallet} ${esc(job.salary_text)}</span>`
-    : `<span class="meta-pill salary-no">${ICONS.wallet} ${esc(tr("salary_missing"))}</span>`;
+    ? `<span class="meta-pill salary-yes" title="${esc(job.salary_text)}">${ICONS.wallet} <span class="pill-text">${esc(compactSalary(job.salary_text))}</span></span>`
+    : `<span class="meta-pill salary-no">${ICONS.wallet} <span class="pill-text">${esc(tr("salary_missing"))}</span></span>`;
   const hasDeckPeek = state.jobQueue.length > 0;
   const enterAnim = state.cardEnter;
   state.cardEnter = false;
@@ -756,20 +795,19 @@ function renderLoker() {
               <h2 class="job-title">${esc(job.title)}</h2>
               ${job.score_pct != null ? `<span class="match-badge">${esc(tr("match_pct", { pct: job.score_pct }))}</span>` : ""}
             </div>
-            <div class="job-company">${esc(job.company)}${job.company_summary ? ` · ${esc(job.company_summary)}` : ""}</div>
+            <div class="job-company"${job.company_summary ? ` title="${esc(job.company_summary)}"` : ""}>${esc(job.company)}</div>
           </div>
         </div>
 
-        <div class="meta-pills">
-          <span class="meta-pill">${ICONS.pin} ${esc(job.location)}</span>
-          <span class="meta-pill ${mode.cls}">${ICONS.laptop} ${esc(mode.label)}</span>
-          ${job.industry ? `<span class="meta-pill">${ICONS.building} ${esc(job.industry)}</span>` : ""}
-          <span class="meta-pill">${ICONS.shieldCheck} ${esc(tr("verified_yoe", { min: job.min_yoe, max: job.max_yoe }))}</span>
+        <div class="meta-pills meta-grid">
+          <span class="meta-pill" title="${esc(job.location)}">${ICONS.pin} <span class="pill-text">${esc(compactLocation(job.location))}</span></span>
+          <span class="meta-pill ${mode.cls}">${ICONS.laptop} <span class="pill-text">${esc(mode.label)}</span></span>
+          <span class="meta-pill">${ICONS.shieldCheck} <span class="pill-text">${esc(tr("verified_yoe", { min: job.min_yoe, max: job.max_yoe }))}</span></span>
           ${salaryPill}
-          ${job.posted_date_text ? `<span class="meta-pill">${ICONS.calendar} ${esc(job.posted_date_text)}</span>` : ""}
-          ${job.freshness_badge ? `<span class="meta-pill fresh">${esc(job.freshness_badge)}</span>` : ""}
-          ${job.deadline_text ? `<span class="meta-pill">${ICONS.clock} ${esc(job.deadline_text)}</span>` : ""}
-          ${job.hr_email ? `<span class="meta-pill">${ICONS.mail} ${esc(job.hr_email)}</span>` : ""}
+          ${job.freshness_badge
+            ? `<span class="meta-pill fresh"><span class="pill-text">${esc(job.freshness_badge)}</span></span>`
+            : job.posted_date_text ? `<span class="meta-pill">${ICONS.calendar} <span class="pill-text">${esc(job.posted_date_text)}</span></span>` : ""}
+          ${job.deadline_text ? `<span class="meta-pill" title="${esc(job.deadline_text)}">${ICONS.clock} <span class="pill-text">${esc(compactDeadline(job.deadline_text))}</span></span>` : ""}
         </div>
 
         ${reasonsHtml}
@@ -785,7 +823,7 @@ function renderLoker() {
             ${isSaved ? ICONS.bookmarkFilled : ICONS.bookmark}
             <span>${esc(isSaved ? tr("btn_saved_done") : tr("btn_save"))}</span>
           </button>
-          <button type="button" class="btn-bar is-muted" id="btn-skip">
+          <button type="button" class="btn-bar is-skip" id="btn-skip">
             ${ICONS.x}
             <span>${esc(tr("btn_skip"))}</span>
           </button>
@@ -797,7 +835,7 @@ function renderLoker() {
       </div>
     </div>
     <div class="swipe-hint-bar">
-      <span>${esc(tr("swipe_hint"))}</span>
+      <span class="swipe-hint-text">${esc(tr("swipe_hint"))}</span>
       ${state.lastSwiped ? `<button type="button" class="btn-undo" id="btn-undo">${ICONS.undo} ${esc(tr("undo_btn"))}</button>` : ""}
     </div>`;
 
@@ -819,6 +857,10 @@ function renderLoker() {
   };
   if ($("#btn-undo")) $("#btn-undo").onclick = () => undoLastSwipe();
   attachSwipeHandlers($("#swipe-card"), job);
+  // A new card starts at the top: the title used to sit under the sticky header after scrolling.
+  if (enterAnim || state.lastRenderedJobId !== job.id) window.scrollTo({ top: 0 });
+  state.lastRenderedJobId = job.id;
+  maybePlaySwipeDemo();
 }
 
 function renderProfile() {
@@ -965,7 +1007,7 @@ function renderProfile() {
       </div>
       ${!cv ? resetBtnHtml : ""}
     </div>
-    ${cv ? `<button type="button" class="btn btn-primary" style="margin-bottom:10px" id="btn-start-hunting">${ICONS.spark} ${esc(tr("start_hunting"))}</button>` : ""}
+    ${cv ? `<button type="button" class="btn btn-primary sticky-cta" id="btn-start-hunting">${ICONS.spark} ${esc(tr("start_hunting"))}</button>` : ""}
     ${cv ? resetBtnHtml : ""}
   `;
 
