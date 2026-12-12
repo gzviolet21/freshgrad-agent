@@ -16,6 +16,7 @@ from typing import Iterator, Optional
 from app.i18n import SUPPORTED_LANGS, normalize_lang
 from app.ingestion.dedup import SEED_SOURCE, job_fingerprint, merge_jobs
 from app.models import ChannelType, Job, Match, MatchStatus, StructuredCV, User, UserCV
+from app.referral import REFERRAL_SOURCE
 
 # When two duplicate rows both have a match for the same user, keep the most
 # advanced status (e.g. a 'saved' copy beats a merely 'sent' one).
@@ -153,6 +154,7 @@ class Database:
                     min_salary_idr INTEGER,
                     salary_only INTEGER NOT NULL DEFAULT 0,
                     language TEXT NOT NULL DEFAULT 'en',
+                    signup_source TEXT,
                     created_at TEXT NOT NULL,
                     UNIQUE(channel, channel_user_id)
                 );
@@ -278,6 +280,9 @@ class Database:
                 conn.execute("ALTER TABLE users ADD COLUMN min_salary_idr INTEGER")
             if "salary_only" not in user_columns:
                 conn.execute("ALTER TABLE users ADD COLUMN salary_only INTEGER NOT NULL DEFAULT 0")
+            if "signup_source" not in user_columns:
+                conn.execute("ALTER TABLE users ADD COLUMN signup_source TEXT")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_users_referred_by ON users(referred_by)")
 
             columns = {r["name"] for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
             added_fingerprint = "fingerprint" not in columns
@@ -436,7 +441,13 @@ class Database:
         channel: ChannelType = "telegram",
         referred_by: Optional[str] = None,
         default_language: str = "en",
+        signup_source: Optional[str] = None,
     ) -> tuple[User, bool]:
+        """Fetch a user, or create one. `referred_by` / `signup_source` only apply on creation.
+
+        A referral code that matches no user is dropped (it would count for nobody and
+        would hide a typo'd or forged link in the stats).
+        """
         init_lang = normalize_lang(default_language)
         with self._conn() as conn:
             row = conn.execute(
@@ -451,12 +462,22 @@ class Database:
 
             now = _to_iso(_utcnow())
             ref_code = _gen_code(6).upper()
+            if referred_by:
+                known = conn.execute(
+                    "SELECT 1 FROM users WHERE referral_code = ?", (referred_by,)
+                ).fetchone()
+                if not known:
+                    referred_by = None
+                    if signup_source == REFERRAL_SOURCE:
+                        signup_source = None
             cur = conn.execute(
                 """
-                INSERT INTO users (channel, channel_user_id, name, referral_code, referred_by, language, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO users (channel, channel_user_id, name, referral_code, referred_by,
+                                   language, signup_source, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (channel, str(channel_user_id), name, ref_code, referred_by, init_lang, now),
+                (channel, str(channel_user_id), name, ref_code, referred_by, init_lang,
+                 signup_source, now),
             )
             row = conn.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
             return self._row_to_user(row), True
@@ -563,6 +584,53 @@ class Database:
                 (referral_code,),
             ).fetchone()
             return int(row["cnt"]) if row else 0
+
+    def get_referral_stats(self, top_n: int = 10) -> dict[str, object]:
+        """Signups per source and the top referrers (by code only, no names or chat ids).
+
+        `with_cv` counts signups that went on to upload a CV, the number that matters
+        when comparing promo channels.
+        """
+        with self._conn() as conn:
+            by_source = conn.execute(
+                """
+                SELECT COALESCE(u.signup_source, 'direct') AS source,
+                       COUNT(*) AS signups,
+                       SUM(CASE WHEN EXISTS (SELECT 1 FROM user_cvs c WHERE c.user_id = u.id)
+                                THEN 1 ELSE 0 END) AS with_cv
+                FROM users u
+                GROUP BY COALESCE(u.signup_source, 'direct')
+                ORDER BY signups DESC, source
+                """
+            ).fetchall()
+            top = conn.execute(
+                """
+                SELECT u.referred_by AS code,
+                       COUNT(*) AS signups,
+                       SUM(CASE WHEN EXISTS (SELECT 1 FROM user_cvs c WHERE c.user_id = u.id)
+                                THEN 1 ELSE 0 END) AS with_cv
+                FROM users u
+                WHERE u.referred_by IS NOT NULL
+                GROUP BY u.referred_by
+                ORDER BY signups DESC, code
+                LIMIT ?
+                """,
+                (top_n,),
+            ).fetchall()
+            referred_total = conn.execute(
+                "SELECT COUNT(*) FROM users WHERE referred_by IS NOT NULL"
+            ).fetchone()[0]
+        return {
+            "signups_by_source": [
+                {"source": r["source"], "signups": r["signups"], "with_cv": r["with_cv"] or 0}
+                for r in by_source
+            ],
+            "referred_signups": int(referred_total),
+            "top_referrers": [
+                {"referral_code": r["code"], "signups": r["signups"], "with_cv": r["with_cv"] or 0}
+                for r in top
+            ],
+        }
 
     # ── User CVs ─────────────────────────────────────────────────────────
 

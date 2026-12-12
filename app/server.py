@@ -234,6 +234,13 @@ def create_app(
     def stats() -> dict[str, object]:
         return database.get_stats()
 
+    @app.get("/api/referrals", dependencies=[Depends(require_admin)])
+    def referrals(
+        top: int = Query(default=10, ge=1, le=100, description="How many top referrers to list"),
+    ) -> dict[str, object]:
+        """Signups per deep-link source (src_<tag>, referral, direct) and top referral codes."""
+        return database.get_referral_stats(top_n=top)
+
     @app.get("/api/metrics", dependencies=[Depends(require_admin)])
     def metrics(
         days: int = Query(default=30, ge=1, le=365, description="Lookback window in days"),

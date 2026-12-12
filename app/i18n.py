@@ -149,9 +149,14 @@ STRINGS: dict[str, dict[str, str]] = {
         "badge_saved": "🔖 Saved",
         "invite": (
             "<b>🎁 Invite Graduating Friends</b>\n\n"
-            "Share your link: {link}\n"
-            "Friends joined: <b>{count} / 2</b>\n\n"
-            "Invite 2 classmates to unlock daily instant alerts + unlimited CV tailoring!"
+            "Know someone hunting for their first full-time job? Tap <b>📤 Share to a friend</b> "
+            "below, or send them your link:\n{link}\n\n"
+            "Friends who joined through you: <b>{count}</b>"
+        ),
+        "btn_share_friend": "📤 Share to a friend",
+        "invite_share_text": (
+            "I'm using ShareLok to find fresh-grad full-time jobs that match my CV. "
+            "Send it your CV and see what it finds for you:"
         ),
         "bad_file": "Please upload your CV as a PDF, DOCX, or a clear JPG/PNG photo.",
         "reading_cv": "Reading your CV and aligning target roles...",
@@ -356,9 +361,14 @@ STRINGS: dict[str, dict[str, str]] = {
         "badge_saved": "🔖 Disimpan",
         "invite": (
             "<b>🎁 Ajak Teman Seangkatan</b>\n\n"
-            "Bagikan link kamu: {link}\n"
-            "Teman yang bergabung: <b>{count} / 2</b>\n\n"
-            "Ajak 2 teman untuk membuka notifikasi instan harian + sesuaikan CV tanpa batas!"
+            "Punya teman yang lagi cari kerja full-time pertama? Klik <b>📤 Bagikan ke teman</b> "
+            "di bawah, atau kirim link kamu:\n{link}\n\n"
+            "Teman yang bergabung lewat kamu: <b>{count}</b>"
+        ),
+        "btn_share_friend": "📤 Bagikan ke teman",
+        "invite_share_text": (
+            "Aku pakai ShareLok buat cari loker full-time fresh graduate yang cocok sama CV. "
+            "Kirim CV kamu, nanti dicarikan lowongan yang pas:"
         ),
         "bad_file": "Upload CV dalam format PDF, DOCX, atau foto JPG/PNG yang jelas ya.",
         "reading_cv": "Lagi baca CV kamu dan mencocokkan posisi yang sesuai...",

@@ -45,6 +45,7 @@ from app.config import Settings
 from app.db import Database
 from app.i18n import DEFAULT_LANG, SUPPORTED_LANGS, Lang, lang_of, normalize_lang, t
 from app.models import StructuredCV, User
+from app.referral import parse_start_payload, referral_link, telegram_share_url
 
 logger = logging.getLogger(__name__)
 
@@ -366,11 +367,12 @@ class TelegramBotService:
     async def cmd_start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.effective_user or not update.message:
             return
-        ref_code = context.args[0].strip().upper() if context.args else None
+        payload = parse_start_payload(context.args[0] if context.args else None)
         user, created = self.db.get_or_create_user(
             channel_user_id=str(update.effective_user.id),
             name=update.effective_user.first_name or "",
-            referred_by=ref_code,
+            referred_by=payload.referral_code,
+            signup_source=payload.source,
         )
         # First contact: default to the Telegram app language (Indonesian phones send 'id').
         # Afterwards /lang is the only thing that changes it.
@@ -490,10 +492,19 @@ class TelegramBotService:
         if not update.effective_user or not update.message:
             return
         user = self._user_from_update(update)
+        lang = lang_of(user)
         bot_info = await self.app.bot.get_me()
-        ref_link = f"https://t.me/{bot_info.username}?start={user.referral_code}"
+        ref_link = referral_link(bot_info.username, user.referral_code)
         count = self.db.count_referrals(user.referral_code)
-        await update.message.reply_html(t(lang_of(user), "invite", link=escape(ref_link), count=count))
+        share_button = InlineKeyboardButton(
+            t(lang, "btn_share_friend"),
+            url=telegram_share_url(ref_link, t(lang, "invite_share_text")),
+        )
+        await update.message.reply_html(
+            t(lang, "invite", link=escape(ref_link), count=count),
+            reply_markup=InlineKeyboardMarkup([[share_button]]),
+            disable_web_page_preview=True,
+        )
 
     # ── Document (CV) Upload ─────────────────────────────────────────────
 

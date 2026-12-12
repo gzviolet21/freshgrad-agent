@@ -49,6 +49,7 @@ def test_server_ingest_stats_and_tracked_redirect(tmp_path) -> None:
 ADMIN_ROUTES = [
     ("get", "/api/stats"),
     ("get", "/api/metrics"),
+    ("get", "/api/referrals"),
     ("post", "/api/ingest?include_seed=true&include_live_ats=false"),
     ("post", "/api/ingest/jobs"),
     ("post", "/api/ingest/backfill-links"),
