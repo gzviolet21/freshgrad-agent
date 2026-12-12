@@ -769,7 +769,7 @@ function renderLoker() {
         <button type="button" class="btn btn-primary" id="btn-tailor">${ICONS.spark} ${esc(tr("btn_tailor"))}</button>
 
         <div class="secondary-bar">
-          <a class="btn-bar" href="${esc(job.apply_url)}" target="_blank" rel="noopener">
+          <a class="btn-bar" href="${esc(job.apply_url)}" target="_blank" rel="noopener noreferrer">
             ${ICONS.external}
             <span>${esc(applyLabel(job.apply_target_url || job.apply_url))}</span>
           </a>
@@ -1130,7 +1130,7 @@ function renderSaved() {
           <button class="chip ${st === "interviewing" ? "selected" : ""}" data-status="interviewing" data-jid="${job.id}">${esc(tr("status_interviewing"))}</button>
         </div>
         <div class="action-grid" style="margin-top:0">
-          <a class="btn btn-outline" href="${esc(job.apply_url)}" target="_blank" rel="noopener">${ICONS.external} ${esc(applyLabel(job.apply_target_url || job.apply_url))}</a>
+          <a class="btn btn-outline" href="${esc(job.apply_url)}" target="_blank" rel="noopener noreferrer">${ICONS.external} ${esc(applyLabel(job.apply_target_url || job.apply_url))}</a>
           <button class="btn btn-primary" data-tailor-id="${job.id}">${ICONS.spark} ${esc(tr("btn_tailor_short"))}</button>
         </div>
       </div>`;
@@ -1388,7 +1388,7 @@ async function openTailoringSheet(jobId) {
         <a class="btn btn-primary" href="/api/web/matches/${jobId}/cv.docx" target="_blank">${ICONS.download} ${esc(tr("btn_docx"))}</a>
         <a class="btn btn-dark" href="/api/web/matches/${jobId}/cv.pdf" target="_blank">${ICONS.download} ${esc(tr("btn_pdf"))}</a>
       </div>
-      ${applyUrl ? `<a class="btn btn-outline" style="width:100%;margin-bottom:10px" href="${esc(applyUrl)}" target="_blank" rel="noopener">${ICONS.external} ${esc(tr("btn_apply"))}</a>` : ""}
+      ${applyUrl ? `<a class="btn btn-outline" style="width:100%;margin-bottom:10px" href="${esc(applyUrl)}" target="_blank" rel="noopener noreferrer">${ICONS.external} ${esc(tr("btn_apply"))}</a>` : ""}
       <span class="sheet-section-title">1. ATS Keywords</span>
       ${(data.ats_keywords || []).length ? `<div class="chip-group" style="margin-top:0;margin-bottom:8px">${data.ats_keywords.map((k) => `<span class="meta-pill">${esc(k)}</span>`).join("")}</div>` : ""}
       ${(data.unbacked_keywords || []).length ? `<div class="small-muted tailor-gaps" style="margin:2px 0 10px"><strong>${esc(tr("tailor_gaps_title"))}</strong> ${esc(data.unbacked_keywords.slice(0, 6).join(", "))}<br>${esc(tr("tailor_gaps_note"))}</div>` : ""}
@@ -1404,7 +1404,7 @@ async function openTailoringSheet(jobId) {
       <div class="small-muted" style="margin-top:2px">Subject: <strong>${esc(data.email_subject)}</strong></div>
       <div class="copy-box">${esc(data.email_body)}</div>
       <div class="action-grid">
-        <a class="btn btn-gmail ${mailtoHref ? "" : "btn-full"}" href="${gmailHref}" target="_blank" rel="noopener">${ICONS.mail} ${esc(tr("open_gmail"))}</a>
+        <a class="btn btn-gmail ${mailtoHref ? "" : "btn-full"}" href="${gmailHref}" target="_blank" rel="noopener noreferrer">${ICONS.mail} ${esc(tr("open_gmail"))}</a>
         ${mailtoHref ? `<a class="btn btn-dark" href="${mailtoHref}">${ICONS.external} ${esc(tr("open_email"))}</a>` : ""}
         <button class="btn btn-soft btn-full" id="btn-copy-email">${ICONS.copy} ${esc(tr("copy_email"))}</button>
       </div>

@@ -40,6 +40,7 @@ def test_server_ingest_stats_and_tracked_redirect(tmp_path) -> None:
     redirect = client.get(f"/j/{target.short_code}?u={user.id}", follow_redirects=False)
     assert redirect.status_code == 302
     assert redirect.headers["location"] == target.apply_url
+    assert redirect.headers.get("referrer-policy") == "no-referrer"
 
     stats = client.get("/api/stats", headers=AUTH).json()
     assert stats["clicks_total"] == 1
