@@ -75,6 +75,10 @@ async def _periodic_loop(db: Database, interval_hours: int, name: str, coro_fn) 
 async def run_all() -> None:
     settings = get_settings()
     db = Database(settings.db_path)
+    if not settings.jooble_enabled:
+        removed_jooble = db.delete_unmatched_jobs_by_source_prefix("jooble:")
+        if removed_jooble:
+            logger.info("Removed %d unmatched Jooble jobs on startup (jooble_enabled=False).", removed_jooble)
     ai = AIClient(settings)
 
     # Ensure live SEA fresh-grad jobs are loaded on boot (fallback to demo seed only if offline)

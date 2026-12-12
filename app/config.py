@@ -50,7 +50,9 @@ class Settings(BaseSettings):
     fantastic_jobs_base_url: str = "https://data.fantastic.jobs/v1"
     fantastic_jobs_interval_hours: int = 12
 
-    # Jooble REST API (free key per country; 100 requests/day)
+    # Jooble REST API (free key per country; 100 requests/day).
+    # Disabled by default: Jooble only provides wrapper links that add extra redirects and often 403/reject users.
+    jooble_enabled: bool = False
     jooble_api_key: str = ""
     jooble_base_url: str = "https://jooble.org/api"
     jooble_interval_hours: int = 12

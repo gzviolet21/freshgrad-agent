@@ -228,7 +228,11 @@ def create_app(
         job = database.record_click(short_code, user_id=u)
         if not job:
             raise HTTPException(status_code=404, detail="Job link not found")
-        return RedirectResponse(url=job.apply_url, status_code=302)
+        return RedirectResponse(
+            url=job.apply_url,
+            status_code=302,
+            headers={"Referrer-Policy": "no-referrer"},
+        )
 
     @app.get("/api/stats", dependencies=[Depends(require_admin)])
     def stats() -> dict[str, object]:

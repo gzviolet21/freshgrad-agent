@@ -139,7 +139,7 @@ def quota_source_configured(prefix: str, cfg: Settings) -> bool:
     if prefix == "fantastic:":
         return api_key_is_set(cfg.fantastic_jobs_api_key)
     if prefix == "jooble:":
-        return api_key_is_set(cfg.jooble_api_key)
+        return cfg.jooble_enabled and api_key_is_set(cfg.jooble_api_key)
     return False
 
 
@@ -230,6 +230,11 @@ async def run_ingestion(
         pruned = await asyncio.to_thread(db.prune_stale_jobs, 14)
         if pruned:
             logger.info("Pruned %d stale/expired unmatched jobs.", pruned)
+
+    if include_live_ats and not cfg.jooble_enabled:
+        removed_jooble = await asyncio.to_thread(db.delete_unmatched_jobs_by_source_prefix, "jooble:")
+        if removed_jooble:
+            logger.info("Removed %d unmatched Jooble jobs (jooble_enabled=False).", removed_jooble)
 
     return summary
 

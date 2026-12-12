@@ -213,6 +213,19 @@ def test_jsearch_main_link_direct_or_no_options():
     assert jsearch_apply_link({}) == ("", "")
 
 
+def test_jsearch_skips_jooble_only_links():
+    assert jsearch_apply_link({"job_apply_link": "https://id.jooble.org/desc/1"}) == ("", "")
+    assert (
+        jsearch_apply_link(
+            {
+                "job_apply_link": "https://id.jooble.org/desc/1",
+                "apply_options": [{"apply_link": "https://jooble.org/jdp/2", "is_direct": False}],
+            }
+        )
+        == ("", "")
+    )
+
+
 # ── Dedup + DB ───────────────────────────────────────────────────────────
 
 

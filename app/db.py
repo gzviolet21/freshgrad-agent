@@ -1032,6 +1032,22 @@ class Database:
             self._invalidate_jobs_cache()
         return deleted
 
+    def delete_unmatched_jobs_by_source_prefix(self, source_prefix: str) -> int:
+        """Delete unmatched jobs whose source starts with ``source_prefix`` (preserves match history)."""
+        with self._conn() as conn:
+            cur = conn.execute(
+                """
+                DELETE FROM jobs
+                WHERE source LIKE ?
+                  AND id NOT IN (SELECT DISTINCT job_id FROM matches)
+                """,
+                (f"{source_prefix}%",),
+            )
+            deleted = int(cur.rowcount or 0)
+        if deleted:
+            self._invalidate_jobs_cache()
+        return deleted
+
     def count_live_jobs(self) -> int:
         with self._conn() as conn:
             row = conn.execute(
