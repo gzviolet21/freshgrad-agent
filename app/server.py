@@ -4,6 +4,7 @@ import asyncio
 import base64
 import os
 import secrets
+import time
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -86,9 +87,53 @@ def create_app(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
+    _HEALTH_CACHE_TTL = 30.0
+    _HEALTH_DB_TIMEOUT = 1.5
+    _health_cache: dict[str, object] = {
+        "ts": 0.0,
+        "has_value": False,
+        "last_ingest": None,
+        "gemini_calls_today": None,
+    }
+    _health_refreshing = False
+
+    def _read_health_db_snapshot() -> tuple[Optional[datetime], Optional[int]]:
+        last_ingest_val = database.get_task_last_run("live_ats_ingestion_and_alerts")
+        budget_obj = getattr(ai_client, "budget", None)
+        calls_val = budget_obj.used_today() if budget_obj else None
+        return last_ingest_val, calls_val
+
+    @app.get("/ping")
+    async def ping() -> dict[str, str]:
+        """Lightweight zero-DB readiness probe."""
+        return {"status": "ok"}
+
     @app.get("/health")
-    def health() -> dict[str, object]:
-        last_ingest = database.get_task_last_run("live_ats_ingestion_and_alerts")
+    async def health() -> dict[str, object]:
+        nonlocal _health_refreshing
+        now = time.monotonic()
+        stale = (not _health_cache["has_value"]) or (
+            (now - float(_health_cache["ts"])) >= _HEALTH_CACHE_TTL  # type: ignore[arg-type]
+        )
+        if stale and not _health_refreshing:
+            _health_refreshing = True
+            try:
+                last_ingest_val, calls_val = await asyncio.wait_for(
+                    asyncio.to_thread(_read_health_db_snapshot),
+                    timeout=_HEALTH_DB_TIMEOUT,
+                )
+                _health_cache["last_ingest"] = last_ingest_val
+                _health_cache["gemini_calls_today"] = calls_val
+                _health_cache["ts"] = time.monotonic()
+                _health_cache["has_value"] = True
+            except Exception:
+                # Keep previous cached snapshot so SQLite locks never stall /health.
+                pass
+            finally:
+                _health_refreshing = False
+
+        last_ingest: Optional[datetime] = _health_cache["last_ingest"]  # type: ignore[assignment]
+        calls_today: Optional[int] = _health_cache["gemini_calls_today"]  # type: ignore[assignment]
         age_hours: Optional[float] = None
         if last_ingest is not None:
             ref = last_ingest if last_ingest.tzinfo else last_ingest.replace(tzinfo=timezone.utc)
@@ -121,7 +166,7 @@ def create_app(
             "gemini_live": ai_client.is_live,
             "gemini_fast_model": cfg.gemini_fast_model,
             "gemini_embed_model": cfg.gemini_embed_model,
-            "gemini_calls_today": budget.used_today() if budget else None,
+            "gemini_calls_today": calls_today if budget else None,
             "gemini_daily_cap": cfg.max_daily_gemini_calls if budget else None,
             "telegram_configured": cfg.has_telegram,
             "telegram_poller_running": poller_running,

@@ -41,6 +41,7 @@ services:
       - "443:443"
     environment:
       - APP_DOMAIN=${APP_DOMAIN:-:80}
+      - CADDY_CONFIG_REV=2
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

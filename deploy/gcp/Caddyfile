@@ -1,4 +1,10 @@
 {$APP_DOMAIN::80} {
     encode gzip
-    reverse_proxy app:8000
+    reverse_proxy app:8000 {
+        lb_try_duration 30s
+        lb_try_interval 500ms
+        transport http {
+            dial_timeout 2s
+        }
+    }
 }

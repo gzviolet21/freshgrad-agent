@@ -203,6 +203,10 @@ fi
 if SHARELOK_TAG="$NEW_TAG" compose up -d --no-build --wait --wait-timeout "$WAIT_TIMEOUT" >>"$LOG_FILE" 2>&1; then
   docker tag "$IMAGE_REPO:$NEW_TAG" "$IMAGE_REPO:latest"
   rm -f "$FAIL_FILE"
+  if ! git diff --quiet "$LOCAL_SHA" "$REMOTE_SHA" -- deploy/gcp/Caddyfile 2>/dev/null; then
+    docker exec sharelok-caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >>"$LOG_FILE" 2>&1 \
+      || log "Warning: failed to reload Caddyfile; restart caddy container if needed."
+  fi
   log "Deploy of ${NEW_TAG} finished cleanly (healthy)."
 else
   # 4. Roll back to the previous image and checkout.

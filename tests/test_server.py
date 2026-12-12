@@ -403,4 +403,41 @@ def test_resolve_apply_link_skips_mailto_and_metrics_reports_per_source_clicks(t
     assert by_fam["jobstreet"]["ctr_pct"] == 100.0
 
 
+def test_ping_endpoint_returns_ok(tmp_path) -> None:
+    client, _ = _client(tmp_path)
+    res = client.get("/ping")
+    assert res.status_code == 200
+    assert res.json() == {"status": "ok"}
+
+
+def test_health_caches_db_reads_and_survives_db_errors(tmp_path, monkeypatch) -> None:
+    client, db = _client(tmp_path)
+    calls = 0
+    orig_get_task_last_run = db.get_task_last_run
+
+    def counted_last_run(name: str):
+        nonlocal calls
+        calls += 1
+        return orig_get_task_last_run(name)
+
+    monkeypatch.setattr(db, "get_task_last_run", counted_last_run)
+    assert client.get("/health").status_code == 200
+    assert client.get("/health").status_code == 200
+    assert calls == 1
+
+    # On a fresh app, a DB error/lock must not fail or hang /health.
+    client2, db2 = _client(tmp_path / "locked")
+
+    def broken_last_run(name: str):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(db2, "get_task_last_run", broken_last_run)
+    res = client2.get("/health")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "ok"
+    assert body["last_ingest_at"] is None
+
+
+
 
