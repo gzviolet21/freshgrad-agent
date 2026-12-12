@@ -582,7 +582,92 @@ async def fetch_lokerjogja_jobs(
 # ── 3. Disnakerja.com & LokerBUMN.com (WP REST JSON APIs) ────────────────
 
 
-def wp_post_to_job(
+# A WP post's own title is often just the company ("PT Tempo Scan Pacific Tbk"); the
+# positions sit in the body as headings / bold lines ("Marketing Administration Staff",
+# "1. QC Staff") or as "Posisi: ..." text. A card without a role name can't be trusted.
+_POSITION_BLOCK_RE = re.compile(
+    r"<(h[2-5])\b[^>]*>(.*?)</\1\s*>"
+    r"|<(p|li)\b[^>]*>\s*(?:<span\b[^>]*>\s*)?<(strong|b)\b[^>]*>(.*?)</\4\s*>\s*(?:</span>\s*)?:?\s*</\3\s*>",
+    re.I | re.S,
+)
+_POSITION_TEXT_RE = re.compile(
+    r"(?:\bposisi|\bposition|\bjabatan|\bformasi)(?:\s+yang\s+dibutuhkan)?\s*(?:sebagai\s+)?[:\-–]\s*([^\n.;]{3,70})",
+    re.I,
+)
+_ROLE_WORD_RE = re.compile(
+    r"\b(?:staff?|officer|engineer|engineering|admin|administra(?:si|tion|tor)|analyst|analis|specialist|"
+    r"executive|assistant|asisten|trainee|programmer|developer|accountant|akuntan|accounting|apoteker|"
+    r"pharmacist|perawat|nurse|bidan|operator|technician|teknisi|designer|desainer|coordinator|koordinator|"
+    r"sales|marketing|cashier|kasir|drafter|surveyor|inspector|auditor|consultant|representative|associate|"
+    r"clerk|supervisor|leader|crew|helper|driver|guru|teacher|dokter|doctor|programmer|researcher|"
+    r"scientist|chemist|planner|ppic|qc|qa|hse|k3|hrd?|recruiter|legal|finance|tax|pajak|"
+    r"customer service|cs|telemarketing|copywriter|editor|writer|content|frontliner|teller|collector|"
+    r"management trainee|odp|mt|development program|graduate program)\b",
+    re.I,
+)
+_NOT_POSITION_RE = re.compile(
+    r"\b(?:kualifikasi|persyaratan|syarat|requirements?|qualifications?|deskripsi|description|tanggung\s+jawab|"
+    r"responsibilit|job\s*desc|benefits?|fasilitas|cara\s+(?:melamar|mendaftar|daftar)|how\s+to\s+apply|"
+    r"tentang|about|profil|informasi|info\b|catatan|note|perhatian|batas|deadline|"
+    r"pendaftaran|dokumen|berkas|lowongan\s+kerja|loker\b|rekrutmen|penerimaan|tahapan|seleksi|jadwal|"
+    r"gaji|salary|keterangan|ketentuan|disclaimer|waspada|penipuan|daftar\s+di|apply\s+now|klik)\b",
+    re.I,
+)
+_POSITION_PREFIX_RE = re.compile(r"^\s*(?:\(?\d{1,2}[.)]|[-–•*]|posisi\s*\d*\s*[:\-–]?)\s*", re.I)
+MAX_POSITIONS_PER_POST = 6
+
+
+def _clean_position(raw: str) -> str:
+    text = " ".join(html.unescape(_strip_html(raw)).split())
+    text = _POSITION_PREFIX_RE.sub("", text)
+    text = re.sub(r"\s*\((?:kode|code)[^)]*\)\s*$", "", text, flags=re.I)
+    return text.strip(" :–-|")
+
+
+def _looks_like_position(text: str, company: str) -> bool:
+    if not (3 <= len(text) <= 70) or len(text.split()) > 9:
+        return False
+    if _NOT_POSITION_RE.search(text) or not _ROLE_WORD_RE.search(text):
+        return False
+    low = text.lower()
+    comp = (company or "").lower()
+    return not (comp and (low == comp or low in comp))
+
+
+def extract_wp_positions(body_html: str, company: str = "") -> list[tuple[str, str]]:
+    """``[(position_title, section_text)]`` found in a promoter post body, in order.
+
+    ``section_text`` is the plain text from that position's heading up to the next one
+    (its own requirements), so each position can be judged and matched on its own.
+    """
+    if not body_html:
+        return []
+    marks: list[tuple[int, int, str]] = []
+    for m in _POSITION_BLOCK_RE.finditer(body_html):
+        title = _clean_position(m.group(2) if m.group(1) else m.group(5))
+        if _looks_like_position(title, company):
+            marks.append((m.start(), m.end(), title))
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    if marks:
+        for i, (start, end, title) in enumerate(marks):
+            if title.lower() in seen:
+                continue
+            seen.add(title.lower())
+            stop = marks[i + 1][0] if i + 1 < len(marks) else len(body_html)
+            out.append((title, html.unescape(_strip_html(body_html[end:stop]))))
+        return out[:MAX_POSITIONS_PER_POST]
+    text = html.unescape(_strip_html(body_html))
+    for m in _POSITION_TEXT_RE.finditer(text):
+        for part in re.split(r"\s*(?:,|/|\bdan\b|&)\s*", m.group(1)):
+            title = _clean_position(part)
+            if _looks_like_position(title, company) and title.lower() not in seen:
+                seen.add(title.lower())
+                out.append((title, ""))
+    return out[:MAX_POSITIONS_PER_POST]
+
+
+def wp_post_to_jobs(
     post: dict[str, Any],
     *,
     source: str,
@@ -591,8 +676,14 @@ def wp_post_to_job(
     fresh_grad_category_ids: Iterable[int] = (),
     excluded_category_ids: Iterable[int] = (),
     full_time_category_ids: Iterable[int] = (),
-) -> Optional[Job]:
-    """Normalize a Disnakerja / LokerBUMN WordPress JSON post into a fresh-grad Job.
+) -> list[Job]:
+    """Normalize a Disnakerja / LokerBUMN WordPress JSON post into fresh-grad Jobs.
+
+    One Job per position named in the body (``extract_wp_positions``), titled with the
+    position, not the post title (which is often just the company). The first position
+    keeps ``external_id = post id`` so re-ingesting fixes rows stored before the split;
+    the others get ``"{post id}-{n}"``. A post with no recognisable position keeps its own
+    title (the matcher hides cards whose title is only the company name).
 
     ``fresh_grad_category_ids``: the portal's own "fresh graduate" / MT / ODP categories;
     a post tagged with one sets ``Job.fresh_grad_hint`` (like Kalibrr's flag).
@@ -604,27 +695,25 @@ def wp_post_to_job(
     link = str(post.get("link") or "").strip()
     post_id = post.get("id")
     if not raw_title or not link or post_id is None:
-        return None
+        return []
     if _NON_JOB_WP_RE.search(raw_title):
-        return None
+        return []
     post_cats = {c for c in (post.get("categories") or []) if isinstance(c, int)}
     excluded = set(excluded_category_ids)
     fresh_cats = set(fresh_grad_category_ids)
     keep = fresh_cats | set(full_time_category_ids)
     if excluded and post_cats & excluded and not (post_cats & keep):
-        return None
+        return []
 
     posted_at = parse_iso_datetime(post.get("date_gmt") or post.get("date"))
     ref = now or datetime.now(timezone.utc)
     if posted_at is not None and max_age_days > 0 and (ref - posted_at) > timedelta(days=max_age_days):
-        return None
+        return []
 
     body_html = (post.get("content") or {}).get("rendered") or ""
     description = html.unescape(_strip_html(body_html))
     if not description:
-        return None
-    if not _is_white_collar_fresh_grad(raw_title, description):
-        return None
+        return []
 
     # Disnakerja titles are often company names ("PT Yamazaki Indonesia"); LokerBUMN titles
     # start with "Rekrutmen ..." or "Lowongan Kerja ...".
@@ -635,35 +724,57 @@ def wp_post_to_job(
         flags=re.I,
     ).strip() or raw_title
 
-    cities = list(dict.fromkeys(m.group(1).title() for m in _KNOWN_ID_CITIES_RE.finditer(f"{raw_title} {description[:2500]}")))
-    location = f"{', '.join(cities[:2])}, Indonesia" if cities else "Indonesia"
-
     deadline_at = extract_deadline(description, now=posted_at or ref)
     if deadline_at is not None and deadline_at < ref:
-        return None
+        return []
+
+    positions = extract_wp_positions(body_html, company)
+    if positions:
+        first_heading = description.find(positions[0][0])
+        intro = description[: first_heading if first_heading > 0 else 0][:600].strip()
+    else:
+        positions, intro = [(raw_title, "")], ""
 
     direct = find_direct_apply(body_html, page_url=link, company=company)
-    mailto, hr_email = ("", "") if direct else email_apply_url(description, title=raw_title)
-    return Job(
-        external_id=str(post_id),
-        source=source,
-        title=raw_title[:160],
-        company=company[:120],
-        location=location,
-        country="Indonesia",
-        is_remote="remote" in description[:1500].lower(),
-        min_yoe=0,
-        max_yoe=2,
-        salary_text=extract_salary_text(description),
-        posted_at=posted_at,
-        deadline_at=deadline_at,
-        apply_url=direct.url if direct else (mailto or link),
-        source_url=link,
-        recruiter_contact=hr_email,
-        description_text=description[:6000],
-        skills_required=extract_skills_from_text(f"{raw_title} {description}")[:12],
-        fresh_grad_hint=bool(post_cats & fresh_cats),
-    )
+    jobs: list[Job] = []
+    for n, (title, section) in enumerate(positions):
+        role_text = f"{intro}\n\n{title}\n{section}".strip() if section else description
+        if not _is_white_collar_fresh_grad(title, role_text):
+            continue
+        cities = list(
+            dict.fromkeys(m.group(1).title() for m in _KNOWN_ID_CITIES_RE.finditer(f"{title} {role_text[:2500]} {description[:2500]}"))
+        )
+        location = f"{', '.join(cities[:2])}, Indonesia" if cities else "Indonesia"
+        mailto, hr_email = ("", "") if direct else email_apply_url(description, title=title)
+        jobs.append(
+            Job(
+                external_id=str(post_id) if n == 0 else f"{post_id}-{n}",
+                source=source,
+                title=title[:160],
+                company=company[:120],
+                location=location,
+                country="Indonesia",
+                is_remote="remote" in role_text[:1500].lower(),
+                min_yoe=0,
+                max_yoe=2,
+                salary_text=extract_salary_text(role_text) or extract_salary_text(description),
+                posted_at=posted_at,
+                deadline_at=deadline_at,
+                apply_url=direct.url if direct else (mailto or link),
+                source_url=link,
+                recruiter_contact=hr_email,
+                description_text=role_text[:6000],
+                skills_required=extract_skills_from_text(f"{title} {role_text}")[:12],
+                fresh_grad_hint=bool(post_cats & fresh_cats),
+            )
+        )
+    return jobs
+
+
+def wp_post_to_job(post: dict[str, Any], **kwargs: Any) -> Optional[Job]:
+    """First Job of ``wp_post_to_jobs`` (kept for callers that want one card per post)."""
+    jobs = wp_post_to_jobs(post, **kwargs)
+    return jobs[0] if jobs else None
 
 
 @dataclass(frozen=True)
@@ -754,16 +865,16 @@ async def fetch_wp_id_portal_jobs(
                 if key in seen:
                     continue
                 seen.add(key)
-                job = wp_post_to_job(
-                    it,
-                    source=portal.source,
-                    now=now,
-                    fresh_grad_category_ids=portal.fresh_grad_category_ids,
-                    excluded_category_ids=portal.excluded_category_ids,
-                    full_time_category_ids=portal.full_time_category_ids,
+                jobs.extend(
+                    wp_post_to_jobs(
+                        it,
+                        source=portal.source,
+                        now=now,
+                        fresh_grad_category_ids=portal.fresh_grad_category_ids,
+                        excluded_category_ids=portal.excluded_category_ids,
+                        full_time_category_ids=portal.full_time_category_ids,
+                    )
                 )
-                if job is not None:
-                    jobs.append(job)
     except Exception as exc:
         logger.warning("WP ID portals fetch failed: %s", exc)
     logger.info("Disnakerja + LokerBUMN: %d fresh-grad candidate roles fetched", len(jobs))
@@ -783,5 +894,7 @@ __all__ = [
     "fetch_lokerjogja_jobs",
     "fetch_wp_id_portal_jobs",
     "jobposting_jsonld_to_job",
+    "extract_wp_positions",
     "wp_post_to_job",
+    "wp_post_to_jobs",
 ]

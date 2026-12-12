@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import re
 from collections import Counter
 from typing import Optional
 
@@ -71,8 +72,9 @@ async def _get(client: httpx.AsyncClient, url: str, delay: float, **kw) -> httpx
 async def _fetch_body(client: httpx.AsyncClient, job: Job, page_url: str, delay: float) -> Optional[str]:
     """Post body HTML, or None when the post is gone (404/410)."""
     wp_url = _WP_URL_BY_SOURCE.get(job.source)
-    if wp_url and job.external_id.isdigit():
-        r = await _get(client, f"{wp_url}/{job.external_id}", delay, params={"_fields": "content"}, follow_redirects=True)
+    post_id = job.external_id.split("-", 1)[0]  # "{post}-{n}" = n-th position of a multi-role post
+    if wp_url and post_id.isdigit():
+        r = await _get(client, f"{wp_url}/{post_id}", delay, params={"_fields": "content"}, follow_redirects=True)
         if r.status_code in (404, 410):
             return None
         if r.status_code != 200:
@@ -102,15 +104,27 @@ def extract_jsonld_safe(text: str) -> list[dict]:
         return []
 
 
-async def _apply_button_target(client: httpx.AsyncClient, page_url: str, delay: float) -> str:
-    """Follow the promoter's APPLY NOW button (``{post}/download/``) to the employer link."""
+def _label_overlap(label: str, title: str) -> int:
+    words = lambda x: {w for w in re.findall(r"[a-z0-9]+", (x or "").lower()) if len(w) > 2}
+    return len(words(label) & words(title))
+
+
+async def _apply_button_target(client: httpx.AsyncClient, page_url: str, delay: float, title: str = "") -> str:
+    """Follow the promoter's APPLY NOW button (``{post}/download/``) to the employer link.
+
+    A multi-position post has one button per position, labelled with it: the button whose
+    label shares the most words with ``title`` is tried first.
+    """
     # No redirect following here: a 302 back to the post means "no apply button".
     r = await _get(client, page_url.rstrip("/") + "/download/", delay)
     if r.status_code in (301, 308) and "/download" in r.headers.get("location", ""):
         r = await _get(client, r.headers["location"], delay)  # http -> https / bare -> www
     if r.status_code != 200:  # 302 back to the post = no button; 404 = other theme
         return ""
-    for url, _label in extract_download_links(r.text, base_url=page_url)[:MAX_BUTTONS]:
+    buttons = extract_download_links(r.text, base_url=page_url)
+    if title:
+        buttons.sort(key=lambda b: -_label_overlap(b[1], title))  # stable: ties keep page order
+    for url, _label in buttons[:MAX_BUTTONS]:
         rr = await _get(client, url, delay)
         if rr.status_code != 200:
             continue
@@ -147,7 +161,7 @@ async def resolve_job(client: httpx.AsyncClient, job: Job, *, delay: float = 0.3
     direct = find_direct_apply(body, page_url=page_url, company=job.company)
     if direct:
         return "direct", direct.url, ""
-    target = await _apply_button_target(client, page_url, delay)
+    target = await _apply_button_target(client, page_url, delay, title=job.title)
     if target:
         return ("email" if target.startswith("mailto:") else "apply_button"), target, ""
     mailto, email = _email_fallback(job, body)

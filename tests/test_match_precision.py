@@ -15,6 +15,7 @@ from app.ai.classifier import extract_skills_from_text
 from app.ai.client import AIClient
 from app.ai.cv_parser import parse_cv
 from app.ai.matcher import (
+    is_off_track,
     _JudgeOutput,
     _JudgeVerdict,
     _match_skills,
@@ -301,7 +302,11 @@ def test_offline_quality_gate_drops_junk_and_is_configurable(ai, pool) -> None:
     user, cv = _persona("process", ai)
     junk = [j for j in pool if _domain(j) in {"it_ba", "sales", "admin", "hr", "design"}]
     assert rank_jobs_for_user(user, cv, junk, ai, top_k=3) == []
-    assert len(rank_jobs_for_user(user, cv, junk, ai, top_k=3, min_score=0.0)) == 3
+    loose = rank_jobs_for_user(user, cv, junk, ai, top_k=3, min_score=0.0)
+    assert loose  # the gate is configurable...
+    # ...but titles from a clearly different track (sales, HR, design, IT BA) never reach it.
+    assert all(not is_off_track(cv.structured.inferred_roles, j) for j, _, _ in loose)
+    assert any(is_off_track(cv.structured.inferred_roles, j) for j in junk)
 
 
 def test_match_card_percentage_is_truthful(pool) -> None:
@@ -362,7 +367,8 @@ def test_llm_judge_scores_whole_pool_in_one_call_and_gates(ai, pool) -> None:
     assert len(fake.prompts) == 1  # ONE batch call, not one per job
     assert fake.schemas == [_JudgeOutput]
     prompt = fake.prompts[0]
-    assert "[12]" in prompt and "[13]" not in prompt  # judges the top-12 Stage-1 pool
+    assert "[13]" not in prompt  # judges at most the top-12 Stage-1 pool
+    assert "IT Business Analyst" not in prompt  # off-track titles are dropped before the judge
     assert "Bahasa Indonesia" not in prompt
 
     assert [j.title for j, _, _ in ranked] == ["Junior Process Engineer", "Fresh Graduate Teknik Kimia - Process Engineer"]

@@ -40,7 +40,7 @@ def test_one_apply_label_and_one_score() -> None:
 def test_skip_button_is_not_muted_and_swipe_demo_runs_once() -> None:
     body = _fn("renderLoker")
     assert 'class="btn-bar is-skip" id="btn-skip"' in body
-    assert ".btn-bar.is-skip { color: var(--danger); }" in CSS
+    assert ".btn-bar.is-skip { color: var(--text);" in CSS  # neutral, not red (round 2 #7)
     demo = _fn("maybePlaySwipeDemo")
     assert 'localStorage.getItem("sl_swipe_demo")' in demo and "prefers-reduced-motion" in demo
     assert "maybePlaySwipeDemo();" in body

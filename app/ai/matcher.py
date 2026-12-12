@@ -164,11 +164,24 @@ def _location_matches(user: User, job: Job) -> bool:
     return False
 
 
+_POST_TITLE_PREFIX_RE = re.compile(r"^(?:info\s+)?(?:lowongan\s+kerja|loker|lowongan)\s+", re.I)
+
+
+def title_is_company_only(job: Job) -> bool:
+    """True when the "title" is just the company ("PT Tempo Scan Pacific Tbk" or
+    "Lowongan Kerja PT Tempo Scan"): the card would name no role at all."""
+    title = _POST_TITLE_PREFIX_RE.sub("", (job.title or "").strip())
+    comp = normalize_company(job.company)
+    return bool(comp) and normalize_company(title) == comp
+
+
 def _passes_hard_filters(user: User, job: Job) -> bool:
     if not job.is_fresh_grad or job.max_yoe > 2:
         return False
     # Cards with a missing field look broken ("Employer" with an "EM" avatar): skip them.
     if is_placeholder_company(job.company) or not (job.title or "").strip() or not (job.apply_url or "").strip():
+        return False
+    if title_is_company_only(job):
         return False
     if job.link_status == "dead":
         return False
@@ -581,6 +594,36 @@ def _match_skills(cv_skills: list[str], job: Job) -> tuple[float, list[str]]:
     return score, matched
 
 
+# Title families that suit almost any degree: never a reason to drop a job as off-track.
+_OPEN_FAMILIES: frozenset[str] = frozenset({"mt"})
+
+
+def is_off_track(roles: list[str], job: Job) -> bool:
+    """True when the job title clearly belongs to a different track than every CV role.
+
+    Only fires when both sides are known: the CV's roles map to at least one family, the
+    title maps to at least one family, none of them is the same or adjacent, and no role
+    phrase appears in the title. "Marketing Administration Staff" for a Process / QC /
+    R&D CV is off-track; an unrecognised title ("Community Officer") is never dropped here.
+    """
+    if not roles:
+        return False
+    title_fams = _title_families(job.title or "")
+    if not title_fams or title_fams & _OPEN_FAMILIES:
+        return False
+    own: set[str] = set()
+    near: set[str] = set()
+    for role in roles:
+        phrases, families, adjacent = _role_profile(role)
+        if any(p.search(job.title or "") for p in phrases):
+            return False
+        own |= families
+        near |= adjacent
+    if not own:
+        return False
+    return not (title_fams & (own | near))
+
+
 def _skill_and_role_overlap(cv: UserCV, job: Job, lang: Lang = DEFAULT_LANG) -> tuple[float, list[str]]:
     skill_score, matched_skills = _match_skills(cv.structured.skills, job)
     role_score, matched_role = _match_role(cv.structured.inferred_roles, job)
@@ -593,9 +636,6 @@ def _skill_and_role_overlap(cv: UserCV, job: Job, lang: Lang = DEFAULT_LANG) -> 
         reasons.append(t(lang, "reason_track", role=matched_role))
     if job.min_yoe == 0:
         reasons.append(t(lang, "reason_verified", max_yoe=job.max_yoe))
-    if not reasons:
-        reasons.append(t(lang, "reason_overall", company=job.company))
-
     combined = 0.6 * skill_score + 0.4 * role_score
     return combined, reasons[:2]
 
@@ -634,6 +674,18 @@ def _cv_brief(cv: UserCV) -> str:
     if s.summary:
         parts.append(f"Summary: {s.summary[:400]}")
     return "\n".join(parts)
+
+
+NO_EVIDENCE_PENALTY = 0.1
+
+
+def _is_company_blurb(reason: str, job: Job) -> bool:
+    """A "reason" that describes the employer ("PT X bergerak di bidang farmasi") instead of
+    the candidate's fit."""
+    comp = normalize_company(job.company)
+    if not comp:
+        return False
+    return comp in normalize_company(reason) or comp in " ".join(re.findall(r"[a-z0-9]+", reason.lower()))
 
 
 def _rerank_with_llm(
@@ -685,7 +737,9 @@ def _rerank_with_llm(
         "rejections.\n"
         "- score: 0-100 (90+ ideal, 72-89 good, below 72 not worth sending).\n"
         "- fit_reasons: exactly 2 short bullets (max 16 words each) citing concrete CV evidence "
-        "(skills, projects, degree) that match this specific job. No generic praise.\n"
+        "(skills, projects, degree) that match this specific job. No generic praise. Never describe "
+        "the company or its industry: that is not a reason the candidate fits. If you can't cite CV "
+        "evidence for the role itself, the job is not a fit (is_good_fit=false).\n"
         "- Return one verdict per job, using its [index] as job_index.\n\n"
         f"CANDIDATE CV:\n{_cv_brief(cv)}\n\n"
         "JOBS:\n" + "\n\n".join(job_blocks) + f"{_LANG_INSTRUCTIONS[lang]}"
@@ -703,7 +757,16 @@ def _rerank_with_llm(
         score = max(0.0, min(0.99, v.score / 100))
         if not v.is_good_fit or score < min_score:
             continue
-        reasons = [r.strip() for r in v.fit_reasons if r and r.strip()][:2] or fallback_reasons
+        reasons = [r.strip() for r in v.fit_reasons if r and r.strip() and not _is_company_blurb(r, job)][:2]
+        if not reasons:
+            # The judge only talked about the company: no evidence the candidate fits the role.
+            concrete = [r for r in fallback_reasons if r != t(lang, "reason_verified", max_yoe=job.max_yoe)]
+            if not concrete:
+                continue
+            score = round(score - NO_EVIDENCE_PENALTY, 3)
+            if score < min_score:
+                continue
+            reasons = concrete
         kept.append((job, round(score, 3), stage1, reasons))
     kept.sort(key=lambda item: (item[1], item[2]), reverse=True)
     return [(job, score, reasons) for job, score, _, reasons in kept]
@@ -768,6 +831,8 @@ def rank_jobs_for_user(
 
     for job in candidates:
         if not _passes_hard_filters(user, job):
+            continue
+        if is_off_track(cv.structured.inferred_roles, job):
             continue
         eligibility = check_eligibility(cv, job)
         if not eligibility.passed:

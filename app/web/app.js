@@ -50,6 +50,8 @@ const I18N = {
     finding_match: "Menyiapkan kartu loker paling cocok...",
     match_pct: "{pct}% Cocok",
     verified_yoe: "{min}–{max} thn pengalaman",
+    yoe_short: "{min}–{max} thn",
+    salary_short: "Gaji ?",
     why_match: "Kenapa cocok dengan CV kamu",
     salary_missing: "Gaji tidak dicantumkan",
     mode_remote: "Remote",
@@ -181,6 +183,8 @@ const I18N = {
     finding_match: "Preparing your best CV-aligned cards...",
     match_pct: "{pct}% Fit",
     verified_yoe: "{min}–{max} YOE full-time",
+    yoe_short: "{min}–{max} yrs",
+    salary_short: "Salary ?",
     why_match: "Why this fits your CV",
     salary_missing: "Salary not disclosed",
     mode_remote: "Remote",
@@ -440,12 +444,29 @@ function compactSalary(text) {
     : `Rp ${jt(nums[0])} jt${suffix}`;
 }
 
+const JAKARTA_SHORT = { selatan: "Jaksel", utara: "Jakut", barat: "Jakbar", timur: "Jaktim", pusat: "Jakpus" };
+
 function compactLocation(text) {
-  return String(text || "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 2).join(", ");
+  // "Jakarta Selatan, Indonesia" -> "Jaksel"; never let the chip end in "…".
+  const parts = String(text || "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter((x) => x && !/^indonesia$/i.test(x))
+    .map((x) => x.replace(/^(?:kota\s+|kabupaten\s+|kab\.?\s+)/i, ""))
+    .map((x) => {
+      const m = x.match(/^(?:dki\s+)?jakarta\s+(selatan|utara|barat|timur|pusat)$/i);
+      return m ? JAKARTA_SHORT[m[1].toLowerCase()] : x;
+    });
+  if (!parts.length) return "Indonesia";
+  const two = parts.slice(0, 2).join(", ");
+  return two.length <= 16 ? two : parts[0];
 }
 
 function compactDeadline(text) {
-  return String(text || "").replace(/\s*\([^)]*\)\s*$/, "");
+  const t = String(text || "").replace(/\s*\([^)]*\)\s*$/, "");
+  if (/^dibuka sampai posisi terisi$/i.test(t)) return "Sampai terisi";
+  if (/^rolling applications$/i.test(t)) return "Rolling";
+  return t;
 }
 
 function applyLabel(url) {
@@ -827,7 +848,7 @@ function renderLoker() {
   const mode = workModeBadge(job);
   const salaryPill = job.has_salary && job.salary_text
     ? `<span class="meta-pill salary-yes" title="${esc(job.salary_text)}">${ICONS.wallet} <span class="pill-text">${esc(compactSalary(job.salary_text))}</span></span>`
-    : `<span class="meta-pill salary-no">${ICONS.wallet} <span class="pill-text">${esc(tr("salary_missing"))}</span></span>`;
+    : `<span class="meta-pill salary-no" title="${esc(tr("salary_missing"))}">${ICONS.wallet} <span class="pill-text">${esc(tr("salary_short"))}</span></span>`;
   const hasDeckPeek = state.jobQueue.length > 0;
   const enterAnim = state.cardEnter;
   state.cardEnter = false;
@@ -855,7 +876,7 @@ function renderLoker() {
         <div class="meta-pills meta-grid">
           <span class="meta-pill" title="${esc(job.location)}">${ICONS.pin} <span class="pill-text">${esc(compactLocation(job.location))}</span></span>
           <span class="meta-pill ${mode.cls}">${ICONS.laptop} <span class="pill-text">${esc(mode.label)}</span></span>
-          <span class="meta-pill">${ICONS.shieldCheck} <span class="pill-text">${esc(tr("verified_yoe", { min: job.min_yoe, max: job.max_yoe }))}</span></span>
+          <span class="meta-pill" title="${esc(tr("verified_yoe", { min: job.min_yoe, max: job.max_yoe }))}">${ICONS.shieldCheck} <span class="pill-text">${esc(tr("yoe_short", { min: job.min_yoe, max: job.max_yoe }))}</span></span>
           ${salaryPill}
           ${job.freshness_badge
             ? `<span class="meta-pill fresh"><span class="pill-text">${esc(job.freshness_badge)}</span></span>`
