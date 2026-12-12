@@ -36,6 +36,48 @@ def resolve_apply_link(
     return f"{public_base_url.rstrip('/')}/j/{job.short_code}?u={user_id}"
 
 
+_FORM_HOST_NEEDLES = (
+    "forms.gle", "docs.google.com/forms", "forms.office.com", "forms.microsoft.com",
+    "typeform.com", "jotform.com", "heyform.net", "//s.id/", "bit.ly", "tinyurl.com", "linktr.ee",
+)
+
+
+def apply_kind(url: str) -> str:
+    """'email', 'form' (Google Form, short link...) or 'web' for an apply link."""
+    u = (url or "").strip().lower()
+    if u.startswith("mailto:"):
+        return "email"
+    if any(n in u for n in _FORM_HOST_NEEDLES):
+        return "form"
+    return "web"
+
+
+def original_post_url(job: Job) -> str:
+    """The aggregator post the job came from, when "Lamar" goes somewhere else.
+
+    A form link (Google Form) usually doesn't say which position it is for, so people want to
+    read the original post first.
+    """
+    src = (job.source_url or "").strip()
+    if not src.lower().startswith(("http://", "https://")):
+        return ""
+    if src.rstrip("/") == (job.apply_url or "").strip().rstrip("/"):
+        return ""
+    return src
+
+
+def url_host(url: str) -> str:
+    host = (urlparse(url or "").hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def description_excerpt(text: str, max_len: int = 700) -> str:
+    clean = " ".join((text or "").split())
+    if len(clean) <= max_len:
+        return clean
+    return clean[:max_len].rsplit(" ", 1)[0].rstrip(" ,;:-") + "…"
+
+
 def _compact_company_summary(company: str, summary: str, max_len: int = 90) -> str:
     text = " ".join((summary or "").split()).strip()
     if not text:
@@ -165,6 +207,9 @@ def format_match_card_html(
     if job.recruiter_contact:
         lines.append(f"\n👤 {escape(job.recruiter_contact)}")
 
+    source = original_post_url(job)
+    if source:
+        lines.append(t(lang, "card_source", url=escape(source)))
     lines.append(f"🔗 {escape(apply_link)}")
     return "\n".join(lines)
 

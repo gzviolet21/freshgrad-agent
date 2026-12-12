@@ -1,4 +1,5 @@
 const ICONS = {
+  fileText: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>',
   pin: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>',
   wallet: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>',
   clock: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
@@ -60,6 +61,12 @@ const I18N = {
     bar_portal: "Portal",
     bar_apply: "Lamar",
     bar_email: "Email HR",
+    source_link: "Lihat postingan asli · {host}",
+    form_sheet_title: "Lamar lewat formulir",
+    form_sheet_desc: "Tombol Lamar membuka formulir (mis. Google Form) yang biasanya tidak menyebut posisinya. Cek dulu postingan aslinya supaya kamu tahu posisi dan syaratnya.",
+    form_sheet_excerpt: "Isi postingan",
+    form_open_post: "Lihat postingan asli",
+    form_open_form: "Buka formulir",
     btn_tailor: "Siapkan CV & Lamaran",
     btn_tailor_short: "Paket Lamaran",
     btn_save: "Simpan",
@@ -185,6 +192,12 @@ const I18N = {
     bar_portal: "Portal",
     bar_apply: "Apply",
     bar_email: "Email HR",
+    source_link: "View original post · {host}",
+    form_sheet_title: "Apply via form",
+    form_sheet_desc: "Apply opens a form (e.g. Google Form) that usually doesn't name the position. Check the original post first so you know the role and requirements.",
+    form_sheet_excerpt: "From the post",
+    form_open_post: "View original post",
+    form_open_form: "Open form",
     btn_tailor: "Prepare CV & Apply",
     btn_tailor_short: "Tailoring Kit",
     btn_save: "Save",
@@ -439,6 +452,45 @@ function applyLabel(url) {
   // One label for every web link (it used to flip between "Lamar" and "Portal" with no
   // explanation); only an email application reads differently.
   return String(url || "").startsWith("mailto:") ? tr("bar_email") : tr("bar_apply");
+}
+
+function sourceLinkHtml(job) {
+  if (!job.source_url) return "";
+  return `<a class="source-link" href="${esc(job.source_url)}" target="_blank" rel="noopener noreferrer">${ICONS.fileText}<span>${esc(tr("source_link", { host: job.source_host || "web" }))}</span></a>`;
+}
+
+function applyButtonHtml(job, cls) {
+  const label = esc(applyLabel(job.apply_target_url || job.apply_url));
+  if (job.apply_kind === "form") {
+    return `<button type="button" class="${cls}" data-form-apply="${job.id}">${ICONS.external}<span>${label}</span></button>`;
+  }
+  return `<a class="${cls}" href="${esc(job.apply_url)}" target="_blank" rel="noopener noreferrer">${ICONS.external}<span>${label}</span></a>`;
+}
+
+function openFormApplySheet(job) {
+  const excerpt = job.description_excerpt
+    ? `<h3 class="reasons-title">${esc(tr("form_sheet_excerpt"))}</h3><p class="form-excerpt">${esc(job.description_excerpt)}</p>`
+    : "";
+  openSheet(
+    tr("form_sheet_title"),
+    `<p class="empty-desc">${esc(tr("form_sheet_desc"))}</p>
+     <p class="form-job-title">${esc(job.title)} · ${esc(job.company)}</p>
+     ${excerpt}
+     <div class="action-grid" style="margin-top:12px">
+       ${job.source_url ? `<a class="btn btn-outline" href="${esc(job.source_url)}" target="_blank" rel="noopener noreferrer">${ICONS.fileText} ${esc(tr("form_open_post"))}</a>` : ""}
+       <a class="btn btn-primary" href="${esc(job.apply_url)}" target="_blank" rel="noopener noreferrer">${ICONS.external} ${esc(tr("form_open_form"))}</a>
+     </div>`
+  );
+}
+
+function bindFormApply(root, jobsById) {
+  root.querySelectorAll("[data-form-apply]").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const job = jobsById(Number(btn.dataset.formApply));
+      if (job) openFormApplySheet(job);
+    };
+  });
 }
 
 function workModeBadge(job) {
@@ -796,6 +848,7 @@ function renderLoker() {
               ${job.score_pct != null ? `<span class="match-badge">${esc(tr("match_pct", { pct: job.score_pct }))}</span>` : ""}
             </div>
             <div class="job-company"${job.company_summary ? ` title="${esc(job.company_summary)}"` : ""}>${esc(job.company)}</div>
+            ${sourceLinkHtml(job)}
           </div>
         </div>
 
@@ -815,10 +868,7 @@ function renderLoker() {
         <button type="button" class="btn btn-primary" id="btn-tailor">${ICONS.spark} ${esc(tr("btn_tailor"))}</button>
 
         <div class="secondary-bar">
-          <a class="btn-bar" href="${esc(job.apply_url)}" target="_blank" rel="noopener noreferrer">
-            ${ICONS.external}
-            <span>${esc(applyLabel(job.apply_target_url || job.apply_url))}</span>
-          </a>
+          ${applyButtonHtml(job, "btn-bar")}
           <button type="button" class="btn-bar ${isSaved ? "is-saved" : ""}" id="btn-save">
             ${isSaved ? ICONS.bookmarkFilled : ICONS.bookmark}
             <span>${esc(isSaved ? tr("btn_saved_done") : tr("btn_save"))}</span>
@@ -843,6 +893,7 @@ function renderLoker() {
   $("#ctx-loc-btn").onclick = () => setTab("profile");
   if ($("#ctx-ats-btn")) $("#ctx-ats-btn").onclick = () => setTab("profile");
   $("#btn-tailor").onclick = () => openTailoringSheet(job.id);
+  bindFormApply(root, () => job);
   $("#btn-save").onclick = () => completeSwipe(job, "save", true);
   $("#btn-skip").onclick = () => openSkipSheet(job.id);
   $("#btn-next").onclick = async () => {
@@ -1175,6 +1226,7 @@ function renderSaved() {
               <span class="status-badge ${esc(st)}">${esc(tr(`status_${st}`))}</span>
             </div>
             <div class="small-muted" style="margin-top:3px">${esc(job.company)} · ${esc(job.location)} · ${esc(mode.label)}</div>
+            ${sourceLinkHtml(job)}
           </div>
         </div>
         <div class="chip-group" style="margin:12px 0">
@@ -1183,7 +1235,7 @@ function renderSaved() {
           <button class="chip ${st === "interviewing" ? "selected" : ""}" data-status="interviewing" data-jid="${job.id}">${esc(tr("status_interviewing"))}</button>
         </div>
         <div class="action-grid" style="margin-top:0">
-          <a class="btn btn-outline" href="${esc(job.apply_url)}" target="_blank" rel="noopener noreferrer">${ICONS.external} ${esc(applyLabel(job.apply_target_url || job.apply_url))}</a>
+          ${applyButtonHtml(job, "btn btn-outline")}
           <button class="btn btn-primary" data-tailor-id="${job.id}">${ICONS.spark} ${esc(tr("btn_tailor_short"))}</button>
         </div>
       </div>`;
@@ -1196,6 +1248,7 @@ function renderSaved() {
       await loadSaved();
     };
   });
+  bindFormApply(root, (id) => state.savedItems.find((j) => j.id === id));
   root.querySelectorAll("[data-tailor-id]").forEach((btn) => {
     btn.onclick = () => openTailoringSheet(Number(btn.dataset.tailorId));
   });

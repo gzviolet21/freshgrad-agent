@@ -44,6 +44,10 @@ from app.deck_cache import DeckCache
 from app.ingestion.link_check import filter_dead_links
 from app.channels.base import (
     _compact_company_summary,
+    apply_kind,
+    description_excerpt,
+    original_post_url,
+    url_host,
     format_deadline,
     format_freshness_badge,
     format_posted_date,
@@ -310,6 +314,10 @@ def _serialize_job(
         "deadline_text": format_deadline(job.deadline_at, lang),
         "apply_url": apply_url,
         "apply_target_url": job.apply_url,
+        "apply_kind": apply_kind(job.apply_url),
+        "source_url": original_post_url(job),
+        "source_host": url_host(original_post_url(job)),
+        "description_excerpt": description_excerpt(job.description_text),
         "hr_email": hr_email,
         "fit_reasons": reasons or [],
         "score_pct": max(0, min(99, int(round(score * 100)))) if score is not None else None,

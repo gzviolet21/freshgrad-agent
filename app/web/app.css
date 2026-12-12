@@ -1412,3 +1412,35 @@ input, textarea, select {
   .swipe-card .reasons-list li:nth-child(n + 2) { display: none; }
   .meta-pills.meta-grid { margin: 8px 0; }
 }
+
+/* Original post link: forms (Google Form) rarely name the position */
+.source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  max-width: 100%;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+.source-link span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.source-link:hover span { text-decoration: underline; }
+.form-job-title {
+  font-weight: 700;
+  margin: 8px 0;
+}
+.form-excerpt {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  line-height: 1.5;
+  max-height: 40vh;
+  overflow-y: auto;
+  white-space: pre-line;
+  margin: 4px 0 0;
+}
