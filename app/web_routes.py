@@ -40,6 +40,7 @@ from app.ai.cv_docx import (
     build_tailored_cv_docx,
 )
 from app.ai.cv_pdf import build_tailored_cv_pdf
+from app.ingestion.link_check import filter_dead_links
 from app.channels.base import (
     _compact_company_summary,
     format_deadline,
@@ -572,7 +573,8 @@ def register_web_routes(
 
         candidates = db.list_unmatched_fresh_grad_jobs(user.id)
         # No locations picked yet: match Indonesia-wide + remote so the deck shows right after upload.
-        ranked = rank_jobs_for_user(with_preview_locations(user), cv_obj, candidates, ai, 1)
+        ranked = rank_jobs_for_user(with_preview_locations(user), cv_obj, candidates, ai, 4)
+        ranked = filter_dead_links(db, ranked, lambda r: r[0], enabled=cfg.verify_apply_links)[:1]
         if not ranked:
             resp = JSONResponse({"job": None, "message": t(lang, "caught_up")})
             _attach_cookie(resp, cookie_val, is_new)
@@ -622,7 +624,8 @@ def register_web_routes(
             if comp and title and (comp, title) in seen_role_keys:
                 continue
             candidates.append(j)
-        ranked = rank_jobs_for_user(with_preview_locations(user), cv_obj, candidates, ai, limit)
+        ranked = rank_jobs_for_user(with_preview_locations(user), cv_obj, candidates, ai, limit + 3)
+        ranked = filter_dead_links(db, ranked, lambda r: r[0], enabled=cfg.verify_apply_links)[:limit]
         if not ranked:
             resp = JSONResponse({"jobs": [], "message": t(lang, "caught_up")})
             _attach_cookie(resp, cookie_val, is_new)
