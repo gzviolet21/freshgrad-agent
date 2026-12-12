@@ -71,7 +71,10 @@ const I18N = {
     btn_pdf: "Download CV (.pdf)",
     btn_template_docx: "Download Template CV ATS (.docx)",
     caught_up_title: "Semua Loker Sudah Dicek",
-    caught_up_desc: "Belum ada loker baru yang cocok untuk preferensimu saat ini. Coba ubah filter di Profil, tanya Chat AI, atau reset feed.",
+    caught_up_desc: "Kamu sudah lihat semua loker yang cocok saat ini. Loker baru masuk tiap 2 jam. Sambil menunggu, coba ubah filter atau tampilkan lagi loker yang sudah dilewati.",
+    feed_error_title: "Loker gagal dimuat",
+    feed_error_desc: "Koneksi atau server lagi bermasalah. Coba lagi sebentar.",
+    btn_change_filters: "Ubah Filter",
     chat_welcome: "Halo! Aku ShareLok, asisten karier AI kamu. Tanya soal loker terakhir, minta review CV, atau cari loker spesifik (mis. \"cariin loker HR di Bandung atau Jogja\").",
     chat_input_label: "Tanya loker atau review CV",
     chat_placeholder: "Tanya loker atau review CV...",
@@ -193,7 +196,10 @@ const I18N = {
     btn_pdf: "Download CV (.pdf)",
     btn_template_docx: "Download ATS CV Template (.docx)",
     caught_up_title: "You're All Caught Up",
-    caught_up_desc: "No unseen matching roles right now. Try adjusting filters in Profile, asking AI Chat, or resetting your feed.",
+    caught_up_desc: "You've seen every matching job for now. New jobs arrive every 2 hours. Meanwhile, change your filters or bring back the jobs you skipped.",
+    feed_error_title: "Couldn't load jobs",
+    feed_error_desc: "The connection or server had a problem. Try again in a moment.",
+    btn_change_filters: "Change Filters",
     chat_welcome: "Hey! I'm ShareLok, your AI career agent. Ask about the latest job card, request a CV review, or search naturally (e.g. \"HR roles in Bandung or Jogja\").",
     chat_input_label: "Ask about jobs or CV",
     chat_placeholder: "Ask about jobs or CV...",
@@ -698,20 +704,22 @@ function renderLoker() {
   if (!job) {
     root.innerHTML = `
       ${contextBar}
-      <div class="card empty-card">
+      <div class="card empty-card" id="feed-end-card">
         <div class="empty-badge">${ICONS.briefcase}</div>
-        <h2 class="empty-title">${esc(tr("caught_up_title"))}</h2>
-        <p class="empty-desc">${esc(tr("caught_up_desc"))}</p>
+        <h2 class="empty-title">${esc(tr(state.feedError ? "feed_error_title" : "caught_up_title"))}</h2>
+        <p class="empty-desc">${esc(tr(state.feedError ? "feed_error_desc" : "caught_up_desc"))}</p>
         <div class="action-grid">
-          <button class="btn btn-soft" id="btn-to-profile">${esc(tr("nav_profile"))}</button>
+          <button class="btn btn-soft" id="btn-to-profile">${esc(tr("btn_change_filters"))}</button>
           <button class="btn btn-primary" id="btn-retry-match">${esc(tr("btn_next_full"))} ${ICONS.arrowRight}</button>
         </div>
+        ${state.feedError ? "" : `<button class="btn btn-outline btn-full" id="btn-empty-reset" style="margin-top:10px">${esc(tr("reset_btn"))}</button>`}
       </div>`;
     if (refineLoc) attachRefineLoc(root, refineLoc);
     $("#ctx-loc-btn").onclick = () => setTab("profile");
     if ($("#ctx-ats-btn")) $("#ctx-ats-btn").onclick = () => setTab("profile");
     $("#btn-to-profile").onclick = () => setTab("profile");
     $("#btn-retry-match").onclick = () => prefetchDeck(true);
+    if ($("#btn-empty-reset")) $("#btn-empty-reset").onclick = () => confirmResetFeed();
     return;
   }
 
@@ -1075,25 +1083,28 @@ function renderProfile() {
       if (!state.currentJob) await prefetchDeck(true);
     };
   }
-  $("#btn-reset-feed").onclick = () => {
-    openConfirmSheet({
-      title: tr("reset_confirm_title"),
-      desc: tr("reset_confirm_desc"),
-      confirmLabel: tr("reset_confirm_action"),
-      cancelLabel: tr("cancel_btn"),
-      onConfirm: async () => {
-        try {
-          const res = await api("/api/web/reset", { method: "POST" });
-          state.user = res.user;
-          resetDeckCache();
-          showToast(tr("reset_done", { n: res.cleared }));
-          renderAll();
-        } catch (err) {
-          showToast(err.message);
-        }
-      },
-    });
-  };
+  $("#btn-reset-feed").onclick = () => confirmResetFeed();
+}
+
+function confirmResetFeed() {
+  openConfirmSheet({
+    title: tr("reset_confirm_title"),
+    desc: tr("reset_confirm_desc"),
+    confirmLabel: tr("reset_confirm_action"),
+    cancelLabel: tr("cancel_btn"),
+    onConfirm: async () => {
+      try {
+        const res = await api("/api/web/reset", { method: "POST" });
+        state.user = res.user;
+        resetDeckCache();
+        showToast(tr("reset_done", { n: res.cleared }));
+        renderAll();
+        if (state.tab === "loker") prefetchDeck(true);
+      } catch (err) {
+        showToast(err.message);
+      }
+    },
+  });
 }
 
 function renderSaved() {
@@ -1190,9 +1201,23 @@ function resetDeckCache() {
 }
 
 async function prefetchDeck(replaceCurrent = false) {
-  if (state.prefetching) return;
   if (!state.cv) return;
+  if (state.prefetching) {
+    // A background prefetch is already running. Returning here used to leave a flown-out
+    // card on screen (blank feed) when the deck ran dry mid-request: wait for it instead,
+    // then fetch again only if there is still nothing to show.
+    if (replaceCurrent || !state.currentJob) {
+      state.loadingMatch = true;
+      renderLoker();
+    }
+    await state.prefetchPromise;
+    if (state.currentJob) return;
+    return prefetchDeck(true);
+  }
   state.prefetching = true;
+  state.feedError = null;
+  let release;
+  state.prefetchPromise = new Promise((resolve) => (release = resolve));
   if (replaceCurrent || !state.currentJob) {
     state.loadingMatch = true;
     renderLoker();
@@ -1229,10 +1254,17 @@ async function prefetchDeck(replaceCurrent = false) {
       });
     }
   } catch (err) {
+    state.feedError = err.message || "error";
     showToast(err.message);
   } finally {
+    // The deck may have emptied while this request was in flight: promote the queue.
+    if (!state.currentJob && state.jobQueue?.length) {
+      state.currentJob = state.jobQueue.shift();
+      state.cardEnter = true;
+    }
     state.prefetching = false;
     state.loadingMatch = false;
+    release();
     renderAll();
   }
 }
@@ -1278,6 +1310,9 @@ async function advanceDeck(job, _mode) {
     if (state.jobQueue.length <= 2) prefetchDeck(false);
     return;
   }
+  state.currentJob = null;
+  state.loadingMatch = true;
+  renderLoker();
   await prefetchDeck(true);
 }
 
