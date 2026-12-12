@@ -203,3 +203,61 @@ def test_both_reasons_show_in_full_and_skip_is_neutral() -> None:
     assert ".swipe-card .reason-text {" not in CSS
     assert "reasons-list li:nth-child(n + 2) { display: none; }" not in CSS
     assert ".btn-bar.is-skip { color: var(--text);" in CSS and "is-skip { color: var(--danger)" not in CSS
+
+
+# ── #4 follow-up: the Tempo Scan row already stored with the division page ──
+
+TEMPO_INFO = "https://www.temposcangroup.com/id/info-perusahaan/divisi-distribusi"
+TEMPO_JOB = "https://www.temposcangroup.com/id/karir/marketing-administration-staff"
+
+
+def test_company_info_pages_are_never_apply_links() -> None:
+    from app.ingestion.apply_backfill import is_weak_apply_link
+    from app.ingestion.apply_links import classify_apply_url
+
+    body = f'<p>Silahkan kunjungi <a href="{TEMPO_INFO}">di sini</a> untuk melamar.</p>'
+    assert find_direct_apply(body, page_url="https://www.disnakerja.com/x/", company="PT Tempo Scan Pacific Tbk") is None
+    assert classify_apply_url(TEMPO_INFO, "PT Tempo Scan Pacific Tbk") is None
+    assert classify_apply_url(TEMPO_JOB, "PT Tempo Scan Pacific Tbk") == "careers"
+    job = _job("Marketing Administration Staff").model_copy(update={"company": "PT Tempo Scan Pacific Tbk"})
+    assert is_weak_apply_link(TEMPO_INFO, job) and not is_weak_apply_link(TEMPO_JOB, job)
+
+
+def test_rows_resolved_under_old_rules_are_fixed_by_the_apply_button(tmp_path) -> None:
+    import asyncio
+
+    from tests.test_apply_links import _disnakerja_site
+    from app.ingestion.apply_backfill import backfill_direct_apply_links
+
+    D = "https://www.disnakerja.com"
+    slug = "pt-tempo-scan-pacific-tbk"
+    db = Database(str(tmp_path / "w.db"))
+    job, _ = db.upsert_job(Job(external_id="501", source="disnakerja:id", title="Marketing Administration Staff",
+                               company="PT Tempo Scan Pacific Tbk", location="Jakarta", country="Indonesia",
+                               min_yoe=0, max_yoe=2, apply_url=TEMPO_INFO, source_url=f"{D}/{slug}/"))
+    db.set_job_apply_link(job.id, apply_url=TEMPO_INFO, source_url=f"{D}/{slug}/")
+    with db._conn() as conn:  # stamped by the old backfill
+        conn.execute("UPDATE jobs SET apply_checked_at = '2026-12-10T08:00:00+00:00' WHERE id = ?", (job.id,))
+
+    site = _disnakerja_site({
+        "501": {"slug": slug, "body": f'<p>Silahkan kunjungi <a href="{TEMPO_INFO}">PT Tempo Scan</a></p>',
+                "buttons": [("Apply | QC Staff", "https://www.temposcangroup.com/id/karir/qc-staff"),
+                            ("Apply | Marketing Administration Staff", TEMPO_JOB)]},
+    })
+    counts = asyncio.run(backfill_direct_apply_links(db, delay=0, transport=site))
+    assert counts == {"apply_button": 1}
+    fixed = db.get_job(job.id)
+    assert fixed.apply_url == TEMPO_JOB and fixed.source_url == f"{D}/{slug}/"
+    # Done once: the row is stamped now and isn't fetched again.
+    site.calls.clear()
+    asyncio.run(backfill_direct_apply_links(db, delay=0, transport=site))
+    assert site.calls == []
+
+
+def test_weak_link_rules_leave_button_targets_alone() -> None:
+    from app.ingestion.apply_backfill import is_weak_apply_link
+
+    job = _job("MT").model_copy(update={"company": "Merauke Sugar Group"})
+    assert not is_weak_apply_link("https://mnmsugar.sg.larksuite.com/share/base/form/shr1", job)
+    assert is_weak_apply_link("https://www.temposcangroup.com/id/", job.model_copy(update={"company": "PT Tempo Scan"}))
+    assert not is_weak_apply_link("mailto:hr@x.co.id", job)

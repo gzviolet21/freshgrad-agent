@@ -958,6 +958,25 @@ class Database:
             ).fetchall()
         return [self._row_to_job(r) for r in rows]
 
+    def list_promoter_jobs_checked_before(
+        self, host_needles: tuple[str, ...], before_iso: str, limit: int = 600
+    ) -> list[Job]:
+        """Promoter-sourced jobs whose apply link was resolved before ``before_iso`` and is
+        no longer the promoter post (a link picked under older rules), newest first."""
+        if not host_needles:
+            return []
+        likes = [f"%{h}%" for h in host_needles]
+        from_post = " OR ".join("source_url LIKE ?" for _ in likes)
+        on_post = " AND ".join("apply_url NOT LIKE ?" for _ in likes)
+        with self._conn() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM jobs WHERE apply_checked_at IS NOT NULL AND apply_checked_at < ? "
+                f"AND ({from_post}) AND {on_post} AND apply_url NOT LIKE 'mailto:%' "
+                f"ORDER BY id DESC LIMIT ?",
+                (before_iso, *likes, *likes, int(limit)),
+            ).fetchall()
+        return [self._row_to_job(r) for r in rows]
+
     def set_job_apply_link(
         self,
         job_id: int,

@@ -87,6 +87,14 @@ _COMPANY_NOISE = {
 }
 
 MIN_SCORE = 30
+# Pages on the employer's site that describe the company, never a vacancy
+# ("/id/info-perusahaan/divisi-distribusi", "/about-us", "/produk/...").
+_INFO_PATH_RE = re.compile(
+    r"(?:^|[/_-])(?:info-perusahaan|tentang(?:-kami)?|about(?:-us)?|profil(?:e)?|company(?:-info|-profile)?|"
+    r"our-company|sejarah|history|divisi|division|bisnis|business|produk|products?|brands?|news|berita|"
+    r"investor|hubungi|kontak|contact|visi|misi|csr|sustainability)(?:$|[/_.-])",
+    re.I,
+)
 # A link to the employer's own site that isn't a careers page only counts when the post
 # says to apply there (link text "daftar di sini" or a "Cara Melamar" lead-in).
 MIN_COMPANY_SCORE = 40
@@ -163,9 +171,18 @@ def _classify(url: str, page_host: str, tokens: list[str]) -> Optional[tuple[str
         return "board", 30
     if _CAREER_RE.search(host) or _CAREER_RE.search(path):
         return "careers", 45 if company_hit or _CAREER_RE.search(host) else 35
+    if _INFO_PATH_RE.search(path):
+        return None  # a company profile / division page, not where you apply
     if company_hit:
         return "company", 30
     return "company", 10
+
+
+def classify_apply_url(url: str, company: str = "") -> Optional[str]:
+    """Kind of an apply link ("ats", "form", "board", "careers", "company"), or None when
+    it can't be an apply page."""
+    base = _classify(_normalize_url(url), "", company_tokens(company))
+    return base[0] if base else None
 
 
 def find_direct_apply(body_html: str, *, page_url: str = "", company: str = "") -> Optional[ApplyLink]:
@@ -305,6 +322,7 @@ __all__ = [
     "MIN_SCORE",
     "PROMOTER_HOSTS",
     "company_tokens",
+    "classify_apply_url",
     "find_direct_apply",
     "is_promoter_url",
 ]
