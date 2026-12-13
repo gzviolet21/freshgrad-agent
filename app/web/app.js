@@ -1098,7 +1098,7 @@ function renderProfile() {
   root.querySelectorAll("[data-role]").forEach((btn) => {
     btn.onclick = async () => {
       const role = btn.dataset.role;
-      let cur = [...(cv.inferred_roles || [])];
+      let cur = [...((state.cv?.inferred_roles) || [])];
       const idx = cur.findIndex((x) => x.toLowerCase() === role.toLowerCase());
       if (idx >= 0) {
         if (cur.length <= 1) return showToast("Minimal pilih 1 posisi.");
@@ -1114,7 +1114,7 @@ function renderProfile() {
     $("#btn-add-role").onclick = async () => {
       const val = $("#custom-role-input").value.trim();
       if (!val) return;
-      const cur = [...new Set([...(cv.inferred_roles || []), val])].slice(0, 5);
+      const cur = [...new Set([...((state.cv?.inferred_roles) || []), val])].slice(0, 5);
       resetDeckCache();
       await updatePrefs({ inferred_roles: cur });
     };
@@ -1122,7 +1122,7 @@ function renderProfile() {
   root.querySelectorAll("[data-pref-loc]").forEach((btn) => {
     btn.onclick = async () => {
       const loc = btn.dataset.prefLoc;
-      const cur = new Set(u.target_locations || []);
+      const cur = new Set(state.user?.target_locations || []);
       if (cur.has(loc)) {
         if (cur.size <= 1) return showToast("Minimal pilih 1 lokasi.");
         cur.delete(loc);
@@ -1136,7 +1136,7 @@ function renderProfile() {
   root.querySelectorAll("[data-pref-ind]").forEach((btn) => {
     btn.onclick = async () => {
       const ind = btn.dataset.prefInd;
-      const cur = new Set(u.preferred_industries || []);
+      const cur = new Set(state.user?.preferred_industries || []);
       if (cur.has(ind)) cur.delete(ind);
       else cur.add(ind);
       resetDeckCache();
@@ -1151,11 +1151,12 @@ function renderProfile() {
   });
   $("#btn-toggle-sal-only").onclick = async () => {
     resetDeckCache();
-    await updatePrefs({ salary_only: !salaryOnly });
+    await updatePrefs({ salary_only: !state.user?.salary_only });
   };
   $("#btn-toggle-nosales").onclick = async () => {
-    const cur = new Set((u.negative_keywords || []).map((x) => x.toLowerCase()));
-    if (hasSalesBlock) {
+    const cur = new Set((state.user?.negative_keywords || []).map((x) => x.toLowerCase()));
+    const salesOn = [...cur].some((k) => k.includes("sales"));
+    if (salesOn) {
       SALES_KW.forEach((k) => cur.delete(k));
     } else {
       SALES_KW.forEach((k) => cur.add(k));
@@ -1171,7 +1172,7 @@ function renderProfile() {
       .map((x) => x.trim().toLowerCase())
       .filter((x) => x.length >= 2);
     if (!additions.length) return;
-    const cur = [...(u.negative_keywords || [])];
+    const cur = [...(state.user?.negative_keywords || [])];
     const seen = new Set(cur.map((k) => k.toLowerCase()));
     additions.forEach((kw) => {
       if (!seen.has(kw)) {
@@ -1186,7 +1187,7 @@ function renderProfile() {
   root.querySelectorAll("[data-rm-kw]").forEach((btn) => {
     btn.onclick = async () => {
       const target = btn.dataset.rmKw.toLowerCase();
-      const next = (u.negative_keywords || []).filter((k) => k.toLowerCase() !== target);
+      const next = (state.user?.negative_keywords || []).filter((k) => k.toLowerCase() !== target);
       resetDeckCache();
       await updatePrefs({ negative_keywords: next });
     };
@@ -1606,19 +1607,84 @@ async function uploadCvFile(file) {
   }
 }
 
-async function updatePrefs(patch) {
-  try {
-    const res = await api("/api/web/preferences", {
-      method: "PATCH",
-      body: JSON.stringify(patch),
+// Preference taps update the screen at once, then save in the background.
+// One save is in flight at a time; taps made meanwhile are merged into the next save,
+// so a quick second tap can't be overwritten by the first tap's reply.
+let prefsInFlight = null;
+let prefsPending = null;
+let prefsWaiters = [];
+let prefsConfirmed = null;
+
+function applyPrefsLocally(patch) {
+  const { inferred_roles: roles, ...userPatch } = patch;
+  state.user = { ...(state.user || {}), ...userPatch };
+  if (roles && state.cv) {
+    const options = [...(state.cv.role_options || [])];
+    roles.forEach((r) => {
+      if (!options.some((o) => o.toLowerCase() === r.toLowerCase())) options.push(r);
     });
-    state.user = res.user;
-    state.cv = res.cv;
-    state.atsScore = res.ats_score;
-    renderAll();
-  } catch (err) {
-    showToast(err.message);
+    state.cv = { ...state.cv, inferred_roles: roles, role_options: options.slice(0, 6) };
   }
+}
+
+function focusKeyOf(el) {
+  if (!(el instanceof HTMLElement)) return null;
+  for (const attr of ["data-pref-loc", "data-pref-ind", "data-pref-sal", "data-role", "data-rm-kw"]) {
+    if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
+  }
+  return el.id ? `#${CSS.escape(el.id)}` : null;
+}
+
+function rerenderKeepingFocus() {
+  const key = focusKeyOf(document.activeElement);
+  renderAll();
+  if (key) document.querySelector(key)?.focus({ preventScroll: true });
+}
+
+function updatePrefs(patch) {
+  if (!prefsInFlight && !prefsPending) {
+    prefsConfirmed = { user: state.user, cv: state.cv, atsScore: state.atsScore };
+  }
+  applyPrefsLocally(patch);
+  rerenderKeepingFocus();
+  prefsPending = { ...(prefsPending || {}), ...patch };
+  const done = new Promise((resolve) => prefsWaiters.push(resolve));
+  if (!prefsInFlight) prefsInFlight = flushPrefs();
+  return done;
+}
+
+async function flushPrefs() {
+  while (prefsPending) {
+    const body = prefsPending;
+    const waiters = prefsWaiters;
+    prefsPending = null;
+    prefsWaiters = [];
+    try {
+      const res = await api("/api/web/preferences", { method: "PATCH", body: JSON.stringify(body) });
+      prefsConfirmed = { user: res.user, cv: res.cv, atsScore: res.ats_score };
+      if (!prefsPending) {
+        // Nothing newer queued: the server's copy is the truth.
+        state.user = res.user;
+        state.cv = res.cv;
+        state.atsScore = res.ats_score;
+        rerenderKeepingFocus();
+      }
+    } catch (err) {
+      // Drop this save and anything queued behind it, and show the last saved state again.
+      prefsPending = null;
+      waiters.push(...prefsWaiters);
+      prefsWaiters = [];
+      if (prefsConfirmed) {
+        state.user = prefsConfirmed.user;
+        state.cv = prefsConfirmed.cv;
+        state.atsScore = prefsConfirmed.atsScore;
+        rerenderKeepingFocus();
+      }
+      showToast(err.message);
+    }
+    waiters.forEach((resolve) => resolve());
+  }
+  prefsInFlight = null;
 }
 
 async function loadSaved() {
