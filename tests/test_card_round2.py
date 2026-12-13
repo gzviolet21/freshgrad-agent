@@ -134,7 +134,7 @@ class _Judge:
     def __init__(self, reasons: list[str], score: int = 78) -> None:
         self.reasons, self.score = reasons, score
 
-    def generate_json(self, prompt, schema_cls):
+    def generate_json(self, prompt, schema_cls, **_kwargs):
         assert schema_cls is _JudgeOutput
         assert "Never describe the company" in prompt
         return _JudgeOutput(verdicts=[_JudgeVerdict(job_index=1, score=self.score, is_good_fit=True, fit_reasons=self.reasons)])

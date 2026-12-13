@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import logging
 import re
+import time
 import zipfile
 from pathlib import Path
 from typing import Optional
@@ -878,21 +879,41 @@ def _embed_cv(structured: StructuredCV, ai: AIClient) -> list[float]:
 embed_cv = _embed_cv
 
 
+def _cv_call_opts(ai: AIClient, *, multimodal: bool = False) -> dict[str, object]:
+    settings = getattr(ai, "settings", None)
+    level = str(getattr(settings, "gemini_cv_thinking_level", "") or "").strip().lower() or None
+    timeout = float(getattr(settings, "gemini_cv_timeout_seconds", 0) or 0) or None
+    if timeout and multimodal:
+        timeout *= 1.5  # the model reads the whole file itself
+    return {"thinking_level": level, "timeout_s": timeout}
+
+
 def parse_cv(raw_text: str, ai: AIClient, *, source: str = "text") -> tuple[StructuredCV, list[float]]:
     """Parse raw CV text into structured JSON + embedding vector (Gemini, else offline heuristic)."""
     heuristic = _heuristic_parse_cv(raw_text)
-    structured = ai.generate_json(_gemini_text_prompt(raw_text), StructuredCV)
+    t0 = time.perf_counter()
+    structured = ai.generate_json(_gemini_text_prompt(raw_text), StructuredCV, **_cv_call_opts(ai))
+    t_gen = time.perf_counter() - t0
     if structured is None or (not structured.skills and not structured.inferred_roles):
         structured = _finalize(heuristic, raw_text, f"{source}:heuristic", heuristic)
     else:
         structured = _finalize(structured, raw_text, f"{source}:gemini", heuristic)
-    return structured, _embed_cv(structured, ai)
+    t0 = time.perf_counter()
+    embedding = _embed_cv(structured, ai)
+    logger.info("CV parse (%s): %d chars, structure %.1fs, embed %.1fs",
+                structured.parse_method, len(raw_text), t_gen, time.perf_counter() - t0)
+    return structured, embedding
 
 
 def _parse_multimodal(data: bytes, mime_type: str, ai: AIClient, source: str) -> Optional[tuple[str, StructuredCV]]:
     if not ai.is_live:
         return None
-    result = ai.generate_json_from_file(_gemini_file_prompt(), data, mime_type, _MultimodalCV)
+    t0 = time.perf_counter()
+    result = ai.generate_json_from_file(
+        _gemini_file_prompt(), data, mime_type, _MultimodalCV, **_cv_call_opts(ai, multimodal=True)
+    )
+    logger.info("CV multimodal read (%s, %d bytes): %.1fs, %s",
+                mime_type, len(data), time.perf_counter() - t0, "ok" if result is not None else "no result")
     if result is None:
         return None
     raw_text = _normalize_text(result.raw_text or "")

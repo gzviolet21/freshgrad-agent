@@ -271,7 +271,7 @@ def test_tailor_cv_and_dm_caches_per_ai_client_and_prompt_bans_invention() -> No
         def __init__(self) -> None:
             self.prompts: list[str] = []
 
-        def generate_json(self, prompt: str, _schema) -> TailoringResult:
+        def generate_json(self, prompt: str, _schema, **_kwargs) -> TailoringResult:
             self.prompts.append(prompt)
             return TailoringResult(
                 ats_keywords=["SPC", "SAP"],

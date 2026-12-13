@@ -402,7 +402,7 @@ class _FakeJudgeAI:
     def __init__(self) -> None:
         self.prompts: list[str] = []
 
-    def generate_json(self, prompt, schema_cls):
+    def generate_json(self, prompt, schema_cls, **_kwargs):
         self.prompts.append(prompt)
         verdicts = []
         for line in prompt.splitlines():

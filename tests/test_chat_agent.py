@@ -159,7 +159,7 @@ def test_decide_chat_turn_uses_live_gemini_when_available(tmp_path) -> None:
     class _LiveAI:
         is_live = True
 
-        def generate_json(self, prompt: str, schema_cls):
+        def generate_json(self, prompt: str, schema_cls, **_kwargs):
             assert "PT Soloraya Textile" in prompt
             assert "USER MESSAGE: ini WFO?" in prompt
             return ChatTurnDecision(intent="job_qa", reply_text="Kerja WFO di Surakarta, syarat minimal IPK 3.20.")
