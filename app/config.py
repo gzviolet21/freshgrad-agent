@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     gemini_fast_model: str = "gemini-3.5-flash-lite"
     gemini_embed_model: str = "gemini-embedding-001"
     gemini_embed_dim: int = 768
+    # CV reading is plain extraction, so the model doesn't need to "think" first; thinking
+    # added seconds to every upload. "" leaves the model's default. Values: minimal/low/medium/high.
+    gemini_cv_thinking_level: str = "minimal"
+    # Past this, CV reading gives up on Gemini and uses the offline parser instead of hanging.
+    gemini_cv_timeout_seconds: float = 20.0
     # Web UI AI-backed requests per UTC day (all web users together); persists across deploys.
     max_daily_ai_calls: int = 2500
     # Hard cap on Gemini generation calls per UTC day across web, Telegram, WhatsApp and chat.

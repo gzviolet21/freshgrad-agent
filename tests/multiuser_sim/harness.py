@@ -63,10 +63,10 @@ class ScriptedVisionAI(AIClient):
     def is_live(self) -> bool:  # type: ignore[override]
         return True
 
-    def generate_json(self, prompt, schema_cls):  # type: ignore[override]
+    def generate_json(self, prompt, schema_cls, **_kwargs):  # type: ignore[override]
         return None  # text path: heuristic, same as offline
 
-    def generate_json_from_file(self, prompt, data, mime_type, schema_cls):  # type: ignore[override]
+    def generate_json_from_file(self, prompt, data, mime_type, schema_cls, **_kwargs):  # type: ignore[override]
         self.file_calls += 1
         if self._latency:
             time.sleep(self._rng.uniform(0, self._latency))

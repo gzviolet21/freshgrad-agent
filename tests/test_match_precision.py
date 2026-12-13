@@ -328,7 +328,7 @@ class _FakeJudgeAI:
         self.prompts: list[str] = []
         self.schemas: list[type] = []
 
-    def generate_json(self, prompt, schema_cls):
+    def generate_json(self, prompt, schema_cls, **_kwargs):
         self.prompts.append(prompt)
         self.schemas.append(schema_cls)
         return self.verdict_fn(prompt)

@@ -87,7 +87,7 @@ class _RecordingAI:
     def __init__(self) -> None:
         self.prompts: list[str] = []
 
-    def generate_json(self, prompt, schema_cls):
+    def generate_json(self, prompt, schema_cls, **_kwargs):
         self.prompts.append(prompt)
         return None
 
@@ -97,7 +97,7 @@ class _CannedAI(_RecordingAI):
         super().__init__()
         self.result = result
 
-    def generate_json(self, prompt, schema_cls):
+    def generate_json(self, prompt, schema_cls, **_kwargs):
         self.prompts.append(prompt)
         return self.result
 

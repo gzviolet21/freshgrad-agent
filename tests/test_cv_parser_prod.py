@@ -62,11 +62,11 @@ class FakeAI(AIClient):
     def is_live(self) -> bool:  # type: ignore[override]
         return self._live
 
-    def generate_json(self, prompt, schema_cls):  # type: ignore[override]
+    def generate_json(self, prompt, schema_cls, **_kwargs):  # type: ignore[override]
         self.text_prompts.append(prompt)
         return self.text_result if self._live else None
 
-    def generate_json_from_file(self, prompt, data, mime_type, schema_cls):  # type: ignore[override]
+    def generate_json_from_file(self, prompt, data, mime_type, schema_cls, **_kwargs):  # type: ignore[override]
         self.file_calls.append((prompt, mime_type, len(data)))
         if not self._live or self.file_result is None:
             return None
