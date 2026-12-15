@@ -26,6 +26,7 @@ import logging
 import re
 from urllib.parse import urlparse
 from collections import Counter
+from datetime import datetime, timezone
 from typing import Optional
 
 import httpx
@@ -56,6 +57,11 @@ MAX_BUTTONS = 4
 # Links resolved before this time could be a plain company page picked from the post
 # body ("Divisi Distribusi"); those rows are resolved once more with the current rules.
 WEAK_LINK_RECHECK_BEFORE = "2026-12-12T13:00:00+00:00"
+# Until 2026-12-15 a resolved Google Form (docs.google.com/forms) tied with the promoter
+# post in ``apply_url_score``, so the next ingest of the post put the post back while the
+# row stayed checked (Agrinas "Staf Human Capital": Lamar opened Disnakerja). Rows still on
+# the post that were checked before this task first ran are resolved once more.
+REVERTED_RECHECK_TASK = "apply_recheck_reverted_forms_v1"
 
 
 def is_weak_apply_link(url: str, job: Job) -> bool:
@@ -70,6 +76,15 @@ def is_weak_apply_link(url: str, job: Job) -> bool:
         return True
     path = (urlparse(u).path or "/").rstrip("/").lower()
     return kind == "company" and path in ("", "/id", "/en", "/home", "/index.html", "/index.php")
+
+
+def _reverted_recheck_anchor(db: Database) -> str:
+    """ISO time of the first run with the one-time recheck (stored, so it never moves)."""
+    anchor = db.get_task_last_run(REVERTED_RECHECK_TASK)
+    if anchor is None:
+        anchor = datetime.now(timezone.utc)
+        db.mark_task_run(REVERTED_RECHECK_TASK, anchor)
+    return anchor.astimezone(timezone.utc).isoformat()
 
 
 class _Retry(Exception):
@@ -204,6 +219,10 @@ async def backfill_direct_apply_links(
 ) -> dict[str, int]:
     """Resolve up to ``limit`` unchecked promoter jobs. Returns counts by outcome."""
     jobs = db.list_unchecked_promoter_jobs(PROMOTER_URL_NEEDLES, limit=limit)
+    if len(jobs) < limit:
+        jobs += db.list_promoter_jobs_on_post_checked_before(
+            PROMOTER_URL_NEEDLES, _reverted_recheck_anchor(db), limit=limit - len(jobs)
+        )
     if len(jobs) < limit:
         jobs += [
             j for j in db.list_promoter_jobs_checked_before(PROMOTER_URL_NEEDLES, WEAK_LINK_RECHECK_BEFORE, limit=limit * 4)

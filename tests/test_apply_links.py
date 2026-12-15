@@ -420,3 +420,87 @@ def test_backfill_follows_lokerbumn_domain_redirect(tmp_path):
     counts = asyncio.run(backfill_direct_apply_links(db, delay=0, transport=httpx.MockTransport(handler)))
     assert counts == {"direct": 1}
     assert db.get_job_by_short_code(job.short_code).apply_url == "https://recruitment.pertamina-ptc.com/guest/joblist"
+
+
+# ── Google Form links survive re-ingest (Agrinas "Staf Human Capital", 2026-12-15) ──
+
+from app.ingestion.apply_backfill import REVERTED_RECHECK_TASK  # noqa: E402
+from app.ingestion.id_portals import wp_post_to_jobs  # noqa: E402
+
+AGRINAS_SLUG = "pt-agrinas-pangan-nusantara-persero"
+AGRINAS_POST = f"https://www.disnakerja.com/{AGRINAS_SLUG}/"
+AGRINAS_FORM = "https://docs.google.com/forms/d/e/1FAIpQLSdAm41m8gS7DWYwiKhaKk-lQRGFi89qcVM5b8MHLg351Lp6zQ/viewform"
+# Body shape from /wp-json/wp/v2/posts/10337 (2026-12-15): no apply link in the text, the
+# Google Form is only behind the APPLY NOW button ({post}/download/?link=1).
+_AGRINAS_SECTION = (
+    "<p>Penempatan: Kantor Pusat – Jakarta</p><p>Kualifikasi:</p><ul>"
+    "<li>Pendidikan minimal S1 Manajemen, Psikologi, Administrasi, atau bidang terkait.</li>"
+    "<li>Memiliki pengalaman minimal 1–2 tahun di bidang Human Capital atau Human Resources.</li></ul>"
+)
+AGRINAS_BODY = (
+    "<p>PT Agrinas Pangan Nusantara (Persero) adalah Badan Usaha Milik Negara (BUMN) di sektor pangan.</p><hr />"
+    f"<p><strong>1. STAF HUMAN CAPITAL (HC)</strong></p>{_AGRINAS_SECTION}"
+    f"<p><strong>2. STAF ADMIN PAYROLL</strong></p>{_AGRINAS_SECTION}"
+    "<p>⚠️ Rekrutmen PT Agrinas Pangan Nusantara (Persero) tidak dipungut biaya apapun!</p>"
+    '<p>INFO LOWONGAN LAINNYA, DAPAT DITEMUKAN DI: <a href="https://www.whatsapp.com/channel/0029VaEkEtmATRSfi8Cund3W">T.ME/DISNAKERJA</a></p>'
+)
+
+
+def _agrinas_post() -> dict:
+    return {
+        "id": 10337, "link": AGRINAS_POST, "date_gmt": "2026-12-12T11:55:20",
+        "title": {"rendered": "PT Agrinas Pangan Nusantara (Persero)"},
+        "content": {"rendered": AGRINAS_BODY}, "categories": [12],
+    }
+
+
+def test_google_form_ranks_as_direct_not_aggregator():
+    assert apply_url_score(AGRINAS_FORM) == 3
+    assert apply_url_score("https://forms.gle/abc") == 3
+    assert apply_url_score("https://docs.google.com/document/d/x") == 1
+    assert apply_url_score("https://www.google.com/search?q=lowongan") == 1
+
+
+def test_resolved_google_form_survives_reingest_of_the_post(tmp_path):
+    db = Database(tmp_path / "agrinas.db")
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    jobs = wp_post_to_jobs(_agrinas_post(), source="disnakerja:id", now=now)
+    assert [j.title for j in jobs][:1] == ["STAF HUMAN CAPITAL (HC)"]
+    db.upsert_jobs_batch(jobs)
+
+    site = _disnakerja_site({"10337": {"slug": AGRINAS_SLUG, "body": AGRINAS_BODY,
+                                        "buttons": [("Apply via Google Form", AGRINAS_FORM)]}})
+    counts = asyncio.run(backfill_direct_apply_links(db, delay=0, transport=site))
+    assert counts["apply_button"] == len(jobs)
+    hc = db.get_job_by_short_code(db.upsert_job(jobs[0])[0].short_code)  # next ingest of the same post
+    assert hc.apply_url == AGRINAS_FORM
+    assert hc.source_url == AGRINAS_POST
+
+    db.upsert_jobs_batch(wp_post_to_jobs(_agrinas_post(), source="disnakerja:id", now=now))
+    assert db.get_job_by_short_code(hc.short_code).apply_url == AGRINAS_FORM
+
+
+def test_rows_reverted_to_the_post_are_resolved_once_more(tmp_path):
+    db = Database(tmp_path / "reverted.db")
+    job, _ = db.upsert_job(_job(external_id="10337-2", title="STAF HUMAN CAPITAL (HC)",
+                                company="PT Agrinas Pangan Nusantara (Persero)",
+                                apply_url=AGRINAS_POST, source_url=AGRINAS_POST))
+    # Production state: checked earlier, Lamar still opens the post.
+    with sqlite3.connect(tmp_path / "reverted.db") as conn:
+        conn.execute("UPDATE jobs SET apply_checked_at = '2026-12-13T10:00:00+00:00' WHERE id = ?", (job.id,))
+    site = _disnakerja_site({"10337": {"slug": AGRINAS_SLUG, "body": AGRINAS_BODY,
+                                        "buttons": [("Apply via Google Form", AGRINAS_FORM)]}})
+    assert asyncio.run(backfill_direct_apply_links(db, delay=0, transport=site)) == {"apply_button": 1}
+    assert db.get_job_by_short_code(job.short_code).apply_url == AGRINAS_FORM
+    assert db.get_task_last_run(REVERTED_RECHECK_TASK) is not None
+
+    # A post that really has no button is rechecked once, not on every run.
+    bare, _ = db.upsert_job(_job(external_id="3", company="PT Tanpa Link", apply_url=f"https://www.disnakerja.com/pt-tanpa-link/",
+                                 source_url="https://www.disnakerja.com/pt-tanpa-link/"))
+    with sqlite3.connect(tmp_path / "reverted.db") as conn:
+        conn.execute("UPDATE jobs SET apply_checked_at = '2026-12-13T10:00:00+00:00' WHERE id = ?", (bare.id,))
+    site = _disnakerja_site({"3": {"slug": "pt-tanpa-link", "body": "<p>Lowongan tanpa info lamaran.</p>"}})
+    assert asyncio.run(backfill_direct_apply_links(db, delay=0, transport=site)) == {"aggregator": 1}
+    site.calls.clear()
+    assert asyncio.run(backfill_direct_apply_links(db, delay=0, transport=site)) == {}
+    assert site.calls == []
