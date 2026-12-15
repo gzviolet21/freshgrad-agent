@@ -119,3 +119,49 @@ def test_karirhub_uses_shared_parser():
     from app.ingestion import karirhub
 
     assert karirhub.required_yoe_from_text is required_yoe_from_text
+
+
+# Phrasings that slipped through before (a Chandra Asri supply chain post asking for
+# 5 years reached fresh grads): curly apostrophes, bracketed numbers, "YoE" shorthand,
+# no experience word at all, and long noun phrases before "experience".
+MISSED_BEFORE = [
+    ("Minimum 5 years’ experience in supply chain.", 5),
+    ("5+ years’ experience in procurement.", 5),
+    ("Min. 5 (five) years experience in logistics.", 5),
+    ("Minimum of five (5) years of experience.", 5),
+    ("Minimal 5 (lima) tahun pengalaman di supply chain.", 5),
+    ("At least 5 years in supply chain or procurement.", 5),
+    ("Minimum 5 years working in a petrochemical plant.", 5),
+    ("Minimum 5 years as Supply Chain Planner.", 5),
+    ("5 YoE in demand planning.", 5),
+    ("5yoe", 5),
+    ("Experienced minimum 5 years in supply chain.", 5),
+    ("Have 5 years exposure in warehouse operations.", 5),
+    ("5 years of hands-on supply chain planning experience.", 5),
+]
+
+STILL_NO_REQUIREMENT = [
+    "With over 30 years in the petrochemical industry, we lead the market.",
+    "Berdiri lebih dari 30 tahun di Indonesia.",
+    "Bersedia ikatan dinas minimal 3 tahun di perusahaan.",
+    "Kontrak minimal 2 tahun di Cilegon.",
+    "Willing to sign a bond for minimum 3 years in the company.",
+    "Willing to be bonded for a minimum of 3 years within the group.",
+]
+
+
+@pytest.mark.parametrize("text,expected", MISSED_BEFORE)
+def test_previously_missed_yoe_parsed(text, expected):
+    assert required_yoe_from_text(text) == expected
+    assert heuristic_classify_job(_job(text, title="Supply Chain Officer", hint=True)).is_fresh_grad is False
+
+
+@pytest.mark.parametrize("text", STILL_NO_REQUIREMENT)
+def test_company_history_and_bonds_are_not_requirements(text):
+    assert required_yoe_from_text(text) is None
+    assert heuristic_classify_job(_job(text, title="Management Trainee")).is_fresh_grad is True
+
+
+@pytest.mark.parametrize("title", ["Supply Chain Superintendent", "Procurement Section Head", "Logistics Department Head"])
+def test_plant_seniority_titles_rejected(title):
+    assert heuristic_classify_job(_job("", title=title, hint=True)).is_fresh_grad is False

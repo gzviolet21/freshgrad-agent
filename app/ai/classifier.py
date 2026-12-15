@@ -30,7 +30,7 @@ class JobClassification(BaseModel):
 
 
 _SENIOR_TITLE_RE = re.compile(
-    r"\b(senior|sr\.?|staff\s+(?:software|data|ml|ai|backend|frontend|cloud|security|engineer|developer|architect|scientist|designer|product)|principal|lead|manager|manajer|director|direktur|vp|head of|kepala|architect|chief|iii|iv|l5|l6|distinguished)\b",
+    r"\b(senior|sr\.?|staff\s+(?:software|data|ml|ai|backend|frontend|cloud|security|engineer|developer|architect|scientist|designer|product)|principal|lead|manager|manajer|director|direktur|vp|head of|(?:section|dept\.?|department|unit) head|superintendent|kepala|architect|chief|iii|iv|l5|l6|distinguished)\b",
     re.IGNORECASE,
 )
 _INTERN_TITLE_RE = re.compile(
@@ -53,21 +53,39 @@ _NUM_WORDS = {
     "enam": 6, "tujuh": 7, "delapan": 8, "sembilan": 9, "sepuluh": 10,
 }
 _NUM = r"(?:\d{1,2}|" + "|".join(_NUM_WORDS) + r")"
-_QUALIFIER = (
+_QUALIFIER_WORDS = (
     r"(?:(?:minimal|minimum|min\.?|at\s+least|lebih\s+dari|more\s+than|over|sekurang-kurangnya|"
-    r"setidaknya|paling\s+sedikit)\s*(?:of\s+)?)?"
+    r"setidaknya|paling\s+sedikit)\s*(?:of\s+)?)"
 )
-# Lower bound in a named group; optional "+", range end, or "or more"/"atau lebih".
-_QTY = (
-    _QUALIFIER
-    + r"\b(?P<n>" + _NUM + r")\b"
-    + r"(?:\s*\+|\s*(?:-|–|—|to|sampai|hingga|s/d|s\.d\.?)\s*" + _NUM + r"|\s+or\s+more|\s+atau\s+lebih)?"
-    + r"\s*(?:\+\s*)?(?:years?|yrs?|tahun|thn)\b(?:'s|')?"
+# A number restated in brackets, as formal JDs do: "5 (five) years", "five (5) years", "5 (lima) tahun".
+_PAREN_NUM = r"(?:\s*\(\s*" + _NUM + r"\s*\))?"
+
+
+def _qty(qualifier: str) -> str:
+    """Lower bound in a named group; optional "+", range end, or "or more"/"atau lebih"."""
+    return (
+        qualifier
+        + r"\b(?P<n>" + _NUM + r")\b" + _PAREN_NUM
+        + r"(?:\s*\+|\s*(?:-|–|—|to|sampai|hingga|s/d|s\.d\.?)\s*" + _NUM + _PAREN_NUM
+        + r"|\s+or\s+more|\s+atau\s+lebih)?"
+        # Straight or curly apostrophe: "5 years' experience", "5 years’ experience".
+        + r"\s*(?:\+\s*)?(?:years?|yrs?|tahun|thn)\b(?:['’]s|['’])?"
+    )
+
+
+_QTY = _qty(_QUALIFIER_WORDS + "?")
+# A "minimum"-style qualifier is required for phrasings with no experience word at all
+# ("At least 5 years in supply chain"), where a bare "5 years in" would be too loose.
+# "over"/"more than"/"lebih dari" are left out on purpose: company boilerplate such as
+# "over 30 years in the petrochemical industry" must not read as a requirement.
+_QTY_QUALIFIED = _qty(
+    r"(?:(?:minimal|minimum|min\.?|at\s+least|sekurang-kurangnya|setidaknya|paling\s+sedikit)"
+    r"\s*(?:of\s+)?)"
 )
-_EXP_WORD = r"(?:experience|experiences|pengalaman|berpengalaman)"
+_EXP_WORD = r"(?:experience|experiences|experienced|exposure|pengalaman|berpengalaman)"
 _YOE_PATTERNS = [
-    # "<qty> [of] [up to 3 words] experience" -> "3+ years of hands-on work experience", "3 tahun pengalaman"
-    re.compile(_QTY + r"(?:\s+of)?\s+(?:[\w-]+\s+){0,3}?" + _EXP_WORD + r"\b", re.IGNORECASE),
+    # "<qty> [of] [up to 5 words] experience" -> "3+ years of hands-on work experience", "3 tahun pengalaman"
+    re.compile(_QTY + r"(?:\s+of)?\s+(?:[\w-]+\s+){0,5}?" + _EXP_WORD + r"\b", re.IGNORECASE),
     # "<qty> in a similar role / di bidang yang sama"
     re.compile(
         _QTY + r"\s+(?:working\s+|bekerja\s+)?(?:in|di|dalam|pada)\s+(?:a\s+|the\s+)?"
@@ -82,7 +100,21 @@ _YOE_PATTERNS = [
         r"\s*[:\-–]?\s*" + _QTY,
         re.IGNORECASE,
     ),
+    # Shorthand: "5 YoE", "5+ yoe", "5yoe"
+    re.compile(r"\b(?P<n>\d{1,2})\s*\+?\s*yoe\b", re.IGNORECASE),
 ]
+# "minimum 5 years in supply chain", "at least 5 years working in procurement" (qualifier
+# required, see _QTY_QUALIFIED). Indonesian "minimal 3 tahun di ..." is left to the patterns
+# above because it is also how MT/ODP posts state the service bond ("ikatan dinas minimal
+# 3 tahun di perusahaan"), and matches right after bond/contract wording are skipped.
+_YOE_QUALIFIED_IN = re.compile(
+    _QTY_QUALIFIED + r"\s+(?:of\s+)?(?:working\s+)?(?:in|within|as)\b(?!\s+(?:the\s+)?(?:company|perusahaan))",
+    re.IGNORECASE,
+)
+_BOND_CONTEXT_RE = re.compile(
+    r"(bond|contract|kontrak|ikatan|dinas|commit|agreement|stay|retention|placement|penempatan)\W*(?:\w+\W+){0,4}$",
+    re.IGNORECASE,
+)
 
 
 def _num_value(raw: str) -> int:
@@ -92,9 +124,13 @@ def _num_value(raw: str) -> int:
 
 def required_yoe_values(text: str) -> list[int]:
     """Every lower-bound years-of-experience figure stated in ``text`` (EN + ID)."""
+    text = text or ""
     found: list[int] = []
     for pattern in _YOE_PATTERNS:
-        for m in pattern.finditer(text or ""):
+        for m in pattern.finditer(text):
+            found.append(_num_value(m.group("n")))
+    for m in _YOE_QUALIFIED_IN.finditer(text):
+        if not _BOND_CONTEXT_RE.search(text[max(0, m.start() - 60):m.start()]):
             found.append(_num_value(m.group("n")))
     return found
 
