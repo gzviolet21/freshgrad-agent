@@ -15,6 +15,7 @@ const ICONS = {
   bookmarkFilled: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>',
   x: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
   arrowRight: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>',
+  trash: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>',
   undo: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>',
   upload: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>',
   fileText: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>',
@@ -154,6 +155,15 @@ const I18N = {
     skip_domain: "Beda bidang (blokir posisi sejenis)",
     skip_senior: "Terlalu senior",
     skip_location: "Lokasi kejauhan",
+    skip_industry: "Bukan industri ini (blokir {ind})",
+    industry_blocked_toast: "Industri diblokir: {ind}",
+    blocked_ind_title: "Industri diblokir",
+    blocked_ind_hint: "Ketuk untuk tampilkan lagi.",
+    delete_saved: "Hapus",
+    delete_saved_title: "Hapus dari Tersimpan?",
+    delete_saved_desc: "Loker ini dihapus dari daftar Tersimpan dan tidak muncul lagi di feed.",
+    delete_saved_action: "Ya, Hapus",
+    deleted_saved_toast: "Dihapus dari Tersimpan",
     copied: "Disalin ke clipboard!",
     saved_toast: "Lowongan disimpan!",
     cv_parsed_toast: "CV berhasil dibaca!",
@@ -288,6 +298,15 @@ const I18N = {
     skip_domain: "Wrong field (block similar roles)",
     skip_senior: "Too senior",
     skip_location: "Location too far",
+    skip_industry: "Not this industry (block {ind})",
+    industry_blocked_toast: "Industry blocked: {ind}",
+    blocked_ind_title: "Blocked industries",
+    blocked_ind_hint: "Tap to show it again.",
+    delete_saved: "Delete",
+    delete_saved_title: "Remove from Saved?",
+    delete_saved_desc: "This job leaves your Saved list and won't come back to the feed.",
+    delete_saved_action: "Yes, Delete",
+    deleted_saved_toast: "Removed from Saved",
     copied: "Copied to clipboard!",
     saved_toast: "Saved to pipeline!",
     cv_parsed_toast: "CV parsed successfully!",
@@ -375,9 +394,9 @@ function saveSkipStack() {
   try { localStorage.setItem(SKIP_STACK_KEY, JSON.stringify(state.skipStack)); } catch {}
 }
 
-function pushSkip(job, unblock = false) {
+function pushSkip(job, unblock = false, unblockIndustry = false) {
   state.skipStack = state.skipStack.filter((e) => e.job.id !== job.id);
-  state.skipStack.push({ job: { ...job }, unblock });
+  state.skipStack.push({ job: { ...job }, unblock, unblockIndustry });
   if (state.skipStack.length > SKIP_STACK_MAX) state.skipStack = state.skipStack.slice(-SKIP_STACK_MAX);
   saveSkipStack();
 }
@@ -1100,6 +1119,11 @@ function renderProfile() {
         <div class="chip-group">
           ${INDUSTRIES.map((ind) => `<button type="button" class="chip ${selectedInds.has(ind) ? "selected" : ""}" data-pref-ind="${esc(ind)}">${selectedInds.has(ind) ? ICONS.check : ""} ${esc(ind)}</button>`).join("")}
         </div>
+        ${(u.blocked_industries || []).length ? `
+        <p class="small-muted" style="margin:12px 0 6px"><strong>${esc(tr("blocked_ind_title"))}</strong> · ${esc(tr("blocked_ind_hint"))}</p>
+        <div class="chip-group">
+          ${u.blocked_industries.map((ind) => `<button type="button" class="chip chip-danger" data-unblock-ind="${esc(ind)}">${esc(ind)} ${ICONS.x}</button>`).join("")}
+        </div>` : ""}
       </div>
       <div class="card">
         <h2 class="section-head">${ICONS.wallet} <span>${esc(tr("salary_title"))}</span></h2>
@@ -1185,7 +1209,16 @@ function renderProfile() {
       if (cur.has(ind)) cur.delete(ind);
       else cur.add(ind);
       resetDeckCache();
-      await updatePrefs({ preferred_industries: [...cur] });
+      // Picking an industry you once blocked unblocks it.
+      const blocked = (state.user?.blocked_industries || []).filter((b) => b !== ind);
+      await updatePrefs({ preferred_industries: [...cur], blocked_industries: blocked });
+    };
+  });
+  root.querySelectorAll("[data-unblock-ind]").forEach((btn) => {
+    btn.onclick = async () => {
+      const ind = btn.dataset.unblockInd;
+      resetDeckCache();
+      await updatePrefs({ blocked_industries: (state.user?.blocked_industries || []).filter((b) => b !== ind) });
     };
   });
   root.querySelectorAll("[data-pref-sal]").forEach((btn) => {
@@ -1270,6 +1303,23 @@ function confirmResetFeed() {
   });
 }
 
+function confirmDeleteSaved(jobId) {
+  openConfirmSheet({
+    title: tr("delete_saved_title"),
+    desc: tr("delete_saved_desc"),
+    confirmLabel: tr("delete_saved_action"),
+    cancelLabel: tr("cancel_btn"),
+    onConfirm: async () => {
+      // Dismissed (no reason) = out of Saved and out of the feed, nothing learned or blocked.
+      const res = await actOnJob(jobId, "dismiss", false);
+      if (!res) return;
+      state.savedItems = state.savedItems.filter((j) => j.id !== jobId);
+      showToast(tr("deleted_saved_toast"));
+      renderAll();
+    },
+  });
+}
+
 function renderSaved() {
   const root = $("#tab-saved");
   if (!state.savedItems.length) {
@@ -1304,6 +1354,7 @@ function renderSaved() {
           <button class="chip ${st === "saved" ? "selected" : ""}" data-status="saved" data-jid="${job.id}">${esc(tr("status_saved"))}</button>
           <button class="chip ${st === "applied" ? "selected" : ""}" data-status="applied" data-jid="${job.id}">${esc(tr("status_applied"))}</button>
           <button class="chip ${st === "interviewing" ? "selected" : ""}" data-status="interviewing" data-jid="${job.id}">${esc(tr("status_interviewing"))}</button>
+          <button type="button" class="chip chip-delete" data-delete-jid="${job.id}" aria-label="${esc(tr("delete_saved"))}">${ICONS.trash} ${esc(tr("delete_saved"))}</button>
         </div>
         <div class="action-grid" style="margin-top:0">
           ${applyButtonHtml(job, "btn btn-outline")}
@@ -1318,6 +1369,9 @@ function renderSaved() {
       await actOnJob(Number(btn.dataset.jid), btn.dataset.status, false);
       await loadSaved();
     };
+  });
+  root.querySelectorAll("[data-delete-jid]").forEach((btn) => {
+    btn.onclick = () => confirmDeleteSaved(Number(btn.dataset.deleteJid));
   });
   bindFormApply(root, (id) => state.savedItems.find((j) => j.id === id));
   root.querySelectorAll("[data-tailor-id]").forEach((btn) => {
@@ -1459,13 +1513,25 @@ async function completeSwipe(job, action, keepIfSaveButton = false, reason = nul
   if (action === "dismiss") {
     // The last action is now on the skip stack; lastSwiped only tracks an undoable save.
     if (state.lastSwiped?.job?.id === job.id) state.lastSwiped = null;
-    pushSkip(job, !!res?.learned_keyword);
+    pushSkip(job, !!res?.learned_keyword, !!res?.blocked_industry);
+    if (res?.blocked_industry) dropQueuedIndustry(res.blocked_industry);
     renderAll();
   }
   // Preload early: with the server-side deck cache a batch is instant, so ask while 4 are left.
   if (!state.currentJob || state.jobQueue.length < 4) {
     prefetchDeck(!state.currentJob);
   }
+}
+
+// Cards already queued in the browser were fetched before the block: drop that industry now.
+function dropQueuedIndustry(industry) {
+  state.jobQueue = (state.jobQueue || []).filter((j) => j?.industry !== industry);
+  if (state.currentJob?.industry === industry) {
+    state.currentJob = state.jobQueue.shift() || null;
+    state.cardEnter = true;
+    if (!state.currentJob) state.loadingMatch = true;
+  }
+  if (!state.currentJob || state.jobQueue.length < 4) prefetchDeck(!state.currentJob);
 }
 
 async function advanceDeck(job, _mode) {
@@ -1493,6 +1559,7 @@ async function undoLastSwipe() {
   // A save swiped just now is undone first; otherwise bring back the latest skipped card.
   let prev = state.lastSwiped;
   let unblock = false;
+  let unblockIndustry = false;
   if (prev) {
     state.lastSwiped = null;
   } else {
@@ -1501,6 +1568,7 @@ async function undoLastSwipe() {
     saveSkipStack();
     prev = entry;
     unblock = !!entry.unblock;
+    unblockIndustry = !!entry.unblockIndustry;
   }
   state.actedIds.delete(prev.job.id);
   state.jobQueue = (state.jobQueue || []).filter((j) => j?.id !== prev.job.id);
@@ -1516,6 +1584,7 @@ async function undoLastSwipe() {
       body: JSON.stringify({
         action: "undo",
         unblock,
+        unblock_industry: unblockIndustry,
         score: prev.job.raw_score ?? null,
         fit_reasons: prev.job.fit_reasons || [],
       }),
@@ -1547,6 +1616,7 @@ async function actOnJob(jobId, action, reloadOnDismiss = true, reason = null, jo
       renderAll();
     } else if (action === "dismiss") {
       if (res.learned_keyword) showToast(`Blokir: ${res.learned_keyword}`);
+      if (res.blocked_industry) showToast(tr("industry_blocked_toast", { ind: res.blocked_industry }));
       if (reloadOnDismiss) await advanceDeck(jobObj, "dismiss");
     }
     return res;
@@ -1564,6 +1634,7 @@ function openSkipSheet(jobId) {
       <button class="btn btn-outline btn-full" id="sk-domain">${esc(tr("skip_domain"))}</button>
       <button class="btn btn-outline btn-full" id="sk-senior">${esc(tr("skip_senior"))}</button>
       <button class="btn btn-outline btn-full" id="sk-loc">${esc(tr("skip_location"))}</button>
+      ${job?.industry ? `<button class="btn btn-outline btn-full" id="sk-ind">${esc(tr("skip_industry", { ind: job.industry }))}</button>` : ""}
     </div>`
   );
   const handleReason = async (reason) => {
@@ -1585,6 +1656,7 @@ function openSkipSheet(jobId) {
   $("#sk-domain").onclick = () => handleReason("domain");
   $("#sk-senior").onclick = () => handleReason("senior");
   $("#sk-loc").onclick = () => handleReason("location");
+  if ($("#sk-ind")) $("#sk-ind").onclick = () => handleReason("industry");
 }
 
 async function openTailoringSheet(jobId) {

@@ -77,7 +77,7 @@ def _unpack_embedding(blob: Optional[bytes], json_text: Optional[str]) -> list[f
 _USER_COLS = (
     "id", "channel", "channel_user_id", "name", "target_locations",
     "needs_visa", "min_salary_usd", "onboarding_step", "referral_code",
-    "referred_by", "plan", "negative_keywords", "preferred_industries",
+    "referred_by", "plan", "negative_keywords", "preferred_industries", "blocked_industries",
     "min_salary_idr", "salary_only", "language", "created_at",
 )
 _JOB_COLS = (
@@ -151,6 +151,7 @@ class Database:
                     plan TEXT NOT NULL DEFAULT 'free',
                     negative_keywords TEXT NOT NULL DEFAULT '[]',
                     preferred_industries TEXT NOT NULL DEFAULT '[]',
+                    blocked_industries TEXT NOT NULL DEFAULT '[]',
                     min_salary_idr INTEGER,
                     salary_only INTEGER NOT NULL DEFAULT 0,
                     language TEXT NOT NULL DEFAULT 'en',
@@ -276,6 +277,8 @@ class Database:
                 conn.execute("ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT 'en'")
             if "preferred_industries" not in user_columns:
                 conn.execute("ALTER TABLE users ADD COLUMN preferred_industries TEXT NOT NULL DEFAULT '[]'")
+            if "blocked_industries" not in user_columns:
+                conn.execute("ALTER TABLE users ADD COLUMN blocked_industries TEXT NOT NULL DEFAULT '[]'")
             if "min_salary_idr" not in user_columns:
                 conn.execute("ALTER TABLE users ADD COLUMN min_salary_idr INTEGER")
             if "salary_only" not in user_columns:
@@ -432,6 +435,7 @@ class Database:
             plan=row[f"{prefix}plan"],
             negative_keywords=json.loads(row[f"{prefix}negative_keywords"] or "[]"),
             preferred_industries=json.loads(row[f"{prefix}preferred_industries"] or "[]") if f"{prefix}preferred_industries" in keys else [],
+            blocked_industries=json.loads(row[f"{prefix}blocked_industries"] or "[]") if f"{prefix}blocked_industries" in keys else [],
             min_salary_idr=row[f"{prefix}min_salary_idr"] if f"{prefix}min_salary_idr" in keys else None,
             salary_only=bool(row[f"{prefix}salary_only"]) if f"{prefix}salary_only" in keys else False,
             language=normalize_lang(row[f"{prefix}language"]),
@@ -523,6 +527,7 @@ class Database:
         onboarding_step: Optional[str] = None,
         negative_keywords: Optional[list[str]] = None,
         preferred_industries: Optional[list[str]] = None,
+        blocked_industries: Optional[list[str]] = None,
         min_salary_idr: Optional[int] = None,
         salary_only: Optional[bool] = None,
         plan: Optional[str] = None,
@@ -558,6 +563,9 @@ class Database:
         if preferred_industries is not None:
             updates.append("preferred_industries = ?")
             params.append(json.dumps(preferred_industries))
+        if blocked_industries is not None:
+            updates.append("blocked_industries = ?")
+            params.append(json.dumps(blocked_industries))
         if min_salary_idr is not None:
             updates.append("min_salary_idr = ?")
             params.append(None if min_salary_idr <= 0 else int(min_salary_idr))

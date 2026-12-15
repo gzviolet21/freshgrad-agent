@@ -41,6 +41,7 @@ def deck_signature(user: User, cv: Optional[UserCV]) -> tuple:
         user.needs_visa,
         tuple(sorted(x.lower() for x in user.negative_keywords)),
         tuple(sorted(x.lower() for x in user.preferred_industries)),
+        tuple(sorted(x.lower() for x in user.blocked_industries)),
         user.min_salary_idr,
         bool(user.salary_only),
         user.language,
