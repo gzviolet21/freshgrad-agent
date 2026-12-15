@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from html import escape
 from urllib.parse import urlparse
 
+from app.channels.prep import psikotes_link
 from app.i18n import DEFAULT_LANG, Lang, greeting_for_hour, lang_of, short_date, t
 from app.models import Job, StructuredCV, TailoringResult, User, UserCV
 
@@ -175,6 +176,7 @@ def format_match_card_html(
     public_base_url: str,
     *,
     track_clicks: bool = False,
+    aptly_base_url: str = "",
 ) -> str:
     lang = lang_of(user)
     first_name = (user.name or t(lang, "name_fallback")).split()[0]
@@ -211,6 +213,11 @@ def format_match_card_html(
     if source:
         lines.append(t(lang, "card_source", url=escape(source)))
     lines.append(f"🔗 {escape(apply_link)}")
+    if user.channel == "whatsapp":
+        # Telegram shows this as a URL button (AgentCore.match_buttons); WhatsApp can't.
+        prep_url, prep_test = psikotes_link(job, aptly_base_url)
+        if prep_url:
+            lines.append(t(lang, "card_psikotes", test=escape(prep_test), url=escape(prep_url)))
     return "\n".join(lines)
 
 

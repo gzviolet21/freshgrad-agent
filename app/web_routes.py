@@ -56,6 +56,7 @@ from app.channels.base import (
 )
 from app.ai.budget import DailyBudget
 from app.channels.core import AgentCore
+from app.channels.prep import psikotes_link
 from app.config import Settings
 from app.db import Database
 from app.i18n import SUPPORTED_LANGS, Lang, lang_of, t
@@ -292,6 +293,7 @@ def _serialize_job(
         else extract_hr_email(job.description_text)
     )
     apply_url = resolve_apply_link(job, user.id, cfg.public_base_url, track_clicks=cfg.track_apply_links)
+    psikotes_url, psikotes_test = psikotes_link(job, cfg.aptly_base_url, src="sharelok_web")
     work_mode = job.work_mode or extract_work_mode(job.description_text, is_remote=job.is_remote)
     industry = job.industry or classify_industry(
         job.title, job.company, job.company_summary, job.description_text
@@ -315,6 +317,8 @@ def _serialize_job(
         "apply_url": apply_url,
         "apply_target_url": job.apply_url,
         "apply_kind": apply_kind(job.apply_url),
+        "psikotes_url": psikotes_url,
+        "psikotes_test": psikotes_test,
         "source_url": original_post_url(job),
         "source_host": url_host(original_post_url(job)),
         "description_excerpt": description_excerpt(job.description_text),

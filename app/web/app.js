@@ -64,6 +64,7 @@ const I18N = {
     bar_apply: "Lamar",
     bar_email: "Email HR",
     source_link: "Lihat postingan asli · {host}",
+    psikotes_link: "Latihan psikotes {test} gratis di Aptly",
     form_sheet_title: "Lamar lewat formulir",
     form_sheet_desc: "Tombol Lamar membuka formulir (mis. Google Form) yang biasanya tidak menyebut posisinya. Cek dulu postingan aslinya supaya kamu tahu posisi dan syaratnya.",
     form_sheet_excerpt: "Isi postingan",
@@ -197,6 +198,7 @@ const I18N = {
     bar_apply: "Apply",
     bar_email: "Email HR",
     source_link: "View original post · {host}",
+    psikotes_link: "Practise {test} psikotes free on Aptly",
     form_sheet_title: "Apply via form",
     form_sheet_desc: "Apply opens a form (e.g. Google Form) that usually doesn't name the position. Check the original post first so you know the role and requirements.",
     form_sheet_excerpt: "From the post",
@@ -478,6 +480,12 @@ function applyLabel(url) {
 function sourceLinkHtml(job) {
   if (!job.source_url) return "";
   return `<a class="source-link" href="${esc(job.source_url)}" target="_blank" rel="noopener noreferrer">${ICONS.fileText}<span>${esc(tr("source_link", { host: job.source_host || "web" }))}</span></a>`;
+}
+
+function psikotesLinkHtml(job) {
+  // MT / ODP / BUMN / CPNS jobs: practice link to the matching Aptly test (app/channels/prep.py).
+  if (!job.psikotes_url) return "";
+  return `<a class="source-link" href="${esc(job.psikotes_url)}" target="_blank" rel="noopener">${ICONS.lightbulb}<span>${esc(tr("psikotes_link", { test: job.psikotes_test || "" }))}</span></a>`;
 }
 
 function applyButtonHtml(job, cls) {
@@ -870,6 +878,7 @@ function renderLoker() {
             </div>
             <div class="job-company"${job.company_summary ? ` title="${esc(job.company_summary)}"` : ""}>${esc(job.company)}</div>
             ${sourceLinkHtml(job)}
+            ${psikotesLinkHtml(job)}
           </div>
         </div>
 
@@ -1249,6 +1258,7 @@ function renderSaved() {
             </div>
             <div class="small-muted" style="margin-top:3px">${esc(job.company)} · ${esc(job.location)} · ${esc(mode.label)}</div>
             ${sourceLinkHtml(job)}
+            ${psikotesLinkHtml(job)}
           </div>
         </div>
         <div class="chip-group" style="margin:12px 0">

@@ -43,6 +43,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "card_yoe": "✅ {min_yoe}–{max_yoe} YOE verified",
         "card_why": "<b>✨ Why it fits your CV:</b>",
         "card_source": "📄 Original post: {url}",
+        "card_psikotes": "📝 This hiring usually has a psikotes stage. Practise {test} free: {url}",
         # Deadlines
         "deadline_rolling": "Rolling applications",
         "deadline_today": "Closes today ({date})",
@@ -103,6 +104,7 @@ STRINGS: dict[str, dict[str, str]] = {
         ),
         # Buttons
         "btn_apply": "🔗 Apply Now",
+        "btn_psikotes": "📝 Practise psikotes: {test}",
         "btn_tailor": "⚡ Tailor CV & DM",
         "btn_cv_pdf": "📄 Download Tailored CV (PDF)",
         "btn_cv_docx": "📝 Editable CV (Word)",
@@ -262,6 +264,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "card_yoe": "✅ Terverifikasi {min_yoe}–{max_yoe} thn pengalaman",
         "card_why": "<b>✨ Kenapa cocok dengan CV kamu:</b>",
         "card_source": "📄 Postingan asli: {url}",
+        "card_psikotes": "📝 Rekrutmen ini biasanya ada psikotes. Latihan {test} gratis: {url}",
         "deadline_rolling": "Dibuka sampai posisi terisi",
         "deadline_today": "Ditutup hari ini ({date})",
         "deadline_tomorrow": "Ditutup besok ({date})",
@@ -317,6 +320,7 @@ STRINGS: dict[str, dict[str, str]] = {
             "Bapak/Ibu. Terima kasih atas waktu dan perhatiannya.\n\nHormat saya,\n{name}"
         ),
         "btn_apply": "🔗 Lamar Sekarang",
+        "btn_psikotes": "📝 Latihan psikotes: {test}",
         "btn_tailor": "⚡ Sesuaikan CV & Pesan",
         "btn_cv_pdf": "📄 Download CV ATS (PDF)",
         "btn_cv_docx": "📝 CV Bisa Diedit (Word)",

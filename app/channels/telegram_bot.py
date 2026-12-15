@@ -42,6 +42,7 @@ from app.channels.base import (
 )
 from app.channels.core import _NO_VISA_LOCATIONS, ActionButton, AgentCore, BotReply
 from app.ingestion.link_check import filter_dead_links
+from app.channels.prep import psikotes_link
 from app.config import Settings
 from app.db import Database
 from app.i18n import DEFAULT_LANG, SUPPORTED_LANGS, Lang, lang_of, normalize_lang, t
@@ -79,8 +80,17 @@ def _reply_markup_from_buttons(buttons: list[list[ActionButton]]) -> InlineKeybo
     return InlineKeyboardMarkup(rows) if rows else None
 
 
-def _match_keyboard(job_id: int, apply_url: str = "", lang: Lang = DEFAULT_LANG) -> InlineKeyboardMarkup:
-    markup = _reply_markup_from_buttons(AgentCore.match_buttons(job_id, apply_url, lang))
+def _match_keyboard(
+    job_id: int,
+    apply_url: str = "",
+    lang: Lang = DEFAULT_LANG,
+    *,
+    prep: tuple[str, str] = ("", ""),
+) -> InlineKeyboardMarkup:
+    prep_url, prep_test = prep
+    markup = _reply_markup_from_buttons(
+        AgentCore.match_buttons(job_id, apply_url, lang, prep_url=prep_url, prep_test=prep_test)
+    )
     assert markup is not None
     return markup
 
@@ -340,7 +350,7 @@ class TelegramBotService:
                     self.settings.public_base_url,
                     track_clicks=self.settings.track_apply_links,
                 )
-                kb = _match_keyboard(job.id, apply_link, lang)
+                kb = _match_keyboard(job.id, apply_link, lang, prep=psikotes_link(job, self.settings.aptly_base_url))
                 if idx == 0 and wait_msg is not None and hasattr(wait_msg, "edit_text"):
                     await wait_msg.edit_text(
                         card,
@@ -929,7 +939,9 @@ class TelegramBotService:
                     chat_id=user.channel_user_id,
                     text=card,
                     parse_mode=ParseMode.HTML,
-                    reply_markup=_match_keyboard(job.id, apply_link, lang),
+                    reply_markup=_match_keyboard(
+                        job.id, apply_link, lang, prep=psikotes_link(job, self.settings.aptly_base_url)
+                    ),
                     disable_web_page_preview=True,
                 )
                 sent_total += 1
