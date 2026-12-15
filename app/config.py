@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     jooble_interval_hours: int = 12
 
     public_base_url: str = "http://localhost:8000"
+    # Aptly psikotes practice site (app/channels/prep.py). MT/ODP/BUMN/CPNS match cards link to
+    # the matching test there. Leave empty to hide the link.
+    aptly_base_url: str = "https://aptly-600852558382.asia-southeast1.run.app"
     track_apply_links: bool = True
     # Fetch apply links before showing a job and hide dead ones (app/ingestion/link_check.py).
     verify_apply_links: bool = True

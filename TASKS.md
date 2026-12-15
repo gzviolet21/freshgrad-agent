@@ -3,6 +3,7 @@
 > **Rule**: Read this before starting work, claim your task, run `pytest -v` before marking done, and leave a short handoff note.
 
 ## Done
+- [x] Psikotes practice link (Claude Code, 2026-12-15): MT / ODP / BUMN / CPNS matches link to the matching Aptly test (`app/channels/prep.py`): Telegram URL button, WhatsApp card line, web card link. `APTLY_BASE_URL` (empty = off).
 - [x] Faster CV reading (Claude Code, 2026-12-13): CV structuring asks Gemini for minimal thinking + a 20 s timeout (offline parser past it), with per-step timing in the logs (`CV parse (...)`). Tunable via GEMINI_CV_THINKING_LEVEL / GEMINI_CV_TIMEOUT_SECONDS.
 - [x] Weak apply links (Claude Code, 2026-12-12): company info/division pages never count as Lamar links; rows resolved under old rules are fixed once via the APPLY button.
 - [x] Round-2 card feedback (Claude Code, 2026-12-12): role titles from promoter posts, off-track gate, no company-blurb reasons, Lamar skips plain company pages, short chips, neutral Lewati.
@@ -50,6 +51,7 @@
 - _(empty — all planned beta tasks shipped)_
 
 ## Handoff Notes
+- 2026-12-15 (Claude Code): `psikotes_test_for(job)` rules, first wins: CPNS/ASN/kementerian in title or company -> `tiu-skd`; BUMN names or industry "BUMN & Government" -> `tkd-bumn`; MT/ODP/graduate-programme titles or a description naming psikotes -> `numerical-reasoning`. Links carry `?src=sharelok` (`sharelok_web` on the web) for counting on Aptly. WhatsApp drops URL buttons, so its card text carries the link; Telegram cards don't repeat it. Tests: tests/test_psikotes_prep.py. Assets v=16.
 - 2026-12-12 (Claude Code): `_INFO_PATH_RE` in apply_links.py rejects profile/division pages (Tempo Scan's /id/info-perusahaan/divisi-distribusi). `resolve_job` tries the APPLY button before a plain company link. Backfill also rechecks rows checked before `WEAK_LINK_RECHECK_BEFORE` whose link `is_weak_apply_link`.
 - 2026-12-12 (Claude Code): `wp_post_to_jobs` splits Disnakerja/LokerBUMN posts into one Job per position (first keeps the post id, others `{id}-{n}`); matcher drops company-only titles (`title_is_company_only`) and off-track titles (`is_off_track`); judge reasons naming the company are dropped (-0.1 or hidden). `find_direct_apply` ignores plain company pages without apply text; backfill now rechecks links picked at ingest and prefers the APPLY button whose label matches the title. Tests: tests/test_card_round2.py. Assets v=14.
 - 2026-12-12 (Claude Code): `app/channels/base.py` has `apply_kind`, `original_post_url`, `description_excerpt`; Telegram cards add a "📄 Postingan asli" line, web cards a source link, and form apply links open a sheet (excerpt + post + form). Tests: tests/test_original_post.py. Assets v=13.

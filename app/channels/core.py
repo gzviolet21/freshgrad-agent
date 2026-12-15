@@ -18,6 +18,7 @@ from app.channels.base import (
     is_local_url,
     resolve_apply_link,
 )
+from app.channels.prep import psikotes_link
 from app.config import Settings
 from app.db import Database
 from app.i18n import Lang, lang_of, t
@@ -64,10 +65,21 @@ class AgentCore:
         self.settings = settings
 
     @staticmethod
-    def match_buttons(job_id: int, apply_url: str = "", lang: Lang = "en") -> list[list[ActionButton]]:
+    def match_buttons(
+        job_id: int,
+        apply_url: str = "",
+        lang: Lang = "en",
+        *,
+        prep_url: str = "",
+        prep_test: str = "",
+    ) -> list[list[ActionButton]]:
         rows: list[list[ActionButton]] = []
         if apply_url.startswith(("http://", "https://")) and not is_local_url(apply_url):
             rows.append([ActionButton(label=t(lang, "btn_apply"), url=apply_url)])
+        if prep_url and prep_test:
+            # URL button: Telegram shows it; WhatsApp drops URL buttons, so its card text
+            # carries the same link (format_match_card_html).
+            rows.append([ActionButton(label=t(lang, "btn_psikotes", test=prep_test), url=prep_url)])
         rows.extend(
             [
                 [
@@ -145,10 +157,12 @@ class AgentCore:
             reasons,
             self.settings.public_base_url,
             track_clicks=self.settings.track_apply_links,
+            aptly_base_url=self.settings.aptly_base_url,
         )
+        prep_url, prep_test = psikotes_link(job, self.settings.aptly_base_url)
         return job, BotReply(
             text_html=card,
-            buttons=self.match_buttons(job.id, apply_link, lang),
+            buttons=self.match_buttons(job.id, apply_link, lang, prep_url=prep_url, prep_test=prep_test),
             parse_html=True,
             disable_web_page_preview=True,
         )
