@@ -13,6 +13,8 @@ Rules:
   (c) minimum IPK/GPA (4.0 scale) — within 0.10 passes, 0.10–0.30 below is a soft penalty,
       more than 0.30 below is a hard reject.
   (d) education level — "Minimal S2 / Master's degree required" rejects S1/D3 holders.
+  (f) MT / graduate programs tied to a function ("MT Production", "IT Graduate Program") reject
+      majors that track doesn't hire, unless the JD says all majors or names the candidate's major.
 
 ``EligibilityResult.soft_penalty`` is a positive magnitude to *subtract* from the score.
 """
@@ -228,6 +230,12 @@ _MAJOR_FAMILIES: dict[str, str] = {
         r"public health|kesehatan masyarakat|nutrition|\bgizi\b|midwifery|kebidanan|dentistry|"
         r"analis kesehatan|medical laboratory|teknologi laboratorium medis"
     ),
+    "psychology": r"psycholog|psikologi",
+    "social_humanities": (
+        r"sociology|sosiologi|political science|ilmu politik|ilmu pemerintahan|anthropolog|antropologi|"
+        r"\bsastra\b|\bliterature\b|linguistics|linguistik|philosophy|filsafat|ilmu sejarah|"
+        r"social welfare|kesejahteraan sosial|administrasi publik|public administration"
+    ),
 }
 _MAJOR_RES = {fam: re.compile(pat, re.IGNORECASE) for fam, pat in _MAJOR_FAMILIES.items()}
 _MAJOR_STRIP_RES = {
@@ -246,7 +254,15 @@ _BROAD_EDGES = [
     ("cs_it_data", "accounting_finance"),
     ("accounting_finance", "business_econ"),
     ("business_econ", "comm_design"),
+    ("psychology", "business_econ"),  # HR, marketing research, people roles
+    ("psychology", "comm_design"),
+    ("psychology", "social_humanities"),
+    ("social_humanities", "business_econ"),
+    ("social_humanities", "comm_design"),
 ]
+# Majors a JD can ask for that a non-technical degree can't stand in for: a psychology or
+# law graduate isn't a weaker fit for "S1 Teknik Mesin/Industri", they're the wrong pool.
+_TECHNICAL_FAMILIES = frozenset({"engineering_process", "engineering_civil_arch", "cs_it_data", "health_pharma"})
 _BROAD_COMPAT: dict[str, set[str]] = {fam: {fam} for fam in _MAJOR_FAMILIES}
 for _a, _b in _BROAD_EDGES:
     _BROAD_COMPAT[_a].add(_b)
@@ -318,6 +334,50 @@ def _is_exclusive(family: str, families: set[str], related: bool) -> bool:
     if family == "cs_it_data":
         return not related and not (families & _ENGINEERING_GROUP)
     return False
+
+
+# ── (f) Function-tied MT / graduate programs ─────────────────────────────
+# "Management Trainee (MT) Production" is a production track, not a generic MT: it hires
+# engineering grads even when the scraped JD doesn't spell out majors (Vi's screenshot: an
+# S1 Psikologi CV shown MT Production at a manufacturer as "75% Cocok").
+_MT_TITLE = re.compile(
+    r"management trainee|\bmt\b|graduate (?:development )?program|graduate trainee|\bgdp\b|"
+    r"officer development program|\bodp\b|\bengineering development program\b|\bedp\b",
+    re.IGNORECASE,
+)
+_MT_FUNCTIONS: list[tuple[str, re.Pattern[str], frozenset[str]]] = [
+    (
+        "production/engineering",
+        re.compile(
+            r"production|produksi|manufactur|manufaktur|plant|engineer|engineering|technical|teknik|"
+            r"maintenance|quality|\bqc\b|\bqa\b|process|proses|operations? technolog|mining|tambang|\bedp\b",
+            re.IGNORECASE,
+        ),
+        frozenset({"engineering_process", "engineering_civil_arch", "health_pharma"}),
+    ),
+    (
+        "IT",
+        re.compile(r"\bit\b|information technology|technology|teknologi|digital|software|\bdata\b", re.IGNORECASE),
+        frozenset({"cs_it_data", "engineering_process"}),
+    ),
+    (
+        "finance",
+        re.compile(r"financ|keuangan|accounting|akuntansi|\btax\b|pajak|treasury", re.IGNORECASE),
+        frozenset({"accounting_finance", "business_econ"}),
+    ),
+]
+
+
+def mt_function_majors(title: str) -> tuple[str, frozenset[str]] | None:
+    """(function, majors that track hires) when ``title`` is an MT / graduate program tied to a
+    function ("MT Production", "IT Graduate Program"); None for a general MT or any other job."""
+    if not _MT_TITLE.search(title or ""):
+        return None
+    rest = _MT_TITLE.sub(" ", title)
+    for name, pat, fams in _MT_FUNCTIONS:
+        if pat.search(rest):
+            return name, fams
+    return None
 
 
 def _user_major_families(cv: UserCV) -> set[str]:
@@ -397,7 +457,10 @@ _JD_LEVELS: list[tuple[int, re.Pattern[str]]] = [
     (4, re.compile(r"\bs-?1\b|\bd-?iv\b|\bd-?4\b|sarjana|bachelor'?s?|\bundergraduate\b|\bstrata[ -]?1\b"
                    r"|university (?:degree|graduate)|\bdegree in\b|\bdegree\b", re.IGNORECASE)),
     (3, re.compile(r"\bd-?3\b|\bd-?iii\b|diploma (?:3|iii)\b|ahli madya", re.IGNORECASE)),
-    (2, re.compile(r"\bd-?[12]\b|\bd-?i{1,2}\b|diploma (?:1|2|i|ii)\b", re.IGNORECASE)),
+    # Roman D-I / D-II only as written in caps with a hyphen ("D-I") or as "DII": a bare "di" is the
+    # Indonesian preposition ("ditempatkan di Tangerang", "DI Yogyakarta") and used to mark every
+    # such JD as a D1-level job, hiding it from every S1 holder as "overqualified".
+    (2, re.compile(r"\bd-?[12]\b|(?-i:\bD-I{1,2}\b|\bDII\b)|diploma (?:1|2|i|ii)\b", re.IGNORECASE)),
     (1, re.compile(r"\bsma\b|\bsmk\b|\bstm\b|\bslta\b|\bsmu\b|\bma\s*/|sederajat|high school|\bpaket c\b", re.IGNORECASE)),
 ]
 
@@ -489,7 +552,7 @@ def check_eligibility(cv: UserCV, job: Job, reqs: JobRequirements | None = None)
             all_exclusive = all(
                 _is_exclusive(f, reqs.major_families, reqs.major_related_ok) for f in reqs.major_families
             )
-            if all_exclusive:
+            if all_exclusive or (not broad_ok and reqs.major_families <= _TECHNICAL_FAMILIES):
                 pretty = ", ".join(sorted(reqs.major_families))
                 return fail(f"Requires a specific major ({pretty}) that doesn't match yours")
             if not broad_ok:
@@ -498,6 +561,14 @@ def check_eligibility(cv: UserCV, job: Job, reqs: JobRequirements | None = None)
                     "Major differs from the JD's preferred majors ("
                     + ", ".join(sorted(reqs.major_families)) + ")"
                 )
+
+    # (f) MT / graduate program tied to a function. Passes when the JD opens it to all majors
+    # or names the candidate's major; otherwise the candidate's major must be one that track hires.
+    track = mt_function_majors(job.title or "")
+    if track and user_fams and not reqs.all_majors and not (user_fams & reqs.major_families):
+        name, track_fams = track
+        if not (user_fams & track_fams):
+            return fail(f"{job.title} is a {name} track that hires {', '.join(sorted(track_fams))} majors")
 
     # (c) GPA / IPK.
     user_gpa = parse_cv_gpa(cv.structured.gpa)
