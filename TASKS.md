@@ -3,6 +3,7 @@
 > **Rule**: Read this before starting work, claim your task, run `pytest -v` before marking done, and leave a short handoff note.
 
 ## Done
+- [x] Undo stays for Lewati (Claude Code, 2026-12-15): skipped web cards go on a stack in localStorage (`sl_skip_undo`, last 30), so Undo stays after Lanjut, filter changes, the empty feed and a page reload; each tap brings back the latest skipped card. Undoing a "bukan bidangku" skip also removes the keyword it blocked (`unblock` on the undo action). Feed reset clears the stack.
 - [x] Experience filter gaps (Claude Code, 2026-12-15): a Chandra Asri supply chain post asking for 5 years reached fresh grads. `required_yoe_from_text` now reads curly apostrophes (`5 years’ experience`), bracketed numbers (`5 (five) years`), `YoE`, `experienced`/`exposure`, up to 5 words before "experience", and "minimum N years in/as ..." (bond/contract wording skipped); `Superintendent` / `Section Head` titles count as senior. Stored rows are fixed when their source re-ingests them.
 - [x] Psikotes practice link (Claude Code, 2026-12-15): MT / ODP / BUMN / CPNS matches link to the matching Aptly test (`app/channels/prep.py`): Telegram URL button, WhatsApp card line, web card link. `APTLY_BASE_URL` (empty = off).
 - [x] Faster CV reading (Claude Code, 2026-12-13): CV structuring asks Gemini for minimal thinking + a 20 s timeout (offline parser past it), with per-step timing in the logs (`CV parse (...)`). Tunable via GEMINI_CV_THINKING_LEVEL / GEMINI_CV_TIMEOUT_SECONDS.

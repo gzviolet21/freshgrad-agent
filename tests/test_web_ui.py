@@ -201,6 +201,12 @@ def test_web_end_to_end_cv_score_match_tailor_pdf_chat_and_saved(tmp_path) -> No
     assert dis["learned_keyword"] == "finance staff"
     undo = client.post(f"/api/web/matches/{nxt2['id']}/action", json={"action": "undo"}).json()
     assert undo["status"] == "sent"
+    # Plain undo keeps the blocked keyword; undo with unblock (skip card restored) drops it.
+    assert "finance staff" in undo["user"]["negative_keywords"]
+    client.post(f"/api/web/matches/{nxt2['id']}/action", json={"action": "dismiss", "reason": "domain"})
+    undo2 = client.post(f"/api/web/matches/{nxt2['id']}/action", json={"action": "undo", "unblock": True}).json()
+    assert undo2["status"] == "sent"
+    assert "finance staff" not in undo2["user"]["negative_keywords"]
 
     # 8. Reset clears dismissed/sent while keeping interviewing role
     rst = client.post("/api/web/reset").json()

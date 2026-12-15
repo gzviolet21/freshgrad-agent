@@ -101,4 +101,4 @@ def test_web_card_links_post_and_form_apply_opens_sheet() -> None:
     assert "bindFormApply(root, (id) => state.savedItems.find" in JS
     assert 'source_link: "Lihat postingan asli · {host}"' in JS
     assert ".source-link {" in CSS and ".form-excerpt {" in CSS
-    assert "app.js?v=16" in HTML and "app.css?v=16" in HTML
+    assert "app.js?v=17" in HTML and "app.css?v=16" in HTML
