@@ -170,6 +170,8 @@ class WebPreferencesPatch(BaseModel):
 class WebMatchAction(BaseModel):
     action: Literal["save", "saved", "applied", "interviewing", "dismiss", "undo", "seen"]
     reason: Optional[Literal["domain", "senior", "location"]] = None
+    # undo only: also drop the keyword that skipping this job ("domain" reason) blocked.
+    unblock: bool = False
     score: Optional[float] = None
     fit_reasons: Optional[list[str]] = None
 
@@ -734,6 +736,13 @@ def register_web_routes(
                 negs = merge_negative_keywords(user.negative_keywords, [kw])
                 user = db.update_user(user.id, negative_keywords=negs)
                 learned_keyword = kw
+        elif body.action == "undo" and body.unblock:
+            kw = negative_keyword_from_title(job.title)
+            kw = (kw or "").strip().lower()
+            current = user.negative_keywords or []
+            if kw and any(k.strip().lower() == kw for k in current):
+                negs = [k for k in current if k.strip().lower() != kw]
+                user = db.update_user(user.id, negative_keywords=negs)
 
         saved = db.list_user_matches(user.id, statuses=["saved", "applied", "interviewing"], limit=50)
         resp = JSONResponse(

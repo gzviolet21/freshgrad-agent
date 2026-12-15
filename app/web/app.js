@@ -335,6 +335,9 @@ const SALARY_THRESHOLDS = [
 
 const SALES_KW = ["sales", "canvassing", "telemarketing", "direct sales", "field sales", "door to door"];
 
+const SKIP_STACK_KEY = "sl_skip_undo";
+const SKIP_STACK_MAX = 30;
+
 const state = {
   tab: "loker",
   user: null,
@@ -345,6 +348,9 @@ const state = {
   jobQueue: [],
   actedIds: new Set(),
   lastSwiped: null,
+  // Skipped (Lewati) cards stay undoable: a stack kept in localStorage, so undo survives
+  // the next card, filter changes and a page reload.
+  skipStack: loadSkipStack(),
   savedItems: [],
   chatHistory: [],
   loadingMatch: false,
@@ -355,6 +361,34 @@ const state = {
 };
 
 const $ = (sel) => document.querySelector(sel);
+
+function loadSkipStack() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SKIP_STACK_KEY) || "[]");
+    return Array.isArray(raw) ? raw.filter((e) => e?.job?.id) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSkipStack() {
+  try { localStorage.setItem(SKIP_STACK_KEY, JSON.stringify(state.skipStack)); } catch {}
+}
+
+function pushSkip(job, unblock = false) {
+  state.skipStack = state.skipStack.filter((e) => e.job.id !== job.id);
+  state.skipStack.push({ job: { ...job }, unblock });
+  if (state.skipStack.length > SKIP_STACK_MAX) state.skipStack = state.skipStack.slice(-SKIP_STACK_MAX);
+  saveSkipStack();
+}
+
+function canUndo() {
+  return !!state.lastSwiped || state.skipStack.length > 0;
+}
+
+function undoButtonHtml() {
+  return canUndo() ? `<button type="button" class="btn-undo" id="btn-undo">${ICONS.undo} ${esc(tr("undo_btn"))}</button>` : "";
+}
 
 function lang() {
   return state.user?.language === "en" ? "en" : "id";
@@ -833,13 +867,15 @@ function renderLoker() {
           <button class="btn btn-primary" id="btn-retry-match">${esc(tr("btn_next_full"))} ${ICONS.arrowRight}</button>
         </div>
         ${state.feedError ? "" : `<button class="btn btn-outline btn-full" id="btn-empty-reset" style="margin-top:10px">${esc(tr("reset_btn"))}</button>`}
-      </div>`;
+      </div>
+      ${canUndo() ? `<div class="swipe-hint-bar"><span></span>${undoButtonHtml()}</div>` : ""}`;
     if (refineLoc) attachRefineLoc(root, refineLoc);
     $("#ctx-loc-btn").onclick = () => setTab("profile");
     if ($("#ctx-ats-btn")) $("#ctx-ats-btn").onclick = () => setTab("profile");
     $("#btn-to-profile").onclick = () => setTab("profile");
     $("#btn-retry-match").onclick = () => prefetchDeck(true);
     if ($("#btn-empty-reset")) $("#btn-empty-reset").onclick = () => confirmResetFeed();
+    if ($("#btn-undo")) $("#btn-undo").onclick = () => undoLastSwipe();
     return;
   }
 
@@ -916,7 +952,7 @@ function renderLoker() {
     </div>
     <div class="swipe-hint-bar">
       <span class="swipe-hint-text">${esc(tr("swipe_hint"))}</span>
-      ${state.lastSwiped ? `<button type="button" class="btn-undo" id="btn-undo">${ICONS.undo} ${esc(tr("undo_btn"))}</button>` : ""}
+      ${undoButtonHtml()}
     </div>`;
 
   if (refineLoc) attachRefineLoc(root, refineLoc);
@@ -1219,6 +1255,9 @@ function confirmResetFeed() {
     onConfirm: async () => {
       try {
         const res = await api("/api/web/reset", { method: "POST" });
+        // Reset brings every skipped job back anyway, so there is nothing left to undo.
+        state.skipStack = [];
+        saveSkipStack();
         state.user = res.user;
         resetDeckCache();
         showToast(tr("reset_done", { n: res.cleared }));
@@ -1416,7 +1455,13 @@ async function completeSwipe(job, action, keepIfSaveButton = false, reason = nul
     renderLoker();
   }
 
-  await actOnJob(job.id, action, false, reason, job);
+  const res = await actOnJob(job.id, action, false, reason, job);
+  if (action === "dismiss") {
+    // The last action is now on the skip stack; lastSwiped only tracks an undoable save.
+    if (state.lastSwiped?.job?.id === job.id) state.lastSwiped = null;
+    pushSkip(job, !!res?.learned_keyword);
+    renderAll();
+  }
   // Preload early: with the server-side deck cache a batch is instant, so ask while 4 are left.
   if (!state.currentJob || state.jobQueue.length < 4) {
     prefetchDeck(!state.currentJob);
@@ -1445,20 +1490,32 @@ async function advanceDeck(job, _mode) {
 }
 
 async function undoLastSwipe() {
-  const prev = state.lastSwiped;
-  if (!prev) return;
-  state.lastSwiped = null;
+  // A save swiped just now is undone first; otherwise bring back the latest skipped card.
+  let prev = state.lastSwiped;
+  let unblock = false;
+  if (prev) {
+    state.lastSwiped = null;
+  } else {
+    const entry = state.skipStack.pop();
+    if (!entry) return;
+    saveSkipStack();
+    prev = entry;
+    unblock = !!entry.unblock;
+  }
   state.actedIds.delete(prev.job.id);
-  if (state.currentJob) {
+  state.jobQueue = (state.jobQueue || []).filter((j) => j?.id !== prev.job.id);
+  if (state.currentJob && state.currentJob.id !== prev.job.id) {
     state.jobQueue.unshift(state.currentJob);
   }
   state.currentJob = { ...prev.job, status: "sent" };
+  state.loadingMatch = false;
   renderAll();
   try {
     const res = await api(`/api/web/matches/${prev.job.id}/action`, {
       method: "POST",
       body: JSON.stringify({
         action: "undo",
+        unblock,
         score: prev.job.raw_score ?? null,
         fit_reasons: prev.job.fit_reasons || [],
       }),
@@ -1492,8 +1549,10 @@ async function actOnJob(jobId, action, reloadOnDismiss = true, reason = null, jo
       if (res.learned_keyword) showToast(`Blokir: ${res.learned_keyword}`);
       if (reloadOnDismiss) await advanceDeck(jobObj, "dismiss");
     }
+    return res;
   } catch (err) {
     showToast(err.message);
+    return null;
   }
 }
 
