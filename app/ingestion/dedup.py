@@ -190,6 +190,14 @@ def _host_matches(host: str, needles: Iterable[str]) -> bool:
     return any(n in host for n in needles)
 
 
+def _is_form_link(host: str, path: str) -> bool:
+    if host == "docs.google.com":
+        return path.startswith("/forms/")
+    if host in ("forms.gle", "forms.office.com", "forms.microsoft.com", "form.jotform.com"):
+        return True
+    return host.endswith((".typeform.com", ".jotform.com", ".larksuite.com", ".feishu.cn")) and "/form" in path
+
+
 def apply_url_score(url: str) -> int:
     """3 = employer site / ATS, 2 = job board or employer email, 1 = generic aggregator, 0 = missing."""
     if (url or "").strip().lower().startswith("mailto:"):
@@ -200,6 +208,14 @@ def apply_url_score(url: str) -> int:
         return 0
     if not host:
         return 0
+    if host.startswith("www."):
+        host = host[4:]
+    # The employer's own form. Checked before the aggregator list, where "google.com"
+    # (Google Jobs / search) would otherwise match docs.google.com and tie a Google Form
+    # with the promoter post it was resolved from, so re-ingesting the post reverted it.
+    path = (urlparse((url or "").strip()).path or "").lower()
+    if _is_form_link(host, path):
+        return 3
     if _host_matches(host, _AGGREGATOR_HOSTS):
         return 1
     if _host_matches(host, _BOARD_HOSTS):

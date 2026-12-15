@@ -810,6 +810,20 @@ class Database:
             ),
         )
 
+    @staticmethod
+    def _keep_resolved_apply_link(existing: sqlite3.Row, merged: Job) -> Job:
+        """Re-ingesting a promoter post brings the post back as the apply link; once the
+        backfill resolved the row to the employer's form or page, keep that link."""
+        keys = existing.keys()
+        if "apply_checked_at" not in keys or not existing["apply_checked_at"]:
+            return merged
+        old_apply = (existing["apply_url"] or "").strip()
+        post = (existing["source_url"] or "").strip().rstrip("/") if "source_url" in keys else ""
+        new_apply = (merged.apply_url or "").strip().rstrip("/")
+        if post and new_apply == post and old_apply and old_apply.rstrip("/") != post:
+            return merged.model_copy(update={"apply_url": old_apply})
+        return merged
+
     def find_job_by_fingerprint(self, fingerprint: str) -> Optional[Job]:
         if not fingerprint:
             return None
@@ -848,6 +862,7 @@ class Database:
             merged = merge_jobs(self._row_to_job(existing), job) if existing else None
 
         if existing:
+            merged = self._keep_resolved_apply_link(existing, merged)
             self._write_job_content(conn, existing["id"], merged)
             conn.execute("UPDATE jobs SET last_seen_at = ? WHERE id = ?", (now, existing["id"]))
             if not return_job:
@@ -982,6 +997,23 @@ class Database:
                 f"AND ({from_post}) AND {on_post} AND apply_url NOT LIKE 'mailto:%' "
                 f"ORDER BY id DESC LIMIT ?",
                 (before_iso, *likes, *likes, int(limit)),
+            ).fetchall()
+        return [self._row_to_job(r) for r in rows]
+
+    def list_promoter_jobs_on_post_checked_before(
+        self, host_needles: tuple[str, ...], before_iso: str, limit: int = 150
+    ) -> list[Job]:
+        """Promoter-sourced jobs checked before ``before_iso`` whose Lamar link is still the
+        promoter post itself, newest first."""
+        if not host_needles:
+            return []
+        likes = [f"%{h}%" for h in host_needles]
+        on_post = " OR ".join("apply_url LIKE ?" for _ in likes)
+        with self._conn() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM jobs WHERE apply_checked_at IS NOT NULL AND apply_checked_at < ? "
+                f"AND ({on_post}) ORDER BY id DESC LIMIT ?",
+                (before_iso, *likes, int(limit)),
             ).fetchall()
         return [self._row_to_job(r) for r in rows]
 
