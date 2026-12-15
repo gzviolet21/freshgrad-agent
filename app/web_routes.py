@@ -26,7 +26,7 @@ from pydantic import BaseModel
 from app.ai.client import AIClient
 from app.ai.cv_parser import MAX_CV_BYTES, SUPPORTED_EXTS, CVValidationError, embed_cv, parse_cv_upload
 from app.ai.cv_score import compute_cv_ats_score
-from app.ai.id_extract import classify_industry, extract_hr_email, extract_work_mode
+from app.ai.id_extract import INDUSTRY_OPTIONS, classify_industry, extract_hr_email, extract_work_mode
 from app.ai.matcher import (
     merge_negative_keywords,
     negative_keyword_from_title,
@@ -161,6 +161,7 @@ class WebPreferencesPatch(BaseModel):
     inferred_roles: Optional[list[str]] = None
     negative_keywords: Optional[list[str]] = None
     preferred_industries: Optional[list[str]] = None
+    blocked_industries: Optional[list[str]] = None
     min_salary_idr: Optional[int] = None
     salary_only: Optional[bool] = None
     language: Optional[Literal["en", "id"]] = None
@@ -169,9 +170,11 @@ class WebPreferencesPatch(BaseModel):
 
 class WebMatchAction(BaseModel):
     action: Literal["save", "saved", "applied", "interviewing", "dismiss", "undo", "seen"]
-    reason: Optional[Literal["domain", "senior", "location"]] = None
+    reason: Optional[Literal["domain", "senior", "location", "industry"]] = None
     # undo only: also drop the keyword that skipping this job ("domain" reason) blocked.
     unblock: bool = False
+    # undo only: also drop the industry that skipping this job ("industry" reason) blocked.
+    unblock_industry: bool = False
     score: Optional[float] = None
     fit_reasons: Optional[list[str]] = None
 
@@ -235,6 +238,23 @@ def _verify_sid(cookie_val: Optional[str], secret: str) -> Optional[str]:
     return None
 
 
+def _clean_industries(values: Optional[list[str]]) -> Optional[list[str]]:
+    """Keep only canonical industry names, deduped, in the given order (None = unchanged)."""
+    if values is None:
+        return None
+    canon = {i.lower(): i for i in INDUSTRY_OPTIONS}
+    out: list[str] = []
+    for v in values:
+        name = canon.get((v or "").strip().lower())
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def _job_industry(job: Job) -> str:
+    return job.industry or classify_industry(job.title, job.company, job.company_summary, job.description_text)
+
+
 def _plain(html_text: str) -> str:
     return _TAG_STRIP_RE.sub("", html_text or "").strip()
 
@@ -272,6 +292,7 @@ def _serialize_user(user: User) -> dict[str, object]:
         "needs_visa": user.needs_visa,
         "negative_keywords": user.negative_keywords,
         "preferred_industries": user.preferred_industries,
+        "blocked_industries": user.blocked_industries,
         "min_salary_idr": user.min_salary_idr,
         "salary_only": user.salary_only,
         "language": user.language,
@@ -384,6 +405,7 @@ def register_web_routes(
             "needs_visa": None,
             "negative_keywords": [],
             "preferred_industries": [],
+            "blocked_industries": [],
             "min_salary_idr": None,
             "salary_only": False,
             "language": "id",
@@ -577,6 +599,7 @@ def register_web_routes(
             needs_visa=needs_visa,
             negative_keywords=body.negative_keywords,
             preferred_industries=body.preferred_industries,
+            blocked_industries=_clean_industries(body.blocked_industries),
             min_salary_idr=body.min_salary_idr,
             salary_only=body.salary_only,
             language=body.language,
@@ -730,6 +753,18 @@ def register_web_routes(
                     db.update_match_status(user.id, job_id, status)
 
         learned_keyword = ""
+        blocked_industry = ""
+        if body.action == "dismiss" and body.reason == "industry":
+            ind = _job_industry(job)
+            if ind:
+                current = list(user.blocked_industries or [])
+                if ind not in current:
+                    # A blocked industry can't also be a wanted one, or the feed would empty out.
+                    wanted = [i for i in (user.preferred_industries or []) if i.strip().lower() != ind.lower()]
+                    user = db.update_user(
+                        user.id, blocked_industries=current + [ind], preferred_industries=wanted
+                    )
+                blocked_industry = ind
         if body.action == "dismiss" and body.reason == "domain":
             kw = negative_keyword_from_title(job.title)
             if kw:
@@ -743,6 +778,12 @@ def register_web_routes(
             if kw and any(k.strip().lower() == kw for k in current):
                 negs = [k for k in current if k.strip().lower() != kw]
                 user = db.update_user(user.id, negative_keywords=negs)
+        if body.action == "undo" and body.unblock_industry:
+            ind = _job_industry(job)
+            if ind and ind in (user.blocked_industries or []):
+                user = db.update_user(
+                    user.id, blocked_industries=[i for i in user.blocked_industries if i != ind]
+                )
 
         saved = db.list_user_matches(user.id, statuses=["saved", "applied", "interviewing"], limit=50)
         resp = JSONResponse(
@@ -750,6 +791,7 @@ def register_web_routes(
                 "ok": True,
                 "status": status,
                 "learned_keyword": learned_keyword,
+                "blocked_industry": blocked_industry,
                 "user": _serialize_user(user),
                 "saved_count": len(saved),
             }

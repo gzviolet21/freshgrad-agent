@@ -47,6 +47,8 @@ class User(BaseModel):
     plan: Literal["free", "pro"] = "free"
     negative_keywords: list[str] = Field(default_factory=list)
     preferred_industries: list[str] = Field(default_factory=list)
+    # Industries the user blocked from the feed (e.g. from the Lewati sheet); empty = none.
+    blocked_industries: list[str] = Field(default_factory=list)
     min_salary_idr: Optional[int] = None
     salary_only: bool = False
     # Bot copy, match cards, CV tailoring and recruiter DMs language (see app/i18n.py).

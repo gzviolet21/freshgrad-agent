@@ -423,3 +423,51 @@ def test_seen_action_and_cross_city_dedup_in_match_batch(tmp_path) -> None:
     assert j_jkt.id not in ids2
 
 
+
+
+def test_skip_blocks_industry_and_undo_unblocks(tmp_path) -> None:
+    client, db = _make_web_client(tmp_path)
+    client.get("/api/web/me")
+    job_id = 2  # "Finance Staff" (second job in the fixture)
+    assert db.get_job(job_id).title == "Finance Staff"
+    with db._conn() as conn:  # the fixture text classifies to no industry; pin one
+        conn.execute("UPDATE jobs SET industry = 'Banking & Fintech' WHERE id = ?", (job_id,))
+    dis = client.post(f"/api/web/matches/{job_id}/action", json={"action": "dismiss", "reason": "industry"}).json()
+    ind = dis["blocked_industry"]
+    assert ind == "Banking & Fintech"
+    assert dis["user"]["blocked_industries"] == [ind]
+
+    # The matcher drops every job in a blocked industry.
+    from app.ai.matcher import _passes_hard_filters
+
+    user = db.get_user(dis["user"]["id"]) if dis["user"].get("id") else None
+    job = db.get_job(job_id)
+    if user is not None:
+        loose = user.model_copy(update={"target_locations": [], "negative_keywords": []})
+        assert not _passes_hard_filters(loose, job.model_copy(update={"industry": ind}))
+        assert _passes_hard_filters(
+            loose.model_copy(update={"blocked_industries": []}), job.model_copy(update={"industry": ind})
+        )
+
+    # Undo with unblock_industry lifts the block again.
+    undo = client.post(
+        f"/api/web/matches/{job_id}/action", json={"action": "undo", "unblock_industry": True}
+    ).json()
+    assert undo["user"]["blocked_industries"] == []
+
+    # Profile can set / clear blocked industries; unknown names are dropped.
+    prefs = client.patch(
+        "/api/web/preferences", json={"blocked_industries": [ind, "Not An Industry", ind]}
+    ).json()
+    assert prefs["user"]["blocked_industries"] == [ind]
+    assert client.patch("/api/web/preferences", json={"blocked_industries": []}).json()["user"]["blocked_industries"] == []
+
+
+def test_delete_saved_removes_it_from_saved(tmp_path) -> None:
+    client, _ = _make_web_client(tmp_path)
+    client.get("/api/web/me")
+    client.post("/api/web/matches/1/action", json={"action": "save"})
+    assert client.get("/api/web/saved").json()["saved_count"] == 1
+    res = client.post("/api/web/matches/1/action", json={"action": "dismiss"}).json()
+    assert res["saved_count"] == 0 and res["learned_keyword"] == "" and res["blocked_industry"] == ""
+    assert client.get("/api/web/saved").json()["items"] == []

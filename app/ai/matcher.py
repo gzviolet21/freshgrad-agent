@@ -191,15 +191,17 @@ def _passes_hard_filters(user: User, job: Job) -> bool:
         return False
     if title_hits_negative_keyword(job.title, user.negative_keywords):
         return False
-    if user.preferred_industries:
-        wanted = {i.strip().lower() for i in user.preferred_industries if i and i.strip()}
-        if wanted:
-            job_ind = (
-                job.industry
-                or classify_industry(job.title, job.company, job.company_summary, job.description_text)
-            ).strip().lower()
-            if not job_ind or job_ind not in wanted:
-                return False
+    wanted = {i.strip().lower() for i in user.preferred_industries if i and i.strip()}
+    blocked = {i.strip().lower() for i in user.blocked_industries if i and i.strip()}
+    if wanted or blocked:
+        job_ind = (
+            job.industry
+            or classify_industry(job.title, job.company, job.company_summary, job.description_text)
+        ).strip().lower()
+        if wanted and (not job_ind or job_ind not in wanted):
+            return False
+        if job_ind and job_ind in blocked:
+            return False
     if user.salary_only or user.min_salary_idr:
         lo, hi = parse_salary_monthly_idr(job.salary_text)
         if user.salary_only and lo is None and hi is None:
