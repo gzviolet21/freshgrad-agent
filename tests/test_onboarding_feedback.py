@@ -424,6 +424,8 @@ def test_skip_reason_malformed_is_ignored(tmp_path, data) -> None:
         ("Finance Staff", "finance staff"),
         ("Graduate Trainee Telemarketing", "telemarketing"),
         ("Customer Service Officer - Tangerang", "customer service officer"),
+        ("Enterprise Account Officer for Retail", "enterprise account officer"),
+        ("Management Trainee Production MT", "management trainee production"),
         ("Staff", ""),
         ("Management Trainee", ""),
         ("", ""),

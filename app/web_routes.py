@@ -62,6 +62,7 @@ from app.db import Database
 from app.i18n import SUPPORTED_LANGS, Lang, lang_of, t
 from app.ingestion.dedup import normalize_company, normalize_title
 from app.models import Job, MatchStatus, User, UserCV
+from app.referral import parse_start_payload
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 _STATIC_ALLOWLIST: dict[str, str] = {
@@ -412,6 +413,14 @@ def register_web_routes(
             "onboarding_step": "awaiting_cv",
         }
 
+    def _extract_web_attribution(request: Request):
+        raw = (request.headers.get("x-sharelok-ref") or request.query_params.get("ref") or "").strip()
+        if not raw:
+            src_param = (request.query_params.get("src") or "").strip()
+            if src_param:
+                raw = src_param if src_param.lower().startswith("src_") else f"src_{src_param}"
+        return parse_start_payload(raw)
+
     def _get_or_init_session(request: Request) -> tuple[User, bool, str]:
         raw_cookie = request.cookies.get(_SESSION_COOKIE)
         sid = _verify_sid(raw_cookie, secret)
@@ -419,8 +428,16 @@ def register_web_routes(
         if not sid:
             sid = uuid.uuid4().hex
             is_new_cookie = True
+        payload = _extract_web_attribution(request)
         # Default Web UI users to Bahasa Indonesia on first visit in a single write.
-        user, _ = db.get_or_create_user(sid, name="", channel="web", default_language="id")
+        user, _ = db.get_or_create_user(
+            sid,
+            name="",
+            channel="web",
+            default_language="id",
+            referred_by=payload.referral_code,
+            signup_source=payload.source,
+        )
         return user, is_new_cookie, _sign_sid(sid, secret)
 
     def _recent_match_summary(user: User) -> tuple[int, Optional[dict[str, object]]]:
@@ -475,6 +492,44 @@ def register_web_routes(
         else:
             cache_hdr = "no-cache"
         return FileResponse(target, media_type=media_type, headers={"Cache-Control": cache_hdr})
+
+    @app.get("/api/web/sample-match")
+    def web_sample_match(lang: str = Query(default="id")) -> JSONResponse:
+        """Read-only sample match card for visitors before uploading a CV."""
+        ui_lang: Lang = "en" if lang == "en" else "id"
+        active = db._get_active_fresh_grad_jobs(max_stale_days=7, limit=40)
+        if not active:
+            return JSONResponse({"job": None, "active_jobs_count": 0})
+        # Prefer an Indonesian role with salary/skills so the preview showcases rich metadata.
+        best = max(
+            active,
+            key=lambda j: (
+                1 if j.country == "Indonesia" else 0,
+                1 if (j.salary_text or "").strip() else 0,
+                len(j.skills_required),
+            ),
+        )
+        sample_user = User(
+            id=0,
+            channel="web",
+            channel_user_id="preview",
+            language=ui_lang,
+            created_at=datetime.now(timezone.utc),
+        )
+        reasons = (
+            [
+                "Sample match preview — upload your CV for personalized AI fit scoring.",
+                "Includes tailored ATS CV (.docx / .pdf) and ready-to-send HR DM.",
+            ]
+            if ui_lang == "en"
+            else [
+                "Contoh kartu kecocokan — upload CV kamu untuk skor AI personal.",
+                "Termasuk CV ATS tailored (.docx / .pdf) & template DM HR siap kirim.",
+            ]
+        )
+        card = _serialize_job(sample_user, best, cfg, score=0.89, reasons=reasons)
+        card["apply_url"] = best.apply_url
+        return JSONResponse({"job": card, "active_jobs_count": len(active)})
 
     @app.get("/api/web/me")
     def web_me(request: Request) -> JSONResponse:

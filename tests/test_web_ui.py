@@ -423,8 +423,6 @@ def test_seen_action_and_cross_city_dedup_in_match_batch(tmp_path) -> None:
     assert j_jkt.id not in ids2
 
 
-
-
 def test_skip_blocks_industry_and_undo_unblocks(tmp_path) -> None:
     client, db = _make_web_client(tmp_path)
     client.get("/api/web/me")
@@ -471,3 +469,42 @@ def test_delete_saved_removes_it_from_saved(tmp_path) -> None:
     res = client.post("/api/web/matches/1/action", json={"action": "dismiss"}).json()
     assert res["saved_count"] == 0 and res["learned_keyword"] == "" and res["blocked_industry"] == ""
     assert client.get("/api/web/saved").json()["items"] == []
+
+
+def test_web_sample_match_and_referral_attribution(tmp_path) -> None:
+    from app.models import Job
+
+    client, db = _make_web_client(tmp_path)
+    j, _ = db.upsert_job(
+        Job(
+            external_id="sample-1",
+            source="kalibrr:id",
+            title="Junior Data Analyst",
+            company="PT Contoh",
+            location="Jakarta",
+            country="Indonesia",
+            salary_text="Rp 7.000.000",
+            apply_url="https://www.kalibrr.com/c/contoh/jobs/1/x",
+            description_text="Fresh graduate S1 Statistika Python SQL.",
+            skills_required=["Python", "SQL"],
+        )
+    )
+    assert j.id is not None
+
+    sample = client.get("/api/web/sample-match?lang=id")
+    assert sample.status_code == 200
+    body = sample.json()
+    assert body["job"]["id"] == j.id
+    assert body["job"]["score_pct"] == 89
+
+    # Web signup with ?src=tiktok header attribution records signup_source='tiktok'.
+    c2 = TestClient(client.app)
+    cv_bytes = b"BUDI SANTOSO\nbudi@example.com\nS1 Informatika\nSkills: Python, SQL\n"
+    up = c2.post(
+        "/api/web/cv",
+        content=cv_bytes,
+        headers={"X-Filename": "cv_budi.txt", "X-Sharelok-Ref": "src_tiktok"},
+    )
+    assert up.status_code == 200
+    stats = db.get_referral_stats()
+    assert {"source": "tiktok", "signups": 1, "with_cv": 1} in stats["signups_by_source"]

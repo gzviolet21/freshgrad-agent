@@ -189,3 +189,40 @@ def test_push_jobs_to_server_chunks_and_authenticates() -> None:
     assert seen_batches[0]["source_prefix"] == "linkedin:"
     assert seen_batches[1]["source_prefix"] == ""
     assert totals == {"fetched": 3, "accepted_fresh_grad": 3, "inserted": 3, "updated": 0}
+
+
+def test_fetch_linkedin_skips_cards_without_detail_unless_explicit_fg() -> None:
+    search_html = """
+    <ul>
+      <li>
+        <div class="base-card base-search-card job-search-card" data-entity-urn="urn:li:jobPosting:410000888">
+          <h3 class="base-search-card__title">Account Executive</h3>
+          <h4 class="base-search-card__subtitle">PT Unverified</h4>
+          <span class="job-search-card__location">Jakarta, Indonesia</span>
+        </div>
+      </li>
+      <li>
+        <div class="base-card base-search-card job-search-card" data-entity-urn="urn:li:jobPosting:410000999">
+          <h3 class="base-search-card__title">Management Trainee Operations</h3>
+          <h4 class="base-search-card__subtitle">PT Terpercaya</h4>
+          <span class="job-search-card__location">Jakarta, Indonesia</span>
+        </div>
+      </li>
+    </ul>
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "seeMoreJobPostings" in str(request.url):
+            return httpx.Response(200, text=search_html)
+        return httpx.Response(404)
+
+    jobs = asyncio.run(
+        fetch_linkedin_id_jobs(
+            queries=(("Operations", "Jakarta, Indonesia"),),
+            fetch_details=True,
+            request_delay=0.0,
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    assert [j.external_id for j in jobs] == ["410000999"]
+

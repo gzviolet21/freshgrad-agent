@@ -230,6 +230,12 @@ MAX_NEGATIVE_KEYWORDS = 30
 # Leading seniority words dropped from a learned keyword so "Junior Sales Executive"
 # also blocks "Sales Executive".
 _SENIORITY_TOKENS = {"junior", "senior", "entry", "associate", "graduate", "trainee"}
+# Prepositions/conjunctions stripped from the edges of learned keywords so
+# "Enterprise Account Officer for ..." doesn't learn "enterprise account officer for".
+_KEYWORD_STOPWORDS = {
+    "for", "in", "at", "on", "to", "of", "and", "or", "with",
+    "di", "ke", "dari", "untuk", "dan", "atau", "yang",
+}
 # A learned keyword that is only one of these would block whole unrelated fields.
 _GENERIC_ROLE_TOKENS = {
     "staff", "officer", "engineer", "executive", "specialist", "assistant", "analyst",
@@ -269,9 +275,13 @@ def negative_keyword_from_title(title: str) -> str:
     keyword broad enough to wipe out unrelated roles.
     """
     tokens = normalize_title(title).split()
-    while tokens and tokens[0] in _SENIORITY_TOKENS:
+    while tokens and (tokens[0] in _SENIORITY_TOKENS or tokens[0] in _KEYWORD_STOPWORDS):
         tokens.pop(0)
     tokens = tokens[:4]
+    while tokens and tokens[-1] in _KEYWORD_STOPWORDS:
+        tokens.pop()
+    if "management" in tokens and "trainee" in tokens and tokens[-1] == "mt":
+        tokens.pop()
     keyword = " ".join(tokens)
     if len(keyword) < 3 or all(tok in _GENERIC_ROLE_TOKENS for tok in tokens):
         return ""

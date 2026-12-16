@@ -213,7 +213,7 @@ def linkedin_card_to_job(
             return None
 
     seniority = (crit.get("seniority level") or "").lower()
-    if seniority and any(bad in seniority for bad in ("director", "executive", "mid-senior")):
+    if seniority and any(bad in seniority for bad in ("director", "executive", "mid-senior", "internship")):
         return None
 
     if not passes_fresh_grad_prefilter(card.title, description_text):
@@ -358,7 +358,10 @@ async def fetch_linkedin_id_jobs(
                     cards_by_id[card.job_id] = card
 
         results: list[Job] = []
-        candidates = list(cards_by_id.values())
+        candidates = sorted(
+            cards_by_id.values(),
+            key=lambda c: 0 if _FRESH_GRAD_HINT_RE.search(c.title) else 1,
+        )
         detail_budget = max_detail_fetches if fetch_details else 0
         detail_blocked = 0
 
@@ -371,6 +374,8 @@ async def fetch_linkedin_id_jobs(
                     desc, criteria = parse_linkedin_detail(detail_html)
                 else:
                     detail_blocked += 1
+            if fetch_details and not desc.strip() and not _FRESH_GRAD_HINT_RE.search(card.title):
+                continue
             job = linkedin_card_to_job(card, description_text=desc, criteria=criteria)
             if job is not None:
                 results.append(job)

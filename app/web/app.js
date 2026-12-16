@@ -44,6 +44,7 @@ const I18N = {
     need_cv_title: "Upload CV Kamu Dulu",
     need_cv_desc: "Kirim CV (PDF, DOCX, atau foto). ShareLok akan menghitung skor ATS, membaca posisi yang cocok, dan mencarikan loker terverifikasi 0–2 tahun pengalaman.",
     go_profile: "Upload CV Sekarang",
+    sample_match_label: "Contoh kartu loker dari database live",
     choose_loc_first: "Pilih Lokasi Kerjamu",
     choose_loc_desc: "Pilih minimal 1 area kerja agar rekomendasi loker langsung akurat.",
     refine_loc_title: "Biar makin pas, kamu mau kerja di mana?",
@@ -187,6 +188,7 @@ const I18N = {
     need_cv_title: "Upload Your CV First",
     need_cv_desc: "Drop a PDF, DOCX, or photo CV. ShareLok scores your ATS readiness, infers target roles, and finds verified 0–2 YOE full-time matches.",
     go_profile: "Upload CV Now",
+    sample_match_label: "Live sample match preview",
     choose_loc_first: "Pick Your Target Locations",
     choose_loc_desc: "Select at least 1 area to unlock tailored job cards.",
     refine_loc_title: "Want sharper matches? Where do you want to work?",
@@ -364,6 +366,7 @@ const state = {
   atsScore: null,
   savedCount: 0,
   currentJob: null,
+  sampleJob: null,
   jobQueue: [],
   actedIds: new Set(),
   lastSwiped: null,
@@ -591,10 +594,28 @@ function showToast(msg) {
   toastTimer = setTimeout(() => el.classList.add("hidden"), 2400);
 }
 
+function captureWebRef() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const rawRef = (params.get("ref") || params.get("start") || "").trim();
+    const rawSrc = (params.get("src") || "").trim();
+    const val = rawRef || (rawSrc ? (rawSrc.toLowerCase().startsWith("src_") ? rawSrc : `src_${rawSrc}`) : "");
+    if (val) sessionStorage.setItem("sharelok_ref", val);
+    return sessionStorage.getItem("sharelok_ref") || "";
+  } catch {
+    return "";
+  }
+}
+
+function refHeaders() {
+  const ref = captureWebRef();
+  return ref ? { "X-Sharelok-Ref": ref } : {};
+}
+
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+    headers: { "Content-Type": "application/json", ...refHeaders(), ...(opts.headers || {}) },
     ...opts,
   });
   const data = await res.json().catch(() => ({}));
@@ -826,13 +847,35 @@ function attachRefineLoc(root, html) {
 function renderLoker() {
   const root = $("#tab-loker");
   if (!state.cv) {
+    const s = state.sampleJob;
+    const sampleHtml = s
+      ? `
+      <div class="card" style="margin-top:12px;opacity:.96">
+        <div class="small-muted" style="margin-bottom:8px;font-weight:700">${ICONS.spark} ${esc(tr("sample_match_label"))}</div>
+        <div class="job-head">
+          <div class="company-monogram">${esc(companyInitials(s.company))}</div>
+          <div class="job-head-main">
+            <div class="job-head-top">
+              <h2 class="job-title">${esc(s.title)}</h2>
+              ${s.score_pct != null ? `<span class="match-badge">${esc(tr("match_pct", { pct: s.score_pct }))}</span>` : ""}
+            </div>
+            <div class="job-company">${esc(s.company)}</div>
+          </div>
+        </div>
+        <div class="meta-pills">
+          <span class="meta-pill">${ICONS.pin} ${esc(s.location)}</span>
+          ${s.salary_text ? `<span class="meta-pill salary-yes">${ICONS.wallet} ${esc(s.salary_text)}</span>` : ""}
+        </div>
+        ${(s.fit_reasons || []).length ? `<ul class="reasons-list" style="margin-top:10px">${s.fit_reasons.map((r) => `<li><span class="check-ic">${ICONS.check}</span><span>${esc(r)}</span></li>`).join("")}</ul>` : ""}
+      </div>`
+      : "";
     root.innerHTML = `
       <div class="card empty-card">
         <div class="empty-badge">${ICONS.fileText}</div>
         <h2 class="empty-title">${esc(tr("need_cv_title"))}</h2>
         <p class="empty-desc">${esc(tr("need_cv_desc"))}</p>
         <button class="btn btn-primary" id="cta-go-profile">${ICONS.upload} ${esc(tr("go_profile"))}</button>
-      </div>`;
+      </div>${sampleHtml}`;
     $("#cta-go-profile").onclick = () => setTab("profile");
     return;
   }
@@ -1723,7 +1766,7 @@ async function uploadCvFile(file) {
     const res = await fetch("/api/web/cv", {
       method: "POST",
       credentials: "same-origin",
-      headers: { "X-Filename": encodeURIComponent(file.name || "cv.pdf") },
+      headers: { "X-Filename": encodeURIComponent(file.name || "cv.pdf"), ...refHeaders() },
       body: buf,
     });
     const data = await res.json().catch(() => ({}));
@@ -1893,6 +1936,12 @@ async function boot() {
     state.savedCount = me.saved_count || 0;
     state.currentJob = me.last_job || null;
     if (!state.cv) {
+      api(`/api/web/sample-match?lang=${lang()}`)
+        .then((s) => {
+          state.sampleJob = s.job || null;
+          if (!state.cv && state.tab === "loker") renderLoker();
+        })
+        .catch(() => {});
       setTab("profile");
     } else {
       renderAll();
