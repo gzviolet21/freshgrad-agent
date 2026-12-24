@@ -30,6 +30,7 @@ from app.ai.id_extract import INDUSTRY_OPTIONS, classify_industry, extract_hr_em
 from app.ai.matcher import (
     merge_negative_keywords,
     negative_keyword_from_title,
+    negative_keywords_from_title,
     rank_jobs_for_user,
     tailor_cv_and_dm,
     with_preview_locations,
@@ -174,9 +175,10 @@ class WebMatchAction(BaseModel):
     reason: Optional[Literal["domain", "senior", "location", "industry", "custom"]] = None
     custom_reason: Optional[str] = None
     block_custom_keyword: bool = False
-    # undo only: also drop the keyword that skipping this job ("domain" or custom block) added.
+    # undo only: also drop the keyword(s) that skipping this job ("domain" or custom block) added.
     unblock: bool = False
     unblock_keyword: Optional[str] = None
+    unblock_keywords: Optional[list[str]] = None
     # undo only: also drop the industry that skipping this job ("industry" reason) blocked.
     unblock_industry: bool = False
     score: Optional[float] = None
@@ -826,6 +828,7 @@ def register_web_routes(
                     )
 
         learned_keyword = ""
+        learned_keywords: list[str] = []
         blocked_industry = ""
         if body.action == "dismiss" and body.reason == "industry":
             ind = _job_industry(job)
@@ -839,22 +842,29 @@ def register_web_routes(
                     )
                 blocked_industry = ind
         if body.action == "dismiss" and body.reason == "domain":
-            kw = negative_keyword_from_title(job.title)
-            if kw:
-                negs = merge_negative_keywords(user.negative_keywords, [kw])
+            kws = negative_keywords_from_title(job.title)
+            if kws:
+                negs = merge_negative_keywords(user.negative_keywords, kws)
                 user = db.update_user(user.id, negative_keywords=negs)
-                learned_keyword = kw
+                learned_keywords = kws
+                learned_keyword = kws[0]
         elif body.action == "dismiss" and body.reason == "custom" and body.block_custom_keyword and clean_custom:
             kw = clean_custom[:60].strip().lower()
             if len(kw) >= 3:
                 negs = merge_negative_keywords(user.negative_keywords, [kw])
                 user = db.update_user(user.id, negative_keywords=negs)
+                learned_keywords = [kw]
                 learned_keyword = kw
         elif body.action == "undo" and body.unblock:
-            kw = (body.unblock_keyword or negative_keyword_from_title(job.title) or "").strip().lower()
+            to_drop_raw = (
+                body.unblock_keywords
+                if body.unblock_keywords
+                else ([body.unblock_keyword] if body.unblock_keyword else negative_keywords_from_title(job.title))
+            )
+            to_drop = {k.strip().lower() for k in (to_drop_raw or []) if k and k.strip()}
             current = user.negative_keywords or []
-            if kw and any(k.strip().lower() == kw for k in current):
-                negs = [k for k in current if k.strip().lower() != kw]
+            if to_drop and any(k.strip().lower() in to_drop for k in current):
+                negs = [k for k in current if k.strip().lower() not in to_drop]
                 user = db.update_user(user.id, negative_keywords=negs)
         if body.action == "undo" and body.unblock_industry:
             ind = _job_industry(job)
@@ -869,6 +879,7 @@ def register_web_routes(
                 "ok": True,
                 "status": status,
                 "learned_keyword": learned_keyword,
+                "learned_keywords": learned_keywords,
                 "blocked_industry": blocked_industry,
                 "user": _serialize_user(user),
                 "saved_count": len(saved),

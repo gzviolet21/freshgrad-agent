@@ -27,6 +27,7 @@ from app.ai.matcher import (
     SALES_DEALBREAKER_KEYWORDS,
     merge_negative_keywords,
     negative_keyword_from_title,
+    negative_keywords_from_title,
     rank_jobs_for_user,
     tailor_cv_and_dm,
     with_preview_locations,
@@ -824,11 +825,11 @@ class TelegramBotService:
             self.db.update_match_status(user.id, job_id, "dismissed", dismiss_reason=reason)
             text = t(lang, "skip_thanks")
             if reason == "domain":
-                keyword = negative_keyword_from_title(job.title)
-                if keyword:
-                    negs = merge_negative_keywords(user.negative_keywords, [keyword])
+                keywords = negative_keywords_from_title(job.title)
+                if keywords:
+                    negs = merge_negative_keywords(user.negative_keywords, keywords)
                     user = self.db.update_user(user.id, negative_keywords=negs)
-                    text = t(lang, "skip_learned_domain", keyword=escape(keyword))
+                    text = t(lang, "skip_learned_domain", keyword=escape(keywords[0]))
             await query.message.reply_html(text)
             await self._send_top_matches(query.message.chat_id, user, count=1)
             return

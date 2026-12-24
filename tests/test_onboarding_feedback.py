@@ -13,6 +13,7 @@ from app.ai.matcher import (
     SALES_DEALBREAKER_KEYWORDS,
     merge_negative_keywords,
     negative_keyword_from_title,
+    negative_keywords_from_title,
     rank_jobs_for_user,
     title_hits_negative_keyword,
 )
@@ -368,27 +369,28 @@ def test_skip_reason_domain_learns_keyword_and_sends_next_match(tmp_path) -> Non
     q = _press(svc, f"skip_reason:domain:{sales.id}")
 
     user = svc.db.get_user(uid)
-    assert user.negative_keywords == ["sales executive"]
-    assert q.message.replies[0][0] == t("en", "skip_learned_domain", keyword="sales executive")
+    assert user.negative_keywords == ["sales", "canvassing", "telemarketing"]
+    assert q.message.replies[0][0] == t("en", "skip_learned_domain", keyword="sales")
     # Next match is sent automatically, and it's the SWE role.
     assert len(bot.sent) == 1
     assert "Junior Software Engineer" in bot.sent[0]["text"]
     assert "more:" in str(_callbacks(bot.sent[0]["reply_markup"]))
 
-    # A re-posted sales role no longer passes the hard filters.
+    # Both the exact role and sibling sales roles no longer pass the hard filters.
     cv = svc.db.get_user_cv(uid)
     repost = _job(id=99, title="Sales Executive - Bekasi", location="Bekasi")
-    assert rank_jobs_for_user(user, cv, [repost], svc.ai, top_k=1) == []
+    sibling = _job(id=100, title="Sales Staff - Jakarta", location="Jakarta")
+    assert rank_jobs_for_user(user, cv, [repost, sibling], svc.ai, top_k=2) == []
 
 
 def test_skip_reason_domain_in_indonesian_and_no_duplicate_keyword(tmp_path) -> None:
     svc, _, uid = _service(tmp_path, lang="id")
     sales, _ = _ready_user_with_jobs(svc, uid)
     q = _press(svc, f"skip_reason:domain:{sales.id}")
-    assert "<b>sales executive</b>" in q.message.replies[0][0]
+    assert "<b>sales</b>" in q.message.replies[0][0]
     assert "Ini lowongan berikutnya" in q.message.replies[0][0]
     _press(svc, f"skip_reason:domain:{sales.id}")
-    assert svc.db.get_user(uid).negative_keywords == ["sales executive"]
+    assert svc.db.get_user(uid).negative_keywords == ["sales", "canvassing", "telemarketing"]
 
 
 @pytest.mark.parametrize("reason", ["senior", "location"])
@@ -484,9 +486,30 @@ def test_title_hits_negative_keyword_variants() -> None:
     assert title_hits_negative_keyword("Door to Door Sales Rep", ["door-to-door"])
     assert title_hits_negative_keyword("Sr. Sales Exec - Jakarta", ["sales executive"])
     assert title_hits_negative_keyword("SALES & MARKETING Staff", ["sales"])
+    assert title_hits_negative_keyword("QA/QC Engineer - Cikarang", ["quality", "qa/qc", "qc", "qa"])
+    assert title_hits_negative_keyword("Staff Quality Control", ["quality", "qa/qc", "qc", "qa"])
+    assert title_hits_negative_keyword("HR Generalist", ["hr"])
+    # Short keywords (<= 3 chars) require word boundaries and never false-match inside words.
+    assert not title_hits_negative_keyword("Through-hole Process Engineer", ["hr"])
+    assert not title_hits_negative_keyword("Production Engineer", ["quality", "qa/qc", "qc", "qa"])
     assert not title_hits_negative_keyword("Process Engineer", ["sales", "telemarketing"])
     assert not title_hits_negative_keyword("Process Engineer", [])
     assert not title_hits_negative_keyword("Process Engineer", ["", "  "])
+
+
+@pytest.mark.parametrize(
+    "title,expected",
+    [
+        ("Quality Assurance Staff", ["quality", "qa/qc", "qc", "qa"]),
+        ("Quality Control Analyst - Cikarang", ["quality", "qa/qc", "qc", "qa"]),
+        ("QA/QC Engineer", ["quality", "qa/qc", "qc", "qa"]),
+        ("Staff Material Planning", ["material planning"]),
+        ("Material Planning Officer", ["material planning"]),
+        ("Staff", []),
+    ],
+)
+def test_negative_keywords_from_title_expands_families_and_trims_nouns(title, expected) -> None:
+    assert negative_keywords_from_title(title) == expected
 
 
 def test_merge_negative_keywords_dedupes_and_caps() -> None:

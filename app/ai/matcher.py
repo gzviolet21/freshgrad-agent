@@ -247,9 +247,10 @@ _GENERIC_ROLE_TOKENS = {
 def title_hits_negative_keyword(title: str, negative_keywords: list[str]) -> bool:
     """True if any negative keyword appears in the job title.
 
-    Matches the raw lowercase title (substring, the original behaviour) or the
-    normalized title as whole words, so "door-to-door" also hits "Door to Door Sales"
-    and a learned "sales executive" hits "Sr. Sales Exec - Jakarta".
+    Matches the raw lowercase title or the normalized title as whole words, so
+    "door-to-door" also hits "Door to Door Sales" and "sales executive" hits
+    "Sr. Sales Exec - Jakarta". Short keywords (<= 3 chars, e.g. "qa", "qc", "hr")
+    always require word boundaries so they never false-match inside longer words.
     """
     if not negative_keywords:
         return False
@@ -259,12 +260,43 @@ def title_hits_negative_keyword(title: str, negative_keywords: list[str]) -> boo
         n = (neg or "").strip().lower()
         if not n:
             continue
-        if n in raw:
+        if len(n) <= 3:
+            if re.search(rf"(?<![a-z0-9]){re.escape(n)}(?![a-z0-9])", raw):
+                return True
+        elif n in raw:
             return True
         nn = normalize_title(n)
         if nn and f" {nn} " in norm:
             return True
     return False
+
+
+# Domain-level expansion for 👎 "Wrong field / Beda bidang": skipping one phrasing variant
+# (e.g. "Quality Assurance Staff") blocks sibling variants ("Quality Control", "QA/QC", "QC").
+_DOMAIN_BLOCK_FAMILIES: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (
+    (re.compile(r"\bquality\b|\bqa\s*/\s*qc\b|\bqc\b|\bqa\b", re.I), ("quality", "qa/qc", "qc", "qa")),
+    (re.compile(r"\bsales\b|canvass|telemarket|penjualan", re.I), ("sales", "canvassing", "telemarketing")),
+    (
+        re.compile(r"account(?:ant|ing)|akuntan|\btax\b|pajak|perpajakan|\baudit", re.I),
+        ("accounting", "accountant", "akuntan", "tax", "pajak", "audit"),
+    ),
+    (re.compile(r"\bhse\b|\bhsse\b|\behs\b|\bk3l?\b|\bsafety\b", re.I), ("hse", "hsse", "ehs", "k3", "safety")),
+    (re.compile(r"procurement|purchasing", re.I), ("procurement", "purchasing")),
+    (re.compile(r"\bwarehouse\b|gudang", re.I), ("warehouse", "gudang")),
+    (
+        re.compile(r"\bhr\b|\bhrd\b|\bhrga\b|human resource|recruit|talent acquisition|payroll", re.I),
+        ("hr", "hrd", "hrga", "human resource", "recruitment", "payroll"),
+    ),
+    (re.compile(r"\blegal\b|hukum|paralegal|lawyer", re.I), ("legal", "hukum", "paralegal")),
+    (
+        re.compile(r"\blaborator|\blab\b|microbiolog|mikrobiologi", re.I),
+        ("laboratory", "lab", "microbiology", "mikrobiologi"),
+    ),
+)
+
+# Leading generic nouns stripped when followed by specific domain words
+# (e.g. "Staff Material Planning" -> "material planning").
+_LEADING_GENERIC_NOUNS = {"staff", "officer", "admin", "intern"}
 
 
 def negative_keyword_from_title(title: str) -> str:
@@ -277,6 +309,10 @@ def negative_keyword_from_title(title: str) -> str:
     tokens = normalize_title(title).split()
     while tokens and (tokens[0] in _SENIORITY_TOKENS or tokens[0] in _KEYWORD_STOPWORDS):
         tokens.pop(0)
+    while len(tokens) > 1 and tokens[0] in _LEADING_GENERIC_NOUNS and not all(
+        tok in _GENERIC_ROLE_TOKENS for tok in tokens[1:]
+    ):
+        tokens.pop(0)
     tokens = tokens[:4]
     while tokens and tokens[-1] in _KEYWORD_STOPWORDS:
         tokens.pop()
@@ -286,6 +322,33 @@ def negative_keyword_from_title(title: str) -> str:
     if len(keyword) < 3 or all(tok in _GENERIC_ROLE_TOKENS for tok in tokens):
         return ""
     return keyword
+
+
+def negative_keywords_from_title(title: str) -> list[str]:
+    """Domain-level keywords to block when a user taps 👎 "Wrong field / Beda bidang".
+
+    Expands well-defined domain families (e.g. Quality/QA/QC) so one tap hides all
+    phrasing variants ("Quality Assurance Staff", "Quality Control", "QA/QC Engineer").
+    For other titles, trims trailing generic nouns ("Material Planning Staff" ->
+    "material planning") when a specific domain core remains.
+    """
+    raw = (title or "").strip()
+    norm = normalize_title(raw)
+    for pattern, family_kws in _DOMAIN_BLOCK_FAMILIES:
+        if pattern.search(raw) or pattern.search(norm):
+            return list(family_kws)
+
+    kw = negative_keyword_from_title(raw)
+    if not kw:
+        return []
+    tokens = kw.split()
+    while len(tokens) > 1 and tokens[-1] in _GENERIC_ROLE_TOKENS:
+        candidate = tokens[:-1]
+        if len(" ".join(candidate)) >= 4 and not all(tok in _GENERIC_ROLE_TOKENS for tok in candidate):
+            tokens = candidate
+        else:
+            break
+    return [" ".join(tokens)]
 
 
 def merge_negative_keywords(existing: list[str], new: list[str] | tuple[str, ...]) -> list[str]:

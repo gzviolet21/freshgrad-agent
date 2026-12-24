@@ -194,19 +194,19 @@ def test_web_end_to_end_cv_score_match_tailor_pdf_chat_and_saved(tmp_path) -> No
     # Clear industry filter before next match
     client.patch("/api/web/preferences", json={"preferred_industries": [], "min_salary_idr": 0})
 
-    # 7. Next match (Finance Staff) -> dismiss with reason 'domain' learns 'finance staff', then undo restores 'sent'
+    # 7. Next match (Finance Staff) -> dismiss with reason 'domain' learns 'finance', then undo restores 'sent'
     nxt2 = client.post("/api/web/match/next").json()["job"]
     assert nxt2 is not None
     dis = client.post(f"/api/web/matches/{nxt2['id']}/action", json={"action": "dismiss", "reason": "domain"}).json()
-    assert dis["learned_keyword"] == "finance staff"
+    assert dis["learned_keyword"] == "finance"
     undo = client.post(f"/api/web/matches/{nxt2['id']}/action", json={"action": "undo"}).json()
     assert undo["status"] == "sent"
     # Plain undo keeps the blocked keyword; undo with unblock (skip card restored) drops it.
-    assert "finance staff" in undo["user"]["negative_keywords"]
+    assert "finance" in undo["user"]["negative_keywords"]
     client.post(f"/api/web/matches/{nxt2['id']}/action", json={"action": "dismiss", "reason": "domain"})
     undo2 = client.post(f"/api/web/matches/{nxt2['id']}/action", json={"action": "undo", "unblock": True}).json()
     assert undo2["status"] == "sent"
-    assert "finance staff" not in undo2["user"]["negative_keywords"]
+    assert "finance" not in undo2["user"]["negative_keywords"]
 
     # 8. Reset clears dismissed/sent while keeping interviewing role
     rst = client.post("/api/web/reset").json()
@@ -546,4 +546,74 @@ def test_web_custom_rejection_reason_persists_blocks_and_undoes(tmp_path) -> Non
     assert "shift malam tidak cocok" not in undo.json()["user"]["negative_keywords"]
     restored, _ = db.list_user_matches(uid, statuses=["sent"])[0]
     assert restored.dismiss_reason is None and restored.dismiss_note is None
+
+
+def test_web_domain_skip_expands_quality_family_and_undoes_all(tmp_path) -> None:
+    from app.models import Job
+
+    client, db = _make_web_client(tmp_path)
+    qa1, _ = db.upsert_job(
+        Job(
+            external_id="qa-1",
+            source="kalibrr:id",
+            title="Quality Assurance Staff",
+            company="PT Mutu Satu",
+            location="Jakarta",
+            country="Indonesia",
+            apply_url="https://www.kalibrr.com/c/mutu/jobs/1/qa",
+            description_text="Fresh graduate S1 Teknik Kimia QA.",
+        )
+    )
+    qa2, _ = db.upsert_job(
+        Job(
+            external_id="qa-2",
+            source="kalibrr:id",
+            title="Quality Control Analyst",
+            company="PT Mutu Dua",
+            location="Jakarta",
+            country="Indonesia",
+            apply_url="https://www.kalibrr.com/c/mutu/jobs/2/qc",
+            description_text="Fresh graduate S1 Teknik Kimia QC.",
+        )
+    )
+    qa3, _ = db.upsert_job(
+        Job(
+            external_id="qa-3",
+            source="kalibrr:id",
+            title="QA/QC Engineer",
+            company="PT Mutu Tiga",
+            location="Jakarta",
+            country="Indonesia",
+            apply_url="https://www.kalibrr.com/c/mutu/jobs/3/qaqc",
+            description_text="Fresh graduate S1 Teknik Kimia QA/QC.",
+        )
+    )
+    assert qa1.id and qa2.id and qa3.id
+
+    cv_bytes = b"BUDI SANTOSO\nbudi@example.com\nS1 Teknik Kimia\nSkills: Process Engineering, Aspen, Excel\n"
+    assert client.post("/api/web/cv", content=cv_bytes, headers={"X-Filename": "cv.txt"}).status_code == 200
+
+    res = client.post(f"/api/web/matches/{qa1.id}/action", json={"action": "dismiss", "reason": "domain"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["learned_keyword"] == "quality"
+    assert body["learned_keywords"] == ["quality", "qa/qc", "qc", "qa"]
+    assert set(body["learned_keywords"]).issubset(set(body["user"]["negative_keywords"]))
+
+    # Subsequent batch must not surface any sibling Quality / QA / QC roles.
+    batch = client.post("/api/web/match/batch", json={"limit": 8, "exclude_ids": [], "mark_first_sent": False})
+    assert batch.status_code == 200
+    returned_ids = {j["id"] for j in batch.json()["jobs"]}
+    assert qa1.id not in returned_ids
+    assert qa2.id not in returned_ids
+    assert qa3.id not in returned_ids
+
+    # Undo removes every keyword that the domain skip added.
+    undo = client.post(
+        f"/api/web/matches/{qa1.id}/action",
+        json={"action": "undo", "unblock": True, "unblock_keywords": body["learned_keywords"]},
+    )
+    assert undo.status_code == 200
+    for kw in ("quality", "qa/qc", "qc", "qa"):
+        assert kw not in undo.json()["user"]["negative_keywords"]
 

@@ -407,9 +407,9 @@ function saveSkipStack() {
   try { localStorage.setItem(SKIP_STACK_KEY, JSON.stringify(state.skipStack)); } catch {}
 }
 
-function pushSkip(job, unblock = false, unblockIndustry = false, unblockKeyword = "") {
+function pushSkip(job, unblock = false, unblockIndustry = false, unblockKeyword = "", unblockKeywords = []) {
   state.skipStack = state.skipStack.filter((e) => e.job.id !== job.id);
-  state.skipStack.push({ job: { ...job }, unblock, unblockIndustry, unblockKeyword });
+  state.skipStack.push({ job: { ...job }, unblock, unblockIndustry, unblockKeyword, unblockKeywords });
   if (state.skipStack.length > SKIP_STACK_MAX) state.skipStack = state.skipStack.slice(-SKIP_STACK_MAX);
   saveSkipStack();
 }
@@ -1566,8 +1566,12 @@ async function completeSwipe(job, action, keepIfSaveButton = false, reason = nul
   if (action === "dismiss") {
     // The last action is now on the skip stack; lastSwiped only tracks an undoable save.
     if (state.lastSwiped?.job?.id === job.id) state.lastSwiped = null;
-    pushSkip(job, !!res?.learned_keyword, !!res?.blocked_industry, res?.learned_keyword || "");
+    const learnedKws = res?.learned_keywords?.length
+      ? res.learned_keywords
+      : (res?.learned_keyword ? [res.learned_keyword] : []);
+    pushSkip(job, learnedKws.length > 0, !!res?.blocked_industry, res?.learned_keyword || "", learnedKws);
     if (res?.blocked_industry) dropQueuedIndustry(res.blocked_industry);
+    if (learnedKws.length) dropQueuedKeywords(learnedKws);
     renderAll();
   }
   // Preload early: with the server-side deck cache a batch is instant, so ask while 4 are left.
@@ -1580,6 +1584,34 @@ async function completeSwipe(job, action, keepIfSaveButton = false, reason = nul
 function dropQueuedIndustry(industry) {
   state.jobQueue = (state.jobQueue || []).filter((j) => j?.industry !== industry);
   if (state.currentJob?.industry === industry) {
+    state.currentJob = state.jobQueue.shift() || null;
+    state.cardEnter = true;
+    if (!state.currentJob) state.loadingMatch = true;
+  }
+  if (!state.currentJob || state.jobQueue.length < 4) prefetchDeck(!state.currentJob);
+}
+
+function titleMatchesBlockedKeywords(title, keywords) {
+  if (!title || !keywords?.length) return false;
+  const raw = String(title).toLowerCase();
+  const norm = ` ${raw.replace(/[^a-z0-9]+/g, " ").trim()} `;
+  return keywords.some((kw) => {
+    const k = String(kw || "").trim().toLowerCase();
+    if (!k) return false;
+    if (k.length <= 3) {
+      const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`).test(raw);
+    }
+    if (raw.includes(k)) return true;
+    const nk = k.replace(/[^a-z0-9]+/g, " ").trim();
+    return !!nk && norm.includes(` ${nk} `);
+  });
+}
+
+// Cards already queued in the browser were fetched before the domain block: purge them now.
+function dropQueuedKeywords(keywords) {
+  state.jobQueue = (state.jobQueue || []).filter((j) => !titleMatchesBlockedKeywords(j?.title, keywords));
+  if (state.currentJob && titleMatchesBlockedKeywords(state.currentJob.title, keywords)) {
     state.currentJob = state.jobQueue.shift() || null;
     state.cardEnter = true;
     if (!state.currentJob) state.loadingMatch = true;
@@ -1614,6 +1646,7 @@ async function undoLastSwipe() {
   let unblock = false;
   let unblockIndustry = false;
   let unblockKeyword = "";
+  let unblockKeywords = [];
   if (prev) {
     state.lastSwiped = null;
   } else {
@@ -1624,6 +1657,7 @@ async function undoLastSwipe() {
     unblock = !!entry.unblock;
     unblockIndustry = !!entry.unblockIndustry;
     unblockKeyword = entry.unblockKeyword || "";
+    unblockKeywords = Array.isArray(entry.unblockKeywords) ? entry.unblockKeywords : [];
   }
   state.actedIds.delete(prev.job.id);
   state.jobQueue = (state.jobQueue || []).filter((j) => j?.id !== prev.job.id);
@@ -1640,6 +1674,7 @@ async function undoLastSwipe() {
         action: "undo",
         unblock,
         unblock_keyword: unblockKeyword || null,
+        unblock_keywords: unblockKeywords.length ? unblockKeywords : null,
         unblock_industry: unblockIndustry,
         score: prev.job.raw_score ?? null,
         fit_reasons: prev.job.fit_reasons || [],
