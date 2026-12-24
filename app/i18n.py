@@ -118,6 +118,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "btn_reason_domain": "Wrong field",
         "btn_reason_senior": "Too senior",
         "btn_reason_location": "Location",
+        "btn_reason_custom": "✍️ Other reason",
         "btn_loc_jabodetabek": "🏙️ Jabodetabek",
         "btn_loc_solo_jogja": "🏛️ Solo / Jogja",
         "btn_loc_indonesia": "🇮🇩 All Indonesia",
@@ -241,6 +242,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "skip_reason_prompt": "Hidden 👌 What was off? (1 tap helps me learn)",
         "skip_learned_domain": "✅ Noted — I'll stop showing <b>{keyword}</b> roles. Here's your next match:",
         "skip_thanks": "✅ Thanks for the feedback! Here's your next match:",
+        "skip_custom_prompt": "Type a short reason (e.g. night shift, contract, low salary), or send /cancel.",
         "reminder": (
             "⏰ <b>Deadline Reminder!</b>\n\n"
             "Your saved role <b>{title}</b> @ {company} ({deadline}).\n"
@@ -334,6 +336,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "btn_reason_domain": "Beda bidang",
         "btn_reason_senior": "Terlalu senior",
         "btn_reason_location": "Lokasi kejauhan",
+        "btn_reason_custom": "✍️ Alasan lain",
         "btn_loc_jabodetabek": "🏙️ Jabodetabek",
         "btn_loc_solo_jogja": "🏛️ Solo / Jogja",
         "btn_loc_indonesia": "🇮🇩 Seluruh Indonesia",
@@ -456,6 +459,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "skip_reason_prompt": "Disembunyikan 👌 Kurang cocoknya di mana? (1 klik bantu aku belajar)",
         "skip_learned_domain": "✅ Siap — lowongan <b>{keyword}</b> nggak akan aku tampilkan lagi. Ini lowongan berikutnya:",
         "skip_thanks": "✅ Makasih masukannya! Ini lowongan berikutnya:",
+        "skip_custom_prompt": "Tulis alasan singkatnya (misal: shift malam, kontrak, gaji kurang), atau ketik /batal.",
         "reminder": (
             "⏰ <b>Pengingat Deadline!</b>\n\n"
             "Lowongan tersimpan kamu <b>{title}</b> @ {company} ({deadline}).\n"

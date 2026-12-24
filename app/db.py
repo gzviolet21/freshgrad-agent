@@ -90,7 +90,7 @@ _JOB_COLS = (
 )
 _MATCH_COLS = (
     "id", "user_id", "job_id", "score", "fit_reasons_json",
-    "status", "clicked_at", "reminder_sent_at", "created_at",
+    "status", "dismiss_reason", "dismiss_note", "clicked_at", "reminder_sent_at", "created_at",
 )
 
 
@@ -210,6 +210,8 @@ class Database:
                     score REAL NOT NULL,
                     fit_reasons_json TEXT NOT NULL DEFAULT '[]',
                     status TEXT NOT NULL DEFAULT 'sent',
+                    dismiss_reason TEXT,
+                    dismiss_note TEXT,
                     clicked_at TEXT,
                     reminder_sent_at TEXT,
                     created_at TEXT NOT NULL,
@@ -314,6 +316,12 @@ class Database:
             cv_columns = {r["name"] for r in conn.execute("PRAGMA table_info(user_cvs)").fetchall()}
             if "embedding_blob" not in cv_columns:
                 conn.execute("ALTER TABLE user_cvs ADD COLUMN embedding_blob BLOB")
+
+            match_columns = {r["name"] for r in conn.execute("PRAGMA table_info(matches)").fetchall()}
+            if "dismiss_reason" not in match_columns:
+                conn.execute("ALTER TABLE matches ADD COLUMN dismiss_reason TEXT")
+            if "dismiss_note" not in match_columns:
+                conn.execute("ALTER TABLE matches ADD COLUMN dismiss_note TEXT")
 
             # Migrate legacy JSON embeddings (including 3,072d -> 768d MRL truncation) to float32 BLOB.
             legacy_jobs = conn.execute(
@@ -1265,6 +1273,9 @@ class Database:
     # ── Matches & Clicks ─────────────────────────────────────────────────
 
     def _row_to_match(self, row: sqlite3.Row, prefix: str = "") -> Match:
+        keys = set(row.keys())
+        dr_key = f"{prefix}dismiss_reason"
+        dn_key = f"{prefix}dismiss_note"
         return Match(
             id=row[f"{prefix}id"],
             user_id=row[f"{prefix}user_id"],
@@ -1272,6 +1283,8 @@ class Database:
             score=row[f"{prefix}score"],
             fit_reasons=json.loads(row[f"{prefix}fit_reasons_json"] or "[]"),
             status=row[f"{prefix}status"],
+            dismiss_reason=row[dr_key] if dr_key in keys else None,
+            dismiss_note=row[dn_key] if dn_key in keys else None,
             clicked_at=_from_iso(row[f"{prefix}clicked_at"]),
             reminder_sent_at=_from_iso(row[f"{prefix}reminder_sent_at"]),
             created_at=_from_iso(row[f"{prefix}created_at"]) or _utcnow(),
@@ -1302,12 +1315,33 @@ class Database:
             ).fetchone()
             return self._row_to_match(row)
 
-    def update_match_status(self, user_id: int, job_id: int, status: MatchStatus) -> Optional[Match]:
+    def update_match_status(
+        self,
+        user_id: int,
+        job_id: int,
+        status: MatchStatus,
+        *,
+        dismiss_reason: Optional[str] = None,
+        dismiss_note: Optional[str] = None,
+    ) -> Optional[Match]:
+        clean_reason = (dismiss_reason or "").strip().lower()[:32] or None
+        clean_note = " ".join((dismiss_note or "").split()).strip()[:200] or None
         with self._conn() as conn:
-            conn.execute(
-                "UPDATE matches SET status = ? WHERE user_id = ? AND job_id = ?",
-                (status, user_id, job_id),
-            )
+            if status != "dismissed":
+                conn.execute(
+                    "UPDATE matches SET status = ?, dismiss_reason = NULL, dismiss_note = NULL WHERE user_id = ? AND job_id = ?",
+                    (status, user_id, job_id),
+                )
+            elif clean_reason is not None or clean_note is not None:
+                conn.execute(
+                    "UPDATE matches SET status = ?, dismiss_reason = ?, dismiss_note = ? WHERE user_id = ? AND job_id = ?",
+                    (status, clean_reason, clean_note, user_id, job_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE matches SET status = ? WHERE user_id = ? AND job_id = ?",
+                    (status, user_id, job_id),
+                )
             row = conn.execute(
                 "SELECT * FROM matches WHERE user_id = ? AND job_id = ?",
                 (user_id, job_id),
@@ -1597,10 +1631,11 @@ class Database:
 
             match_rows = conn.execute(
                 """
-                SELECT j.source, m.status, m.score
+                SELECT j.source, j.title, m.status, m.score, m.dismiss_reason, m.dismiss_note, m.created_at
                 FROM matches m
                 JOIN jobs j ON j.id = m.job_id
                 WHERE m.created_at >= ?
+                ORDER BY m.id DESC
                 """,
                 (cutoff,),
             ).fetchall()
@@ -1644,6 +1679,8 @@ class Database:
         overall_dismissed = 0
         overall_pending = 0
         overall_score_sum = 0.0
+        dismiss_reason_counts: Counter[str] = Counter()
+        recent_custom_reasons: list[dict[str, str]] = []
 
         for r in match_rows:
             fam = _family(r["source"])
@@ -1663,6 +1700,19 @@ class Database:
             elif status == "dismissed":
                 bucket["dismissed"] += 1
                 overall_dismissed += 1
+                reason_val = (r["dismiss_reason"] or "").strip().lower()
+                if reason_val:
+                    dismiss_reason_counts[reason_val] += 1
+                note_val = (r["dismiss_note"] or "").strip()
+                if note_val and len(recent_custom_reasons) < 20:
+                    recent_custom_reasons.append(
+                        {
+                            "note": note_val,
+                            "job_title": str(r["title"] or ""),
+                            "source_family": fam,
+                            "created_at": str(r["created_at"] or ""),
+                        }
+                    )
             else:
                 overall_pending += 1
 
@@ -1724,5 +1774,7 @@ class Database:
             "top_blocked_keywords": [
                 {"keyword": kw, "users": cnt} for kw, cnt in kw_counts.most_common(15)
             ],
+            "dismiss_reasons": dict(dismiss_reason_counts.most_common()),
+            "recent_custom_reasons": recent_custom_reasons,
             "quota_source_last_runs": {r["source_prefix"]: r["last_run_at"] for r in run_rows},
         }

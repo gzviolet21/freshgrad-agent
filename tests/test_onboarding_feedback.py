@@ -339,10 +339,14 @@ def test_next_match_button_labels() -> None:
 
 
 def test_skip_reason_keyboard_labels_and_callbacks() -> None:
-    assert _labels(_skip_reason_keyboard(9, "en")) == ["Wrong field", "Too senior", "Location", "➡️ Next Match"]
-    assert _labels(_skip_reason_keyboard(9, "id")) == ["Beda bidang", "Terlalu senior", "Lokasi kejauhan", "➡️ Loker Berikutnya"]
+    assert _labels(_skip_reason_keyboard(9, "en")) == [
+        "Wrong field", "Too senior", "Location", "✍️ Other reason", "➡️ Next Match"
+    ]
+    assert _labels(_skip_reason_keyboard(9, "id")) == [
+        "Beda bidang", "Terlalu senior", "Lokasi kejauhan", "✍️ Alasan lain", "➡️ Loker Berikutnya"
+    ]
     assert _callbacks(_skip_reason_keyboard(9, "id")) == [
-        "skip_reason:domain:9", "skip_reason:senior:9", "skip_reason:location:9", "more:9"
+        "skip_reason:domain:9", "skip_reason:senior:9", "skip_reason:location:9", "skip_reason:custom:9", "more:9"
     ]
 
 
@@ -395,7 +399,48 @@ def test_skip_reason_senior_or_location_thanks_and_moves_on(tmp_path, reason) ->
     assert svc.db.get_user(uid).negative_keywords == []
     assert q.message.replies[0][0] == t("en", "skip_thanks")
     assert len(bot.sent) == 1
-    assert svc.db.list_user_matches(uid, statuses=["dismissed"])[0][1].id == sales.id
+    match, job = svc.db.list_user_matches(uid, statuses=["dismissed"])[0]
+    assert job.id == sales.id
+    assert match.dismiss_reason == reason
+
+
+def test_skip_reason_custom_captures_note_and_sends_next_match(tmp_path) -> None:
+    svc, bot, uid = _service(tmp_path, lang="id")
+    sales, _ = _ready_user_with_jobs(svc, uid)
+
+    q = _press(svc, f"skip_reason:custom:{sales.id}")
+    assert q.message.replies[0][0] == t("id", "skip_custom_prompt")
+    assert bot.sent == []
+
+    msg = _Message()
+    msg.text = "Shift malam dan gaji di bawah UMR"
+    asyncio.run(svc.handle_text(SimpleNamespace(effective_user=_tg_user(), message=msg), SimpleNamespace()))
+
+    assert msg.replies[0][0] == t("id", "skip_thanks")
+    assert len(bot.sent) == 1
+    assert "Junior Software Engineer" in bot.sent[0]["text"]
+    match, job = svc.db.list_user_matches(uid, statuses=["dismissed"])[0]
+    assert job.id == sales.id
+    assert match.dismiss_reason == "custom"
+    assert match.dismiss_note == "Shift malam dan gaji di bawah UMR"
+    assert uid not in getattr(svc, "_pending_skip_note", {})
+
+
+def test_skip_reason_custom_cancel_clears_pending_without_saving_note(tmp_path) -> None:
+    svc, bot, uid = _service(tmp_path, lang="id")
+    sales, _ = _ready_user_with_jobs(svc, uid)
+
+    _press(svc, f"skip_reason:custom:{sales.id}")
+    msg = _Message()
+    msg.text = "/batal"
+    asyncio.run(svc.cmd_cancel(SimpleNamespace(effective_user=_tg_user(), message=msg), SimpleNamespace()))
+
+    assert msg.replies[0][0] == t("id", "skip_thanks")
+    assert len(bot.sent) == 1
+    match, _ = svc.db.list_user_matches(uid, statuses=["dismissed"])[0]
+    assert match.dismiss_reason == "custom"
+    assert match.dismiss_note is None
+    assert uid not in getattr(svc, "_pending_skip_note", {})
 
 
 def test_skip_reason_domain_generic_title_learns_nothing(tmp_path) -> None:

@@ -508,3 +508,42 @@ def test_web_sample_match_and_referral_attribution(tmp_path) -> None:
     assert up.status_code == 200
     stats = db.get_referral_stats()
     assert {"source": "tiktok", "signups": 1, "with_cv": 1} in stats["signups_by_source"]
+
+
+def test_web_custom_rejection_reason_persists_blocks_and_undoes(tmp_path) -> None:
+    client, db = _make_web_client(tmp_path)
+    client.get("/api/web/me")
+    res = client.post(
+        "/api/web/matches/1/action",
+        json={
+            "action": "dismiss",
+            "reason": "custom",
+            "custom_reason": "  Shift   malam tidak cocok  ",
+            "block_custom_keyword": True,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["learned_keyword"] == "shift malam tidak cocok"
+    assert "shift malam tidak cocok" in body["user"]["negative_keywords"]
+
+    uid = body["user"]["id"]
+    match, _ = db.list_user_matches(uid, statuses=["dismissed"])[0]
+    assert match.dismiss_reason == "custom"
+    assert match.dismiss_note == "Shift malam tidak cocok"
+
+    # Metrics expose dismiss_reasons and anonymized recent_custom_reasons
+    metrics = db.get_match_metrics(days=30)
+    assert metrics["dismiss_reasons"]["custom"] == 1
+    assert any(r["note"] == "Shift malam tidak cocok" for r in metrics["recent_custom_reasons"])
+
+    # Undo clears dismiss_reason/dismiss_note and unblocks custom keyword
+    undo = client.post(
+        "/api/web/matches/1/action",
+        json={"action": "undo", "unblock": True, "unblock_keyword": "shift malam tidak cocok"},
+    )
+    assert undo.status_code == 200
+    assert "shift malam tidak cocok" not in undo.json()["user"]["negative_keywords"]
+    restored, _ = db.list_user_matches(uid, statuses=["sent"])[0]
+    assert restored.dismiss_reason is None and restored.dismiss_note is None
+

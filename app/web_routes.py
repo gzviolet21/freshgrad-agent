@@ -171,9 +171,12 @@ class WebPreferencesPatch(BaseModel):
 
 class WebMatchAction(BaseModel):
     action: Literal["save", "saved", "applied", "interviewing", "dismiss", "undo", "seen"]
-    reason: Optional[Literal["domain", "senior", "location", "industry"]] = None
-    # undo only: also drop the keyword that skipping this job ("domain" reason) blocked.
+    reason: Optional[Literal["domain", "senior", "location", "industry", "custom"]] = None
+    custom_reason: Optional[str] = None
+    block_custom_keyword: bool = False
+    # undo only: also drop the keyword that skipping this job ("domain" or custom block) added.
     unblock: bool = False
+    unblock_keyword: Optional[str] = None
     # undo only: also drop the industry that skipping this job ("industry" reason) blocked.
     unblock_industry: bool = False
     score: Optional[float] = None
@@ -788,6 +791,9 @@ def register_web_routes(
             raise HTTPException(status_code=404, detail="Job not found")
 
         status: MatchStatus = _ACTION_STATUS_MAP[body.action]
+        clean_custom = " ".join((body.custom_reason or "").split()).strip()[:200]
+        dismiss_reason = body.reason if body.action == "dismiss" else None
+        dismiss_note = clean_custom if (body.action == "dismiss" and body.reason == "custom" and clean_custom) else None
         if body.action == "seen":
             # Record queued card as sent without overwriting an existing saved/dismissed status.
             existing = next(
@@ -800,12 +806,24 @@ def register_web_routes(
             else:
                 status = existing.status
         else:
-            updated = db.update_match_status(user.id, job_id, status)
+            updated = db.update_match_status(
+                user.id,
+                job_id,
+                status,
+                dismiss_reason=dismiss_reason,
+                dismiss_note=dismiss_note,
+            )
             if updated is None:
                 raw_score = body.score if body.score is not None else 0.75
                 db.create_match(user.id, job_id, raw_score, body.fit_reasons or [])
                 if status != "sent":
-                    db.update_match_status(user.id, job_id, status)
+                    db.update_match_status(
+                        user.id,
+                        job_id,
+                        status,
+                        dismiss_reason=dismiss_reason,
+                        dismiss_note=dismiss_note,
+                    )
 
         learned_keyword = ""
         blocked_industry = ""
@@ -826,9 +844,14 @@ def register_web_routes(
                 negs = merge_negative_keywords(user.negative_keywords, [kw])
                 user = db.update_user(user.id, negative_keywords=negs)
                 learned_keyword = kw
+        elif body.action == "dismiss" and body.reason == "custom" and body.block_custom_keyword and clean_custom:
+            kw = clean_custom[:60].strip().lower()
+            if len(kw) >= 3:
+                negs = merge_negative_keywords(user.negative_keywords, [kw])
+                user = db.update_user(user.id, negative_keywords=negs)
+                learned_keyword = kw
         elif body.action == "undo" and body.unblock:
-            kw = negative_keyword_from_title(job.title)
-            kw = (kw or "").strip().lower()
+            kw = (body.unblock_keyword or negative_keyword_from_title(job.title) or "").strip().lower()
             current = user.negative_keywords or []
             if kw and any(k.strip().lower() == kw for k in current):
                 negs = [k for k in current if k.strip().lower() != kw]

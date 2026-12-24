@@ -178,6 +178,9 @@ def _skip_reason_keyboard(job_id: int, lang: Lang = DEFAULT_LANG) -> InlineKeybo
             ],
             [
                 InlineKeyboardButton(t(lang, "btn_reason_location"), callback_data=f"skip_reason:location:{job_id}"),
+                InlineKeyboardButton(t(lang, "btn_reason_custom"), callback_data=f"skip_reason:custom:{job_id}"),
+            ],
+            [
                 InlineKeyboardButton(t(lang, "btn_more"), callback_data=f"more:{job_id}"),
             ],
         ]
@@ -247,6 +250,7 @@ class TelegramBotService:
         self.core = AgentCore(db=db, ai=ai, settings=settings)
         self._matching_users: set[int] = set()
         self._tailoring_users: set[int] = set()
+        self._pending_skip_note: dict[int, int] = {}
         self._register_handlers()
 
     def poller_status(self, stale_after: float = POLLER_STALE_AFTER_SECONDS) -> dict[str, object]:
@@ -280,6 +284,7 @@ class TelegramBotService:
         self.app.add_handler(CommandHandler("reset", self.cmd_reset))
         self.app.add_handler(CommandHandler(["lang", "language", "bahasa"], self.cmd_lang))
         self.app.add_handler(CommandHandler(["help", "bantuan"], self.cmd_help))
+        self.app.add_handler(CommandHandler(["cancel", "batal"], self.cmd_cancel))
         self.app.add_handler(CommandHandler("template", self.cmd_template))
         self.app.add_handler(MessageHandler(filters.Document.ALL, self.handle_document))
         self.app.add_handler(MessageHandler(filters.PHOTO, self.handle_photo))
@@ -415,6 +420,18 @@ class TelegramBotService:
             return
         user = self._user_from_update(update)
         await update.message.reply_html(t(lang_of(user), "help_full"))
+
+    async def cmd_cancel(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not update.effective_user or not update.message:
+            return
+        user = self._user_from_update(update)
+        lang = lang_of(user)
+        pending_notes: Optional[dict[int, int]] = getattr(self, "_pending_skip_note", None)
+        if pending_notes and user.id in pending_notes:
+            pending_notes.pop(user.id, None)
+            await update.message.reply_html(t(lang, "skip_thanks"))
+            chat_id = getattr(update.message, "chat_id", None) or update.effective_user.id
+            await self._send_top_matches(chat_id, user, count=1)
 
     async def cmd_template(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Send the blank, fillable ATS CV template (.docx) in the user's language."""
@@ -648,6 +665,22 @@ class TelegramBotService:
         lang = lang_of(user)
         text = update.message.text.strip()
 
+        pending_notes: Optional[dict[int, int]] = getattr(self, "_pending_skip_note", None)
+        if pending_notes and user.id in pending_notes:
+            pending_job_id = pending_notes.pop(user.id)
+            if text.lower() not in ("/batal", "/cancel", "batal", "cancel"):
+                self.db.update_match_status(
+                    user.id,
+                    pending_job_id,
+                    "dismissed",
+                    dismiss_reason="custom",
+                    dismiss_note=text,
+                )
+            await update.message.reply_html(t(lang, "skip_thanks"))
+            chat_id = getattr(update.message, "chat_id", None) or update.effective_user.id
+            await self._send_top_matches(chat_id, user, count=1)
+            return
+
         if user.onboarding_step == "editing_roles":
             cv = self.db.get_user_cv(user.id)
             if cv:
@@ -777,9 +810,18 @@ class TelegramBotService:
                 return
             reason, job_id = parts[1], int(parts[2])
             job = self.db.get_job(job_id)
-            if job is None or reason not in ("domain", "senior", "location"):
+            if job is None or reason not in ("domain", "senior", "location", "custom"):
                 return
-            self.db.update_match_status(user.id, job_id, "dismissed")
+            if reason == "custom":
+                self.db.update_match_status(user.id, job_id, "dismissed", dismiss_reason="custom")
+                pending_notes = getattr(self, "_pending_skip_note", None)
+                if pending_notes is None:
+                    pending_notes = {}
+                    self._pending_skip_note = pending_notes
+                pending_notes[user.id] = job_id
+                await query.message.reply_text(t(lang, "skip_custom_prompt"))
+                return
+            self.db.update_match_status(user.id, job_id, "dismissed", dismiss_reason=reason)
             text = t(lang, "skip_thanks")
             if reason == "domain":
                 keyword = negative_keyword_from_title(job.title)

@@ -116,6 +116,8 @@ class Match(BaseModel):
     score: float
     fit_reasons: list[str] = Field(default_factory=list)
     status: MatchStatus = "sent"
+    dismiss_reason: Optional[str] = None
+    dismiss_note: Optional[str] = None
     clicked_at: Optional[datetime] = None
     reminder_sent_at: Optional[datetime] = None
     created_at: datetime

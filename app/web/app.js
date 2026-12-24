@@ -157,6 +157,11 @@ const I18N = {
     skip_senior: "Terlalu senior",
     skip_location: "Lokasi kejauhan",
     skip_industry: "Bukan industri ini (blokir {ind})",
+    skip_custom_label: "Alasan lain (opsional)",
+    skip_custom_ph: "Misal: shift malam, kontrak, gaji kurang...",
+    skip_custom_submit: "Lewati",
+    skip_custom_block: "Sembunyikan juga loker dengan kata ini",
+    skip_custom_saved_toast: "Makasih masukannya!",
     industry_blocked_toast: "Industri diblokir: {ind}",
     blocked_ind_title: "Industri diblokir",
     blocked_ind_hint: "Ketuk untuk tampilkan lagi.",
@@ -301,6 +306,11 @@ const I18N = {
     skip_senior: "Too senior",
     skip_location: "Location too far",
     skip_industry: "Not this industry (block {ind})",
+    skip_custom_label: "Other reason (optional)",
+    skip_custom_ph: "e.g. night shift, contract, low salary...",
+    skip_custom_submit: "Skip",
+    skip_custom_block: "Also hide jobs matching this phrase",
+    skip_custom_saved_toast: "Thanks for the feedback!",
     industry_blocked_toast: "Industry blocked: {ind}",
     blocked_ind_title: "Blocked industries",
     blocked_ind_hint: "Tap to show it again.",
@@ -397,9 +407,9 @@ function saveSkipStack() {
   try { localStorage.setItem(SKIP_STACK_KEY, JSON.stringify(state.skipStack)); } catch {}
 }
 
-function pushSkip(job, unblock = false, unblockIndustry = false) {
+function pushSkip(job, unblock = false, unblockIndustry = false, unblockKeyword = "") {
   state.skipStack = state.skipStack.filter((e) => e.job.id !== job.id);
-  state.skipStack.push({ job: { ...job }, unblock, unblockIndustry });
+  state.skipStack.push({ job: { ...job }, unblock, unblockIndustry, unblockKeyword });
   if (state.skipStack.length > SKIP_STACK_MAX) state.skipStack = state.skipStack.slice(-SKIP_STACK_MAX);
   saveSkipStack();
 }
@@ -1532,7 +1542,7 @@ async function prefetchDeck(replaceCurrent = false) {
   }
 }
 
-async function completeSwipe(job, action, keepIfSaveButton = false, reason = null) {
+async function completeSwipe(job, action, keepIfSaveButton = false, reason = null, extra = null) {
   if (!job) return;
   if (keepIfSaveButton && action === "save") {
     await actOnJob(job.id, "save", false, null, job);
@@ -1552,11 +1562,11 @@ async function completeSwipe(job, action, keepIfSaveButton = false, reason = nul
     renderLoker();
   }
 
-  const res = await actOnJob(job.id, action, false, reason, job);
+  const res = await actOnJob(job.id, action, false, reason, job, extra);
   if (action === "dismiss") {
     // The last action is now on the skip stack; lastSwiped only tracks an undoable save.
     if (state.lastSwiped?.job?.id === job.id) state.lastSwiped = null;
-    pushSkip(job, !!res?.learned_keyword, !!res?.blocked_industry);
+    pushSkip(job, !!res?.learned_keyword, !!res?.blocked_industry, res?.learned_keyword || "");
     if (res?.blocked_industry) dropQueuedIndustry(res.blocked_industry);
     renderAll();
   }
@@ -1603,6 +1613,7 @@ async function undoLastSwipe() {
   let prev = state.lastSwiped;
   let unblock = false;
   let unblockIndustry = false;
+  let unblockKeyword = "";
   if (prev) {
     state.lastSwiped = null;
   } else {
@@ -1612,6 +1623,7 @@ async function undoLastSwipe() {
     prev = entry;
     unblock = !!entry.unblock;
     unblockIndustry = !!entry.unblockIndustry;
+    unblockKeyword = entry.unblockKeyword || "";
   }
   state.actedIds.delete(prev.job.id);
   state.jobQueue = (state.jobQueue || []).filter((j) => j?.id !== prev.job.id);
@@ -1627,6 +1639,7 @@ async function undoLastSwipe() {
       body: JSON.stringify({
         action: "undo",
         unblock,
+        unblock_keyword: unblockKeyword || null,
         unblock_industry: unblockIndustry,
         score: prev.job.raw_score ?? null,
         fit_reasons: prev.job.fit_reasons || [],
@@ -1640,13 +1653,15 @@ async function undoLastSwipe() {
   }
 }
 
-async function actOnJob(jobId, action, reloadOnDismiss = true, reason = null, jobObj = null) {
+async function actOnJob(jobId, action, reloadOnDismiss = true, reason = null, jobObj = null, extra = null) {
   try {
     const res = await api(`/api/web/matches/${jobId}/action`, {
       method: "POST",
       body: JSON.stringify({
         action,
         reason,
+        custom_reason: extra?.custom_reason || null,
+        block_custom_keyword: !!extra?.block_custom_keyword,
         score: jobObj?.raw_score ?? null,
         fit_reasons: jobObj?.fit_reasons || null,
       }),
@@ -1659,7 +1674,8 @@ async function actOnJob(jobId, action, reloadOnDismiss = true, reason = null, jo
       renderAll();
     } else if (action === "dismiss") {
       if (res.learned_keyword) showToast(`Blokir: ${res.learned_keyword}`);
-      if (res.blocked_industry) showToast(tr("industry_blocked_toast", { ind: res.blocked_industry }));
+      else if (res.blocked_industry) showToast(tr("industry_blocked_toast", { ind: res.blocked_industry }));
+      else if (reason === "custom" && extra?.custom_reason) showToast(tr("skip_custom_saved_toast"));
       if (reloadOnDismiss) await advanceDeck(jobObj, "dismiss");
     }
     return res;
@@ -1678,12 +1694,23 @@ function openSkipSheet(jobId) {
       <button class="btn btn-outline btn-full" id="sk-senior">${esc(tr("skip_senior"))}</button>
       <button class="btn btn-outline btn-full" id="sk-loc">${esc(tr("skip_location"))}</button>
       ${job?.industry ? `<button class="btn btn-outline btn-full" id="sk-ind">${esc(tr("skip_industry", { ind: job.industry }))}</button>` : ""}
-    </div>`
+    </div>
+    <form id="sk-custom-form" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+      <label for="sk-custom-input" class="small-muted" style="display:block;margin-bottom:6px;font-weight:600">${esc(tr("skip_custom_label"))}</label>
+      <div class="inline-form">
+        <input id="sk-custom-input" type="text" maxlength="200" placeholder="${esc(tr("skip_custom_ph"))}" />
+        <button type="submit" class="btn btn-primary" id="sk-custom-submit">${esc(tr("skip_custom_submit"))}</button>
+      </div>
+      <label class="small-muted" style="display:flex;align-items:center;gap:6px;margin-top:8px;cursor:pointer">
+        <input id="sk-custom-block" type="checkbox" style="width:auto;margin:0" />
+        <span>${esc(tr("skip_custom_block"))}</span>
+      </label>
+    </form>`
   );
-  const handleReason = async (reason) => {
+  const handleReason = async (reason, extra = null) => {
     closeSheet();
     if (!job) {
-      actOnJob(jobId, "dismiss", true, reason, null);
+      actOnJob(jobId, "dismiss", true, reason, null, extra);
       return;
     }
     if (state.cardBusy) return;
@@ -1691,7 +1718,7 @@ function openSkipSheet(jobId) {
     try {
       // Same path as a left swipe: fly out, then advance the deck once.
       await flyOutCard(-1, "stamp-skip");
-      await completeSwipe(job, "dismiss", false, reason);
+      await completeSwipe(job, "dismiss", false, reason, extra);
     } finally {
       state.cardBusy = false;
     }
@@ -1700,6 +1727,16 @@ function openSkipSheet(jobId) {
   $("#sk-senior").onclick = () => handleReason("senior");
   $("#sk-loc").onclick = () => handleReason("location");
   if ($("#sk-ind")) $("#sk-ind").onclick = () => handleReason("industry");
+  $("#sk-custom-form").onsubmit = (e) => {
+    e.preventDefault();
+    const note = ($("#sk-custom-input").value || "").trim();
+    if (!note) {
+      $("#sk-custom-input").focus();
+      return;
+    }
+    const blockKw = !!$("#sk-custom-block")?.checked;
+    handleReason("custom", { custom_reason: note, block_custom_keyword: blockKw });
+  };
 }
 
 async function openTailoringSheet(jobId) {
