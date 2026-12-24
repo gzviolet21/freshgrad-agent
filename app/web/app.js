@@ -9,7 +9,7 @@ const ICONS = {
   building: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01"/><path d="M16 6h.01"/><path d="M12 6h.01"/><path d="M12 10h.01"/><path d="M12 14h.01"/><path d="M16 10h.01"/><path d="M16 14h.01"/><path d="M8 10h.01"/><path d="M8 14h.01"/></svg>',
   shieldCheck: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>',
   check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
-  spark: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>',
+  search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
   external: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
   bookmark: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>',
   bookmarkFilled: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>',
@@ -142,7 +142,11 @@ const I18N = {
     reset_confirm_title: "Reset Feed Loker?",
     reset_confirm_desc: "Semua riwayat loker yang sudah kamu lihat atau lewati akan dihapus dari feed. Loker tersimpan tetap aman.",
     cancel_btn: "Batal",
-    reset_confirm_action: "Ya, Reset Feed",
+    reset_confirm_action: "Tahan untuk Reset Feed",
+    hold_confirm_hint: "Tahan tombol sampai penuh untuk konfirmasi",
+    saved_search_ph: "Cari loker tersimpan...",
+    saved_search_empty: "Tidak ada loker yang cocok dengan pencarian.",
+    saved_header_count: "{n} tersimpan",
     tailor_title: "Paket Lamaran Siap Kirim",
     tailor_gaps_title: "⚠️ Loker ini juga minta:",
     tailor_gaps_note: "CV kamu belum menunjukkan ini, jadi tidak dimasukkan. Tambahkan hanya kalau memang benar.",
@@ -168,7 +172,7 @@ const I18N = {
     delete_saved: "Hapus",
     delete_saved_title: "Hapus dari Tersimpan?",
     delete_saved_desc: "Loker ini dihapus dari daftar Tersimpan dan tidak muncul lagi di feed.",
-    delete_saved_action: "Ya, Hapus",
+    delete_saved_action: "Tahan untuk Hapus",
     deleted_saved_toast: "Dihapus dari Tersimpan",
     copied: "Disalin ke clipboard!",
     saved_toast: "Lowongan disimpan!",
@@ -291,7 +295,11 @@ const I18N = {
     reset_confirm_title: "Reset Job Feed?",
     reset_confirm_desc: "All seen and skipped jobs in your feed will be cleared. Saved applications stay intact.",
     cancel_btn: "Cancel",
-    reset_confirm_action: "Yes, Reset Feed",
+    reset_confirm_action: "Hold to Reset Feed",
+    hold_confirm_hint: "Press and hold until full to confirm",
+    saved_search_ph: "Search saved jobs...",
+    saved_search_empty: "No saved jobs match your search.",
+    saved_header_count: "{n} saved",
     tailor_title: "Ready-to-Send Application Kit",
     tailor_gaps_title: "⚠️ The job also asks for:",
     tailor_gaps_note: "Your CV doesn't show these, so they were left out. Only add them if they're true.",
@@ -317,7 +325,7 @@ const I18N = {
     delete_saved: "Delete",
     delete_saved_title: "Remove from Saved?",
     delete_saved_desc: "This job leaves your Saved list and won't come back to the feed.",
-    delete_saved_action: "Yes, Delete",
+    delete_saved_action: "Hold to Delete",
     deleted_saved_toast: "Removed from Saved",
     copied: "Copied to clipboard!",
     saved_toast: "Saved to pipeline!",
@@ -384,6 +392,9 @@ const state = {
   // the next card, filter changes and a page reload.
   skipStack: loadSkipStack(),
   savedItems: [],
+  savedSearch: "",
+  savedSearchOpen: false,
+  wasSkeleton: false,
   chatHistory: [],
   loadingMatch: false,
   prefetching: false,
@@ -562,19 +573,160 @@ function applyButtonHtml(job, cls) {
   return `<a class="${cls}" href="${esc(job.apply_url)}" target="_blank" rel="noopener noreferrer">${ICONS.external}<span>${label}</span></a>`;
 }
 
+function liquidHeartIcon(filled) {
+  return `<span class="liquid-heart-wrap" aria-hidden="true">
+    <svg class="liquid-heart${filled ? " is-filled" : ""}" viewBox="0 0 24 24" fill="none">
+      <defs>
+        <clipPath id="sl-heart-clip">
+          <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
+        </clipPath>
+      </defs>
+      <g clip-path="url(#sl-heart-clip)">
+        <rect class="liquid-wave" x="0" y="0" width="24" height="24" fill="var(--accent)"/>
+      </g>
+      <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" fill="none"/>
+    </svg>
+  </span>`;
+}
+
+function triggerSquash(el) {
+  if (!el || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  el.classList.remove("is-squashing");
+  void el.offsetWidth;
+  el.classList.add("is-squashing");
+}
+
+function attachMagnetic(el, maxPull = 5) {
+  if (!el || el.dataset.magneticBound === "1") return;
+  if (!window.matchMedia?.("(hover: hover) and (pointer: fine)").matches) return;
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  el.dataset.magneticBound = "1";
+  el.classList.add("is-magnetic");
+  el.addEventListener("pointermove", (e) => {
+    const rect = el.getBoundingClientRect();
+    const rx = (e.clientX - rect.left - rect.width / 2) / Math.max(1, rect.width / 2);
+    const ry = (e.clientY - rect.top - rect.height / 2) / Math.max(1, rect.height / 2);
+    el.classList.add("is-magnetic-active");
+    el.style.transform = `translate3d(${(rx * maxPull).toFixed(1)}px, ${(ry * maxPull).toFixed(1)}px, 0)`;
+  });
+  const reset = () => {
+    el.classList.remove("is-magnetic-active");
+    el.style.transform = "";
+  };
+  el.addEventListener("pointerleave", reset);
+  el.addEventListener("pointercancel", reset);
+}
+
+function attachHoldToConfirm(btn, onConfirm, durationMs = 700) {
+  if (!btn) return;
+  let rafId = 0;
+  let start = 0;
+  let fired = false;
+
+  const setProgress = (p) => {
+    btn.style.setProperty("--hold-progress", String(Math.max(0, Math.min(1, p))));
+  };
+  const cancel = () => {
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = 0;
+    if (!fired) {
+      btn.classList.remove("is-holding");
+      setProgress(0);
+    }
+  };
+  const complete = async () => {
+    if (fired) return;
+    fired = true;
+    btn.classList.remove("is-holding");
+    btn.classList.add("is-confirmed");
+    setProgress(1);
+    btn.disabled = true;
+    await onConfirm();
+  };
+  const tick = (now) => {
+    const p = Math.min(1, (now - start) / durationMs);
+    setProgress(p);
+    if (p >= 1) {
+      rafId = 0;
+      complete();
+      return;
+    }
+    rafId = requestAnimationFrame(tick);
+  };
+
+  btn.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (fired || btn.disabled) return;
+    e.preventDefault();
+    start = performance.now();
+    btn.classList.add("is-holding");
+    try { btn.setPointerCapture(e.pointerId); } catch {}
+    rafId = requestAnimationFrame(tick);
+  });
+  btn.addEventListener("pointerup", cancel);
+  btn.addEventListener("pointerleave", cancel);
+  btn.addEventListener("pointercancel", cancel);
+  // Keyboard accessibility: Enter / Space confirms cleanly.
+  btn.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      complete();
+    }
+  });
+}
+
+function setButtonProgress(btn, mode) {
+  if (!btn) return;
+  btn.classList.remove("is-progress", "is-done");
+  btn.querySelector(".btn-progress-bar")?.remove();
+  if (mode === "loading") {
+    btn.classList.add("is-progress");
+    btn.setAttribute("aria-busy", "true");
+    const bar = document.createElement("span");
+    bar.className = "btn-progress-bar";
+    bar.setAttribute("aria-hidden", "true");
+    btn.appendChild(bar);
+  } else if (mode === "done") {
+    btn.removeAttribute("aria-busy");
+    btn.classList.add("is-done");
+    setTimeout(() => btn.classList.remove("is-done"), 360);
+  } else {
+    btn.removeAttribute("aria-busy");
+  }
+}
+
+function syncNavGlider() {
+  const nav = $(".bottom-nav");
+  const glider = $("#nav-pill-glider");
+  const activeWrap = nav?.querySelector(".nav-item.active .nav-icon-wrap");
+  if (!nav || !glider || !activeWrap) return;
+  const navRect = nav.getBoundingClientRect();
+  const wrapRect = activeWrap.getBoundingClientRect();
+  if (!wrapRect.width || !navRect.width) return;
+  const x = wrapRect.left - navRect.left;
+  const y = wrapRect.top - navRect.top;
+  glider.style.width = `${wrapRect.width}px`;
+  glider.style.height = `${wrapRect.height}px`;
+  glider.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+  glider.style.opacity = "1";
+  nav.classList.add("has-glider");
+}
+
 function openFormApplySheet(job) {
+  const originEl = arguments.length > 1 ? arguments[1] : null;
   const excerpt = job.description_excerpt
     ? `<h3 class="reasons-title">${esc(tr("form_sheet_excerpt"))}</h3><p class="form-excerpt">${esc(job.description_excerpt)}</p>`
     : "";
   openSheet(
     tr("form_sheet_title"),
     `<p class="empty-desc">${esc(tr("form_sheet_desc"))}</p>
-     <p class="form-job-title">${esc(job.title)} · ${esc(job.company)}</p>
+     <p class="form-job-title">${esc(job.title)} ${esc(job.company)}</p>
      ${excerpt}
      <div class="action-grid" style="margin-top:12px">
        ${job.source_url ? `<a class="btn btn-outline" href="${esc(job.source_url)}" target="_blank" rel="noopener noreferrer">${ICONS.fileText} ${esc(tr("form_open_post"))}</a>` : ""}
        <a class="btn btn-primary" href="${esc(job.apply_url)}" target="_blank" rel="noopener noreferrer">${ICONS.external} ${esc(tr("form_open_form"))}</a>
-     </div>`
+     </div>`,
+    originEl
   );
 }
 
@@ -583,7 +735,7 @@ function bindFormApply(root, jobsById) {
     btn.onclick = (e) => {
       e.stopPropagation();
       const job = jobsById(Number(btn.dataset.formApply));
-      if (job) openFormApplySheet(job);
+      if (job) openFormApplySheet(job, btn);
     };
   });
 }
@@ -647,10 +799,25 @@ async function copyText(text) {
 let lastFocusedEl = null;
 let sheetKeydownHandler = null;
 
-function openSheet(title, htmlContent) {
+function openSheet(title, htmlContent, originEl = null) {
   const backdrop = $("#sheet-backdrop");
-  if (backdrop.classList.contains("hidden")) {
+  const sheetCard = backdrop.querySelector(".sheet-card");
+  const wasHidden = backdrop.classList.contains("hidden");
+  if (wasHidden) {
     lastFocusedEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+  const sourceEl = originEl instanceof HTMLElement ? originEl : lastFocusedEl;
+  if (sheetCard) {
+    if (sourceEl && typeof sourceEl.getBoundingClientRect === "function") {
+      const r = sourceEl.getBoundingClientRect();
+      const vw = Math.max(1, window.innerWidth);
+      const ox = Math.max(12, Math.min(88, Math.round(((r.left + r.width / 2) / vw) * 100)));
+      sheetCard.style.setProperty("--sheet-ox", `${ox}%`);
+      sheetCard.style.setProperty("--sheet-oy", "100%");
+      sheetCard.classList.add("from-origin");
+    } else {
+      sheetCard.classList.remove("from-origin");
+    }
   }
   $("#sheet-title").textContent = title;
   $("#sheet-body").innerHTML = htmlContent;
@@ -682,22 +849,25 @@ function closeSheet() {
   }
 }
 
-function openConfirmSheet({ title, desc, confirmLabel, cancelLabel, onConfirm }) {
+function openConfirmSheet({ title, desc, confirmLabel, cancelLabel, onConfirm, originEl = null }) {
   openSheet(
     title,
     `<p class="empty-desc">${esc(desc)}</p>
      <div class="action-grid" style="margin-top:0">
        <button type="button" class="btn btn-outline" id="confirm-cancel">${esc(cancelLabel)}</button>
-       <button type="button" class="btn btn-danger-soft" id="confirm-ok">${esc(confirmLabel)}</button>
-     </div>`
+       <button type="button" class="btn btn-danger-soft btn-hold" id="confirm-ok">
+         <span class="btn-hold-fill" aria-hidden="true"></span>
+         <span class="btn-hold-label">${esc(confirmLabel)}</span>
+       </button>
+     </div>
+     <p class="hold-hint">${esc(tr("hold_confirm_hint"))}</p>`,
+    originEl
   );
   $("#confirm-cancel").onclick = () => closeSheet();
-  $("#confirm-ok").onclick = async () => {
-    const btn = $("#confirm-ok");
-    if (btn) btn.disabled = true;
+  attachHoldToConfirm($("#confirm-ok"), async () => {
     closeSheet();
     await onConfirm();
-  };
+  });
 }
 
 function updateChrome() {
@@ -732,6 +902,7 @@ function updateChrome() {
   }
   const sendLabel = $("#chat-send-btn .send-label");
   if (sendLabel) sendLabel.textContent = tr("chat_send");
+  requestAnimationFrame(syncNavGlider);
 }
 
 function setTab(tabName) {
@@ -743,6 +914,7 @@ function setTab(tabName) {
   document.querySelectorAll(".nav-item").forEach((n) => {
     n.classList.toggle("active", n.dataset.tab === tabName);
   });
+  syncNavGlider();
   if (tabName === "saved") loadSaved();
   if (tabName === "chat") loadChat();
   renderAll();
@@ -789,6 +961,9 @@ function attachSwipeHandlers(card, job) {
   if (!card || !job) return;
   let startX = 0;
   let startY = 0;
+  let lastX = 0;
+  let lastTime = 0;
+  let smoothVx = 0; // px/ms horizontal velocity for dynamic tilt
   let dx = 0;
   let dy = 0;
   let active = false;
@@ -802,6 +977,9 @@ function attachSwipeHandlers(card, job) {
     if (e.target.closest("button, a, input")) return;
     startX = e.clientX;
     startY = e.clientY;
+    lastX = e.clientX;
+    lastTime = performance.now();
+    smoothVx = 0;
     dx = 0;
     dy = 0;
     active = true;
@@ -812,13 +990,20 @@ function attachSwipeHandlers(card, job) {
 
   card.onpointermove = (e) => {
     if (!active) return;
+    const now = performance.now();
+    const dt = Math.max(8, now - lastTime);
+    const instantVx = (e.clientX - lastX) / dt;
+    smoothVx = smoothVx * 0.65 + instantVx * 0.35;
+    lastX = e.clientX;
+    lastTime = now;
+
     dx = e.clientX - startX;
     dy = e.clientY - startY;
     if (!lockedAxis && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
       lockedAxis = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
     }
     if (lockedAxis !== "h") return;
-    const rot = Math.max(-10, Math.min(10, dx * 0.045));
+    const rot = Math.max(-15, Math.min(15, dx * 0.04 + smoothVx * 6.5));
     card.style.transform = `translate3d(${dx}px, ${dy * 0.16}px, 0) rotate(${rot}deg)`;
     const progress = Math.min(1, Math.abs(dx) / THRESHOLD);
     if (saveStamp) saveStamp.style.opacity = dx > 12 ? String(progress) : "0";
@@ -829,7 +1014,8 @@ function attachSwipeHandlers(card, job) {
     if (!active) return;
     active = false;
     card.classList.remove("dragging");
-    if (lockedAxis === "h" && Math.abs(dx) >= THRESHOLD) {
+    const isFlick = Math.abs(dx) > 42 && Math.abs(smoothVx) > 0.65;
+    if (lockedAxis === "h" && (Math.abs(dx) >= THRESHOLD || isFlick)) {
       const dir = dx > 0 ? 1 : -1;
       flyOutCard(dir).then(() => completeSwipe(job, dir > 0 ? "save" : "dismiss"));
     } else {
@@ -861,7 +1047,7 @@ function renderLoker() {
     const sampleHtml = s
       ? `
       <div class="card" style="margin-top:12px;opacity:.96">
-        <div class="small-muted" style="margin-bottom:8px;font-weight:700">${ICONS.spark} ${esc(tr("sample_match_label"))}</div>
+        <div class="small-muted" style="margin-bottom:8px;font-weight:700">${ICONS.fileText} ${esc(tr("sample_match_label"))}</div>
         <div class="job-head">
           <div class="company-monogram">${esc(companyInitials(s.company))}</div>
           <div class="job-head-main">
@@ -887,10 +1073,12 @@ function renderLoker() {
         <button class="btn btn-primary" id="cta-go-profile">${ICONS.upload} ${esc(tr("go_profile"))}</button>
       </div>${sampleHtml}`;
     $("#cta-go-profile").onclick = () => setTab("profile");
+    attachMagnetic($("#cta-go-profile"));
     return;
   }
 
   if (state.loadingMatch && !state.currentJob) {
+    state.wasSkeleton = true;
     const stages = tr("loading_match_stages");
     root.innerHTML = `
       <div class="card">
@@ -936,7 +1124,7 @@ function renderLoker() {
         <p class="empty-desc">${esc(tr(state.feedError ? "feed_error_desc" : "caught_up_desc"))}</p>
         <div class="action-grid">
           <button class="btn btn-soft" id="btn-to-profile">${esc(tr("btn_change_filters"))}</button>
-          <button class="btn btn-primary" id="btn-retry-match">${esc(tr("btn_next_full"))} ${ICONS.arrowRight}</button>
+          <button class="btn btn-primary" id="btn-retry-match">${esc(tr("btn_next_full"))}</button>
         </div>
         ${state.feedError ? "" : `<button class="btn btn-outline btn-full" id="btn-empty-reset" style="margin-top:10px">${esc(tr("reset_btn"))}</button>`}
       </div>
@@ -967,13 +1155,15 @@ function renderLoker() {
     : `<span class="meta-pill salary-no" title="${esc(tr("salary_missing"))}">${ICONS.wallet} <span class="pill-text">${esc(tr("salary_short"))}</span></span>`;
   const hasDeckPeek = state.jobQueue.length > 0;
   const enterAnim = state.cardEnter;
+  const handoffAnim = state.wasSkeleton;
   state.cardEnter = false;
+  state.wasSkeleton = false;
 
   root.innerHTML = `
     ${contextBar}
     <div class="deck-stage">
       ${hasDeckPeek ? `<div class="deck-peek"></div>` : ""}
-      <div class="card swipe-card${enterAnim ? " card-enter" : ""}" id="swipe-card">
+      <div class="card swipe-card${handoffAnim ? " skeleton-handoff" : enterAnim ? " card-enter" : ""}" id="swipe-card">
         <span class="swipe-stamp stamp-save">${esc(tr("stamp_save"))}</span>
         <span class="swipe-stamp stamp-skip">${esc(tr("stamp_skip"))}</span>
 
@@ -1003,12 +1193,12 @@ function renderLoker() {
 
         ${reasonsHtml}
 
-        <button type="button" class="btn btn-primary" id="btn-tailor">${ICONS.spark} ${esc(tr("btn_tailor"))}</button>
+        <button type="button" class="btn btn-primary" id="btn-tailor">${ICONS.fileText} ${esc(tr("btn_tailor"))}</button>
 
         <div class="secondary-bar">
           ${applyButtonHtml(job, "btn-bar")}
           <button type="button" class="btn-bar ${isSaved ? "is-saved" : ""}" id="btn-save">
-            ${isSaved ? ICONS.bookmarkFilled : ICONS.bookmark}
+            ${liquidHeartIcon(isSaved)}
             <span>${esc(isSaved ? tr("btn_saved_done") : tr("btn_save"))}</span>
           </button>
           <button type="button" class="btn-bar is-skip" id="btn-skip">
@@ -1030,10 +1220,16 @@ function renderLoker() {
   if (refineLoc) attachRefineLoc(root, refineLoc);
   $("#ctx-loc-btn").onclick = () => setTab("profile");
   if ($("#ctx-ats-btn")) $("#ctx-ats-btn").onclick = () => setTab("profile");
-  $("#btn-tailor").onclick = () => openTailoringSheet(job.id);
+  attachMagnetic($("#btn-tailor"));
+  $("#btn-tailor").onclick = (e) => openTailoringSheet(job.id, e.currentTarget);
   bindFormApply(root, () => job);
-  $("#btn-save").onclick = () => completeSwipe(job, "save", true);
-  $("#btn-skip").onclick = () => openSkipSheet(job.id);
+  $("#btn-save").onclick = (e) => {
+    const saveBtn = e.currentTarget;
+    saveBtn.classList.add("is-popping");
+    saveBtn.querySelector(".liquid-heart")?.classList.add("is-filled");
+    setTimeout(() => completeSwipe(job, "save", true), 160);
+  };
+  $("#btn-skip").onclick = (e) => openSkipSheet(job.id, e.currentTarget);
   $("#btn-next").onclick = async () => {
     if (state.cardBusy) return;
     state.cardBusy = true;
@@ -1201,7 +1397,7 @@ function renderProfile() {
       </div>
       ${!cv ? resetBtnHtml : ""}
     </div>
-    ${cv ? `<button type="button" class="btn btn-primary sticky-cta" id="btn-start-hunting">${ICONS.spark} ${esc(tr("start_hunting"))}</button>` : ""}
+    ${cv ? `<button type="button" class="btn btn-primary sticky-cta" id="btn-start-hunting">${ICONS.briefcase} ${esc(tr("start_hunting"))}</button>` : ""}
     ${cv ? resetBtnHtml : ""}
   `;
 
@@ -1229,7 +1425,8 @@ function renderProfile() {
         cur.push(role);
       }
       resetDeckCache();
-      await updatePrefs({ inferred_roles: cur });
+      updatePrefs({ inferred_roles: cur });
+      triggerSquash(document.querySelector(`[data-role="${CSS.escape(role)}"]`));
     };
   });
   if ($("#btn-add-role")) {
@@ -1252,7 +1449,8 @@ function renderProfile() {
         cur.add(loc);
       }
       resetDeckCache();
-      await updatePrefs({ target_locations: [...cur] });
+      updatePrefs({ target_locations: [...cur] });
+      triggerSquash(document.querySelector(`[data-pref-loc="${CSS.escape(loc)}"]`));
     };
   });
   root.querySelectorAll("[data-pref-ind]").forEach((btn) => {
@@ -1264,7 +1462,8 @@ function renderProfile() {
       resetDeckCache();
       // Picking an industry you once blocked unblocks it.
       const blocked = (state.user?.blocked_industries || []).filter((b) => b !== ind);
-      await updatePrefs({ preferred_industries: [...cur], blocked_industries: blocked });
+      updatePrefs({ preferred_industries: [...cur], blocked_industries: blocked });
+      triggerSquash(document.querySelector(`[data-pref-ind="${CSS.escape(ind)}"]`));
     };
   });
   root.querySelectorAll("[data-unblock-ind]").forEach((btn) => {
@@ -1276,13 +1475,16 @@ function renderProfile() {
   });
   root.querySelectorAll("[data-pref-sal]").forEach((btn) => {
     btn.onclick = async () => {
+      const val = Number(btn.dataset.prefSal || 0);
       resetDeckCache();
-      await updatePrefs({ min_salary_idr: Number(btn.dataset.prefSal || 0) });
+      updatePrefs({ min_salary_idr: val });
+      triggerSquash(document.querySelector(`[data-pref-sal="${val}"]`));
     };
   });
   $("#btn-toggle-sal-only").onclick = async () => {
     resetDeckCache();
-    await updatePrefs({ salary_only: !state.user?.salary_only });
+    updatePrefs({ salary_only: !state.user?.salary_only });
+    triggerSquash($("#btn-toggle-sal-only"));
   };
   $("#btn-toggle-nosales").onclick = async () => {
     const cur = new Set((state.user?.negative_keywords || []).map((x) => x.toLowerCase()));
@@ -1293,7 +1495,8 @@ function renderProfile() {
       SALES_KW.forEach((k) => cur.add(k));
     }
     resetDeckCache();
-    await updatePrefs({ negative_keywords: [...cur] });
+    updatePrefs({ negative_keywords: [...cur] });
+    triggerSquash($("#btn-toggle-nosales"));
   };
   $("#btn-add-neg").onclick = async () => {
     const raw = $("#custom-neg-input").value.trim();
@@ -1324,20 +1527,22 @@ function renderProfile() {
     };
   });
   if ($("#btn-start-hunting")) {
+    attachMagnetic($("#btn-start-hunting"));
     $("#btn-start-hunting").onclick = async () => {
       setTab("loker");
       if (!state.currentJob) await prefetchDeck(true);
     };
   }
-  $("#btn-reset-feed").onclick = () => confirmResetFeed();
+  $("#btn-reset-feed").onclick = (e) => confirmResetFeed(e.currentTarget);
 }
 
-function confirmResetFeed() {
+function confirmResetFeed(originEl = null) {
   openConfirmSheet({
     title: tr("reset_confirm_title"),
     desc: tr("reset_confirm_desc"),
     confirmLabel: tr("reset_confirm_action"),
     cancelLabel: tr("cancel_btn"),
+    originEl,
     onConfirm: async () => {
       try {
         const res = await api("/api/web/reset", { method: "POST" });
@@ -1356,12 +1561,13 @@ function confirmResetFeed() {
   });
 }
 
-function confirmDeleteSaved(jobId) {
+function confirmDeleteSaved(jobId, originEl = null) {
   openConfirmSheet({
     title: tr("delete_saved_title"),
     desc: tr("delete_saved_desc"),
     confirmLabel: tr("delete_saved_action"),
     cancelLabel: tr("cancel_btn"),
+    originEl,
     onConfirm: async () => {
       // Dismissed (no reason) = out of Saved and out of the feed, nothing learned or blocked.
       const res = await actOnJob(jobId, "dismiss", false);
@@ -1371,6 +1577,72 @@ function confirmDeleteSaved(jobId) {
       renderAll();
     },
   });
+}
+
+function savedCardsHtml(items) {
+  if (!items.length) {
+    return `<div class="card empty-card"><p class="empty-desc" style="margin:0">${esc(tr("saved_search_empty"))}</p></div>`;
+  }
+  return items
+    .map((job) => {
+      const st = job.status || "saved";
+      const mode = workModeBadge(job);
+      return `
+      <div class="card">
+        <div class="saved-head">
+          <div class="company-monogram">${esc(companyInitials(job.company))}</div>
+          <div style="flex:1;min-width:0">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
+              <h2 class="saved-title">${esc(job.title)}</h2>
+              <span class="status-badge ${esc(st)}">${esc(tr(`status_${st}`))}</span>
+            </div>
+            <div class="saved-meta">
+              <span>${esc(job.company)}</span>
+              <span>${esc(job.location)}</span>
+              <span>${esc(mode.label)}</span>
+            </div>
+            ${sourceLinkHtml(job)}
+            ${psikotesLinkHtml(job)}
+          </div>
+        </div>
+        <div class="chip-group" style="margin:12px 0">
+          <button class="chip ${st === "saved" ? "selected" : ""}" data-status="saved" data-jid="${job.id}">${esc(tr("status_saved"))}</button>
+          <button class="chip ${st === "applied" ? "selected" : ""}" data-status="applied" data-jid="${job.id}">${esc(tr("status_applied"))}</button>
+          <button class="chip ${st === "interviewing" ? "selected" : ""}" data-status="interviewing" data-jid="${job.id}">${esc(tr("status_interviewing"))}</button>
+          <button type="button" class="chip chip-delete" data-delete-jid="${job.id}" aria-label="${esc(tr("delete_saved"))}">${ICONS.trash} ${esc(tr("delete_saved"))}</button>
+        </div>
+        <div class="action-grid" style="margin-top:0">
+          ${applyButtonHtml(job, "btn btn-outline")}
+          <button class="btn btn-primary" data-tailor-id="${job.id}">${ICONS.fileText} ${esc(tr("btn_tailor_short"))}</button>
+        </div>
+      </div>`;
+    })
+    .join("");
+}
+
+function bindSavedListHandlers(root) {
+  root.querySelectorAll("[data-status]").forEach((btn) => {
+    btn.onclick = async () => {
+      triggerSquash(btn);
+      await actOnJob(Number(btn.dataset.jid), btn.dataset.status, false);
+      await loadSaved();
+    };
+  });
+  root.querySelectorAll("[data-delete-jid]").forEach((btn) => {
+    btn.onclick = () => confirmDeleteSaved(Number(btn.dataset.deleteJid), btn);
+  });
+  bindFormApply(root, (id) => state.savedItems.find((j) => j.id === id));
+  root.querySelectorAll("[data-tailor-id]").forEach((btn) => {
+    btn.onclick = () => openTailoringSheet(Number(btn.dataset.tailorId), btn);
+  });
+}
+
+function filterSavedItems(query) {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return state.savedItems;
+  return state.savedItems.filter((j) =>
+    `${j.title || ""} ${j.company || ""} ${j.location || ""}`.toLowerCase().includes(q)
+  );
 }
 
 function renderSaved() {
@@ -1385,51 +1657,47 @@ function renderSaved() {
     return;
   }
 
-  root.innerHTML = state.savedItems
-    .map((job) => {
-      const st = job.status || "saved";
-      const mode = workModeBadge(job);
-      return `
-      <div class="card">
-        <div class="saved-head">
-          <div class="company-monogram">${esc(companyInitials(job.company))}</div>
-          <div style="flex:1;min-width:0">
-            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
-              <h2 class="saved-title">${esc(job.title)}</h2>
-              <span class="status-badge ${esc(st)}">${esc(tr(`status_${st}`))}</span>
-            </div>
-            <div class="small-muted" style="margin-top:3px">${esc(job.company)} · ${esc(job.location)} · ${esc(mode.label)}</div>
-            ${sourceLinkHtml(job)}
-            ${psikotesLinkHtml(job)}
-          </div>
-        </div>
-        <div class="chip-group" style="margin:12px 0">
-          <button class="chip ${st === "saved" ? "selected" : ""}" data-status="saved" data-jid="${job.id}">${esc(tr("status_saved"))}</button>
-          <button class="chip ${st === "applied" ? "selected" : ""}" data-status="applied" data-jid="${job.id}">${esc(tr("status_applied"))}</button>
-          <button class="chip ${st === "interviewing" ? "selected" : ""}" data-status="interviewing" data-jid="${job.id}">${esc(tr("status_interviewing"))}</button>
-          <button type="button" class="chip chip-delete" data-delete-jid="${job.id}" aria-label="${esc(tr("delete_saved"))}">${ICONS.trash} ${esc(tr("delete_saved"))}</button>
-        </div>
-        <div class="action-grid" style="margin-top:0">
-          ${applyButtonHtml(job, "btn btn-outline")}
-          <button class="btn btn-primary" data-tailor-id="${job.id}">${ICONS.spark} ${esc(tr("btn_tailor_short"))}</button>
-        </div>
-      </div>`;
-    })
-    .join("");
+  const isOpen = !!state.savedSearchOpen || !!state.savedSearch;
+  root.innerHTML = `
+    <div class="saved-toolbar${isOpen ? " is-searching" : ""}" id="saved-toolbar">
+      <div class="saved-count-label">${esc(tr("saved_header_count", { n: state.savedItems.length }))}</div>
+      <div class="search-expand${isOpen ? " is-open" : ""}" id="saved-search-wrap">
+        <button type="button" class="search-expand-btn" id="saved-search-btn" aria-label="${esc(tr("saved_search_ph"))}">${ICONS.search}</button>
+        <input type="search" class="search-expand-input" id="saved-search-input" value="${esc(state.savedSearch)}" placeholder="${esc(tr("saved_search_ph"))}" aria-label="${esc(tr("saved_search_ph"))}" />
+        <button type="button" class="search-expand-clear" id="saved-search-clear" aria-label="${esc(tr("cancel_btn"))}">${ICONS.x}</button>
+      </div>
+    </div>
+    <div id="saved-list">${savedCardsHtml(filterSavedItems(state.savedSearch))}</div>`;
 
-  root.querySelectorAll("[data-status]").forEach((btn) => {
-    btn.onclick = async () => {
-      await actOnJob(Number(btn.dataset.jid), btn.dataset.status, false);
-      await loadSaved();
-    };
-  });
-  root.querySelectorAll("[data-delete-jid]").forEach((btn) => {
-    btn.onclick = () => confirmDeleteSaved(Number(btn.dataset.deleteJid));
-  });
-  bindFormApply(root, (id) => state.savedItems.find((j) => j.id === id));
-  root.querySelectorAll("[data-tailor-id]").forEach((btn) => {
-    btn.onclick = () => openTailoringSheet(Number(btn.dataset.tailorId));
-  });
+  const listEl = $("#saved-list");
+  const toolbar = $("#saved-toolbar");
+  const wrap = $("#saved-search-wrap");
+  const input = $("#saved-search-input");
+  const btn = $("#saved-search-btn");
+  const clearBtn = $("#saved-search-clear");
+
+  bindSavedListHandlers(listEl);
+
+  btn.onclick = () => {
+    state.savedSearchOpen = true;
+    wrap.classList.add("is-open");
+    toolbar.classList.add("is-searching");
+    requestAnimationFrame(() => input.focus());
+  };
+  input.oninput = () => {
+    state.savedSearch = input.value;
+    listEl.innerHTML = savedCardsHtml(filterSavedItems(state.savedSearch));
+    bindSavedListHandlers(listEl);
+  };
+  clearBtn.onclick = () => {
+    state.savedSearch = "";
+    state.savedSearchOpen = false;
+    input.value = "";
+    wrap.classList.remove("is-open");
+    toolbar.classList.remove("is-searching");
+    listEl.innerHTML = savedCardsHtml(state.savedItems);
+    bindSavedListHandlers(listEl);
+  };
 }
 
 function renderChat() {
@@ -1720,7 +1988,7 @@ async function actOnJob(jobId, action, reloadOnDismiss = true, reason = null, jo
   }
 }
 
-function openSkipSheet(jobId) {
+function openSkipSheet(jobId, originEl = null) {
   const job = state.currentJob?.id === jobId ? state.currentJob : null;
   openSheet(
     tr("skip_title"),
@@ -1740,7 +2008,8 @@ function openSkipSheet(jobId) {
         <input id="sk-custom-block" type="checkbox" style="width:auto;margin:0" />
         <span>${esc(tr("skip_custom_block"))}</span>
       </label>
-    </form>`
+    </form>`,
+    originEl
   );
   const handleReason = async (reason, extra = null) => {
     closeSheet();
@@ -1774,16 +2043,19 @@ function openSkipSheet(jobId) {
   };
 }
 
-async function openTailoringSheet(jobId) {
+async function openTailoringSheet(jobId, originEl = null) {
   const tailorStages = tr("loading_tailor_stages");
+  setButtonProgress(originEl, "loading");
   openSheet(
     tr("tailor_title"),
-    `<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton" style="height:84px"></div>${renderLoadingBlock("tailor-loading-stage", tailorStages[0] || tr("btn_tailor"))}`
+    `<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton" style="height:84px"></div>${renderLoadingBlock("tailor-loading-stage", tailorStages[0] || tr("btn_tailor"))}`,
+    originEl
   );
   startLoadingStages("tailor", "#tailor-loading-stage", tailorStages);
   try {
     const data = await api(`/api/web/matches/${jobId}/tailor`);
     stopLoadingStages("tailor");
+    setButtonProgress(originEl, "done");
     const mailtoHref = data.hr_email
       ? `mailto:${encodeURIComponent(data.hr_email)}?subject=${encodeURIComponent(data.email_subject || "")}&body=${encodeURIComponent(data.email_body || "")}`
       : "";
@@ -1794,8 +2066,8 @@ async function openTailoringSheet(jobId) {
       `${data.job_title} @ ${data.company}`,
       `
       <div class="action-grid" style="margin-top:0;margin-bottom:8px">
-        <a class="btn btn-primary" href="/api/web/matches/${jobId}/cv.docx" target="_blank">${ICONS.download} ${esc(tr("btn_docx"))}</a>
-        <a class="btn btn-dark" href="/api/web/matches/${jobId}/cv.pdf" target="_blank">${ICONS.download} ${esc(tr("btn_pdf"))}</a>
+        <a class="btn btn-primary" data-dl-progress="1" href="/api/web/matches/${jobId}/cv.docx" target="_blank">${ICONS.download} ${esc(tr("btn_docx"))}</a>
+        <a class="btn btn-dark" data-dl-progress="1" href="/api/web/matches/${jobId}/cv.pdf" target="_blank">${ICONS.download} ${esc(tr("btn_pdf"))}</a>
       </div>
       ${applyUrl ? `<a class="btn btn-outline" style="width:100%;margin-bottom:10px" href="${esc(applyUrl)}" target="_blank" rel="noopener noreferrer">${ICONS.external} ${esc(tr("btn_apply"))}</a>` : ""}
       <span class="sheet-section-title">1. ATS Keywords</span>
@@ -1817,12 +2089,20 @@ async function openTailoringSheet(jobId) {
         ${mailtoHref ? `<a class="btn btn-dark" href="${mailtoHref}">${ICONS.external} ${esc(tr("open_email"))}</a>` : ""}
         <button class="btn btn-soft btn-full" id="btn-copy-email">${ICONS.copy} ${esc(tr("copy_email"))}</button>
       </div>
-      <p class="small-muted" style="margin:8px 0 0">${esc(tr("attach_note"))}</p>`
+      <p class="small-muted" style="margin:8px 0 0">${esc(tr("attach_note"))}</p>`,
+      originEl
     );
+    $("#sheet-body").querySelectorAll("[data-dl-progress]").forEach((link) => {
+      link.addEventListener("click", () => {
+        setButtonProgress(link, "loading");
+        setTimeout(() => setButtonProgress(link, "done"), 900);
+      });
+    });
     $("#btn-copy-dm").onclick = () => copyText(data.recruiter_dm);
     $("#btn-copy-email").onclick = () => copyText(`Subject: ${data.email_subject}\n\n${data.email_body}`);
   } catch (err) {
     stopLoadingStages("tailor");
+    setButtonProgress(originEl, "idle");
     closeSheet();
     showToast(err.message);
   }
@@ -1990,15 +2270,20 @@ async function boot() {
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.onclick = () => setTab(btn.dataset.tab);
   });
+  window.addEventListener("resize", syncNavGlider);
   $("#sheet-close").onclick = closeSheet;
   $("#sheet-backdrop").onclick = (e) => {
     if (e.target === $("#sheet-backdrop")) closeSheet();
   };
-  $("#lang-toggle").onclick = () => updatePrefs({ language: lang() === "id" ? "en" : "id" });
+  $("#lang-toggle").onclick = (e) => {
+    triggerSquash(e.currentTarget);
+    updatePrefs({ language: lang() === "id" ? "en" : "id" });
+  };
   $("#chat-form").onsubmit = (e) => {
     e.preventDefault();
     sendChatMessage($("#chat-input").value);
   };
+  requestAnimationFrame(syncNavGlider);
 
   try {
     const me = await api("/api/web/me");

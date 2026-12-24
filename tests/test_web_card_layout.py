@@ -51,3 +51,21 @@ def test_location_chip_says_what_jabodetabek_includes_and_profile_cta_is_sticky(
     assert 'add_neg_ph: "Mis. outbound"' in JS
     assert 'class="btn btn-primary sticky-cta" id="btn-start-hunting"' in JS
     assert ".sticky-cta {" in CSS and "position: sticky;" in CSS
+
+
+def test_anti_slop_and_ten_high_craft_transitions() -> None:
+    assert "ICONS.spark" not in JS
+    assert (WEB / "logo.jpg").exists() and (WEB / "logo.jpg").stat().st_size > 0
+    for marker in (
+        "toggleSquash",
+        "attachHoldToConfirm",
+        "attachMagnetic",
+        "nav-pill-glider",
+        "skeleton-handoff",
+        "setButtonProgress",
+        "--sheet-ox",
+        "search-expand",
+        "smoothVx",
+        "liquid-heart",
+    ):
+        assert marker in JS or marker in CSS, marker
