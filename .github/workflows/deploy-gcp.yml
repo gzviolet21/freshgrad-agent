@@ -80,8 +80,11 @@ jobs:
           EXPECTED_SHA: ${{ steps.ssh_deploy.outputs.deployed_sha || github.event.workflow_run.head_sha || github.sha }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          BASE_URL="${GCP_PUBLIC_URL:-https://${GCP_VM_HOST//./-}.sslip.io}"
+          BASE_URL="${GCP_PUBLIC_URL:-https://sharelok.bee.al}"
           BASE_URL="${BASE_URL%/}"
+          if [[ "$BASE_URL" == *.sslip.io ]]; then
+            BASE_URL="https://sharelok.bee.al"
+          fi
           EXPECTED_TAG="${EXPECTED_SHA:0:12}"
           echo "Probing $BASE_URL/health (expecting version=$EXPECTED_TAG for $EVENT_NAME) ..."
           HEALTH_JSON=""
