@@ -437,3 +437,30 @@ def test_freshness_boost_decay_badges_and_industrial_corridor() -> None:
     assert _location_matches(u, fresh) is True
     karawang_job = Job(**{**base, "location": "Karawang, Jawa Barat"})
     assert _location_matches(u, karawang_job) is True
+
+
+def test_process_engineer_never_gets_electrical_engineer(ai) -> None:
+    from app.ai.matcher import is_off_track
+    from app.models import Job
+
+    elec = Job(
+        id=999,
+        external_id="elec-999",
+        source="disnakerja:id",
+        title="Junior Electrical Engineer",
+        company="PT Synergy Engineering",
+        location="Jakarta",
+        country="Indonesia",
+        min_yoe=0,
+        max_yoe=2,
+        is_fresh_grad=True,
+        apply_url="https://example.com/jobs/999",
+        description_text="Oil and gas engineering consultancy seeking fresh graduate Electrical Engineer.",
+        skills_required=["Electrical Design", "AutoCAD"],
+        embedding=ai.embed("Junior Electrical Engineer PT Synergy Engineering oil and gas"),
+    )
+    assert is_off_track(["Junior Process Engineer", "Production Engineer"], elec) is True
+    assert is_off_track(["Electrical Engineer"], elec) is False
+
+    user, cv = _persona("process", ai)
+    assert rank_jobs_for_user(user, cv, [elec], ai, top_k=3) == []

@@ -186,13 +186,18 @@ def _cv_knows_language(cv: UserCV, name: str) -> bool:
 _MAJOR_FAMILIES: dict[str, str] = {
     "engineering_process": (
         r"chemical engineering|teknik kimia|industrial engineering|teknik industri|mechanical engineering|"
-        r"teknik mesin|electrical engineering|teknik elektro|teknik fisika|engineering physics|"
+        r"teknik mesin|teknik fisika|engineering physics|"
         r"petroleum engineering|teknik perminyakan|metallurg|teknik material|materials? engineering|"
         r"mining engineering|teknik pertambangan|teknik tambang|environmental engineering|teknik lingkungan|"
         r"food (?:science|technology)|teknologi pangan|ilmu pangan|bioprocess|teknik bioproses|"
         r"agricultural engineering|teknik pertanian|manufacturing engineering|teknik manufaktur|"
-        r"mechatronic|mekatronika|teknik otomasi|chemistry\b|\bkimia\b|ocean engineering|teknik kelautan|"
+        r"chemistry\b|\bkimia\b|ocean engineering|teknik kelautan|"
         r"naval architecture|teknik perkapalan|marine engineering|teknik sistem perkapalan"
+    ),
+    "engineering_electrical": (
+        r"electrical engineering|teknik elektro|electronics? engineering|teknik elektronika|"
+        r"mechatronic|mekatronika|teknik otomasi|instrumentation|teknik instrumentasi|"
+        r"telecommunication engineering|teknik telekomunikasi"
     ),
     "engineering_civil_arch": (
         r"civil engineering|teknik sipil|"
@@ -241,7 +246,7 @@ _MAJOR_RES = {fam: re.compile(pat, re.IGNORECASE) for fam, pat in _MAJOR_FAMILIE
 _MAJOR_STRIP_RES = {
     fam: re.compile(rf"(?:\bteknik\s+)?(?:{pat})", re.IGNORECASE) for fam, pat in _MAJOR_FAMILIES.items()
 }
-_ENGINEERING_GROUP = {"engineering_process", "engineering_civil_arch"}
+_ENGINEERING_GROUP = {"engineering_process", "engineering_electrical", "engineering_civil_arch"}
 _GENERIC_ENGINEERING = re.compile(r"\bengineering\b|\bteknik\b|\bsarjana teknik\b|\bstem\b", re.IGNORECASE)
 
 # Broad compatibility (used for non-exclusive requirements). Symmetric, self-inclusive.
@@ -250,6 +255,9 @@ _BROAD_EDGES = [
     ("engineering_process", "cs_it_data"),
     ("engineering_process", "business_econ"),
     ("engineering_process", "health_pharma"),  # Teknik Kimia / Teknologi Pangan → pharma QC & production
+    ("engineering_electrical", "cs_it_data"),
+    ("engineering_electrical", "business_econ"),
+    ("engineering_electrical", "engineering_civil_arch"),
     ("cs_it_data", "business_econ"),
     ("cs_it_data", "accounting_finance"),
     ("accounting_finance", "business_econ"),
@@ -262,7 +270,9 @@ _BROAD_EDGES = [
 ]
 # Majors a JD can ask for that a non-technical degree can't stand in for: a psychology or
 # law graduate isn't a weaker fit for "S1 Teknik Mesin/Industri", they're the wrong pool.
-_TECHNICAL_FAMILIES = frozenset({"engineering_process", "engineering_civil_arch", "cs_it_data", "health_pharma"})
+_TECHNICAL_FAMILIES = frozenset(
+    {"engineering_process", "engineering_electrical", "engineering_civil_arch", "cs_it_data", "health_pharma"}
+)
 _BROAD_COMPAT: dict[str, set[str]] = {fam: {fam} for fam in _MAJOR_FAMILIES}
 for _a, _b in _BROAD_EDGES:
     _BROAD_COMPAT[_a].add(_b)
@@ -331,6 +341,8 @@ def _is_exclusive(family: str, families: set[str], related: bool) -> bool:
         return True
     if family == "accounting_finance":
         return not related and "business_econ" not in families
+    if family == "engineering_electrical":
+        return not related and "engineering_process" not in families
     if family == "cs_it_data":
         return not related and not (families & _ENGINEERING_GROUP)
     return False
@@ -353,7 +365,7 @@ _MT_FUNCTIONS: list[tuple[str, re.Pattern[str], frozenset[str]]] = [
             r"maintenance|quality|\bqc\b|\bqa\b|process|proses|operations? technolog|mining|tambang|\bedp\b",
             re.IGNORECASE,
         ),
-        frozenset({"engineering_process", "engineering_civil_arch", "health_pharma"}),
+        frozenset({"engineering_process", "engineering_electrical", "engineering_civil_arch", "health_pharma"}),
     ),
     (
         "IT",

@@ -198,14 +198,25 @@ CDC_LIST_HTML = """
 </body></html>
 """
 
-CDC_OPEN_HTML = """
+_ID_MONTHS_SHORT = ("", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+_ID_MONTHS_LONG = (
+    "", "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+)
+from datetime import timedelta as _timedelta
+
+_CDC_TODAY = datetime.now(timezone.utc)
+_CDC_POSTED = _CDC_TODAY - _timedelta(days=2)
+_CDC_DEADLINE = _CDC_TODAY + _timedelta(days=19)
+
+CDC_OPEN_HTML = f"""
 <html><body>
   <span>Lowongan Buka</span>
   <h1>HR Generalist</h1>
   <a href="https://cdc.uns.ac.id/lowongan/perusahaan/10/solo-tekstil">PT Solo Tekstil</a>
   <i class="fas fa-map-marker-alt"></i> Kota Surakarta, Jawa Tengah
-  <span>Diposting 04 Des 2026</span>
-  <div>Deskripsi Lowongan Membuka posisi HR Generalist S1 Psikologi/Manajemen. Kirim CV ke hr@solotekstil.co.id paling lambat 25 Desember 2026.</div>
+  <span>Diposting {_CDC_POSTED.day:02d} {_ID_MONTHS_SHORT[_CDC_POSTED.month]} {_CDC_POSTED.year}</span>
+  <div>Deskripsi Lowongan Membuka posisi HR Generalist S1 Psikologi/Manajemen. Kirim CV ke hr@solotekstil.co.id paling lambat {_CDC_DEADLINE.day} {_ID_MONTHS_LONG[_CDC_DEADLINE.month]} {_CDC_DEADLINE.year}.</div>
   <div>Lowongan Terkait</div>
 </body></html>
 """
@@ -220,7 +231,7 @@ def test_cdc_uns_parsing_and_mock_fetch() -> None:
         "https://cdc.uns.ac.id/lowongan/site/9502/operator-produksi",
     ]
 
-    job = parse_cdc_uns_detail(CDC_OPEN_HTML, links[0], now=NOW)
+    job = parse_cdc_uns_detail(CDC_OPEN_HTML, links[0], now=_CDC_TODAY)
     assert job is not None
     assert job.source == "cdc_uns:id"
     assert job.title == "HR Generalist"

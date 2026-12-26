@@ -430,6 +430,16 @@ _ROLE_FAMILIES: list[tuple[str, str, str]] = [
      r"production engineer|quality (?:engineer|control|assurance)|\bqc\b|\bqa/qc\b"),
     ("mechanical", r"mechanical|maintenance engineer|teknik mesin",
      r"mechanical engineer|maintenance engineer|teknik mesin"),
+    (
+        "electrical",
+        r"electrical|teknik elektro|instrumentation|instrumentasi|\belins\b|\bplc\b|\bscada\b|automation engineer|control engineer|electronics? engineer|power system|\bmep\b",
+        r"electrical(?: engineer| staff| technician| supervisor)?|teknik elektro|instrumentation(?: engineer| technician)?|instrumentasi|\belins\b|automation engineer|control engineer|electronics? engineer|power system engineer|\bmep\b",
+    ),
+    (
+        "mining_geology",
+        r"mining engineer|mine plan|geolog|geotechnic|teknik pertambangan|teknik tambang|drilling engineer|reservoir engineer|petroleum engineer|teknik perminyakan",
+        r"mining engineer|mine plan\w*|geologist|geotechnical|teknik pertambangan|drilling engineer|reservoir engineer|petroleum engineer",
+    ),
     ("hse", r"\bhse\b|\bk3\b|\bhsse\b|safety", r"\bhse\b|\bk3l?\b|\bhsse\b|\behs\b|safety (?:officer|engineer)"),
     ("supply_chain", r"supply chain|ppic|procurement|purchasing|logistic|warehouse|inventory|export import",
      r"supply chain|\bppic\b|procurement|purchasing|logisti[ck]|warehouse|inventory|export|import|demand plann"),
@@ -804,6 +814,10 @@ def _rerank_with_llm(
         "never make a job a fit by themselves.\n"
         "- Cross-domain jobs (e.g. an IT business analyst role for a chemical/process engineer, or a sales "
         "role for a backend developer) get score < 50 and is_good_fit=false.\n"
+        "- Engineering disciplines are NOT interchangeable: a Chemical/Process Engineering (Teknik Kimia) "
+        "grad is NOT a fit for Electrical/Instrumentation (Teknik Elektro), Civil/Structural (Teknik Sipil), "
+        "Mechanical/HVAC, or Mining/Geology specialist roles (and vice versa), even when the company is in "
+        "energy or oil & gas — score < 50 and is_good_fit=false unless the CV explicitly shows that discipline.\n"
         "- Enforce sub-specialty fit inside the same broad department (e.g. HR Talent Acquisition/Recruitment "
         "vs HR Payroll/C&B/HRIS vs L&D/OD vs HRGA/IR; Backend vs Frontend; Tax vs Audit): rank exact sub-specialty "
         "matches higher than different specialties.\n"

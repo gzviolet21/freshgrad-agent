@@ -454,7 +454,17 @@ def test_single_line_scraped_jd_only_reads_majors_near_degree_cue() -> None:
         "internal perusahaan Memahami arsitektur gedung kantor dan hukum perusahaan"
     )
     reqs = extract_job_requirements(_job("Database Admin", desc))
-    assert reqs.major_families == {"cs_it_data", "engineering_process"}
+    assert reqs.major_families == {"cs_it_data", "engineering_electrical"}
+
+
+def test_electrical_major_requirement_rejects_chemical_engineering() -> None:
+    elec_job = _job("Junior Electrical Engineer", "Kualifikasi: S1 Teknik Elektro.")
+    assert not check_eligibility(_cv(**CHEM_ENG), elec_job).passed
+    assert check_eligibility(_cv(major="Teknik Elektro", degree="S1 Teknik Elektro"), elec_job).passed
+
+    open_eng = _job("Graduate Engineer", "Kualifikasi: S1 Teknik (semua jurusan teknik).")
+    assert check_eligibility(_cv(**CHEM_ENG), open_eng).passed
+    assert check_eligibility(_cv(major="Teknik Elektro", degree="S1 Teknik Elektro"), open_eng).passed
 
 
 def test_language_cue_far_away_in_giant_clause_does_not_count() -> None:
