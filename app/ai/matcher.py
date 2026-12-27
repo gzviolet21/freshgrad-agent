@@ -175,15 +175,18 @@ def title_is_company_only(job: Job) -> bool:
     return bool(comp) and normalize_company(title) == comp
 
 
+def has_complete_card(job: Job) -> bool:
+    """False when the job card would look broken: no real company ("Employer" with an
+    "EM" avatar), no role title, or no working way to apply."""
+    if is_placeholder_company(job.company) or not (job.title or "").strip() or not (job.apply_url or "").strip():
+        return False
+    return not title_is_company_only(job) and job.link_status != "dead"
+
+
 def _passes_hard_filters(user: User, job: Job) -> bool:
     if not job.is_fresh_grad or job.max_yoe > 2:
         return False
-    # Cards with a missing field look broken ("Employer" with an "EM" avatar): skip them.
-    if is_placeholder_company(job.company) or not (job.title or "").strip() or not (job.apply_url or "").strip():
-        return False
-    if title_is_company_only(job):
-        return False
-    if job.link_status == "dead":
+    if not has_complete_card(job):
         return False
     if user.needs_visa is True and not job.visa_sponsored:
         return False

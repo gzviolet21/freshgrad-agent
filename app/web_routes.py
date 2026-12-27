@@ -28,6 +28,7 @@ from app.ai.cv_parser import MAX_CV_BYTES, SUPPORTED_EXTS, CVValidationError, em
 from app.ai.cv_score import compute_cv_ats_score
 from app.ai.id_extract import INDUSTRY_OPTIONS, classify_industry, extract_hr_email, extract_work_mode
 from app.ai.matcher import (
+    has_complete_card,
     merge_negative_keywords,
     negative_keyword_from_title,
     negative_keywords_from_title,
@@ -502,7 +503,7 @@ def register_web_routes(
     def web_sample_match(lang: str = Query(default="id")) -> JSONResponse:
         """Read-only sample match card for visitors before uploading a CV."""
         ui_lang: Lang = "en" if lang == "en" else "id"
-        active = db._get_active_fresh_grad_jobs(max_stale_days=7, limit=40)
+        active = [j for j in db._get_active_fresh_grad_jobs(max_stale_days=7, limit=40) if has_complete_card(j)]
         if not active:
             return JSONResponse({"job": None, "active_jobs_count": 0})
         # Prefer an Indonesian role with salary/skills so the preview showcases rich metadata.

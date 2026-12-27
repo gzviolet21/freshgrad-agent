@@ -510,6 +510,38 @@ def test_web_sample_match_and_referral_attribution(tmp_path) -> None:
     assert {"source": "tiktok", "signups": 1, "with_cv": 1} in stats["signups_by_source"]
 
 
+def test_web_sample_match_skips_cards_real_matches_would_skip(tmp_path) -> None:
+    from app.models import Job
+
+    client, db = _make_web_client(tmp_path)
+
+    def add(ext: str, **over) -> Job:
+        fields = dict(
+            external_id=ext,
+            source="disnakerja:id",
+            title="Junior Data Analyst",
+            company="PT Contoh",
+            location="Jakarta",
+            country="Indonesia",
+            salary_text="Rp 7.000.000",
+            apply_url=f"https://example.com/{ext}",
+            description_text="Fresh graduate S1.",
+        )
+        fields.update(over)
+        return db.upsert_job(Job(**fields))[0]
+
+    # More skills than the good job, so these would win on ranking alone.
+    rich = ["SQL", "Tableau", "Power BI", "Excel", "Kaizen"]
+    add("company-title", title="PT Mondelēz Indonesia", company="PT Mondelēz Indonesia", skills_required=rich)
+    dead = add("dead-link", title="Process Engineer", company="PT Mati", skills_required=rich)
+    db.set_link_status(dead.id, "dead")
+    good = add("good", skills_required=["Python", "SQL"])
+
+    job = client.get("/api/web/sample-match?lang=id").json()["job"]
+    assert job["id"] == good.id
+    assert job["title"] == "Junior Data Analyst"
+
+
 def test_web_custom_rejection_reason_persists_blocks_and_undoes(tmp_path) -> None:
     client, db = _make_web_client(tmp_path)
     client.get("/api/web/me")
