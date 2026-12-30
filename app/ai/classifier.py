@@ -86,6 +86,13 @@ _EXP_WORD = r"(?:experience|experiences|experienced|exposure|pengalaman|berpenga
 _YOE_PATTERNS = [
     # "<qty> [of] [up to 5 words] experience" -> "3+ years of hands-on work experience", "3 tahun pengalaman"
     re.compile(_QTY + r"(?:\s+of)?\s+(?:[\w-]+\s+){0,5}?" + _EXP_WORD + r"\b", re.IGNORECASE),
+    # "3+ years of presales, sales engineering, or relevant experience".
+    # Require a list and conjunction so an unrelated clause after a comma stays separate.
+    re.compile(
+        _QTY + r"\s+of\s+(?:(?:[\w-]+\s+){0,2}[\w-]+,\s+){2,3}(?:or|and)\s+"
+        + r"(?:[\w-]+\s+){1,2}" + _EXP_WORD + r"\b",
+        re.IGNORECASE,
+    ),
     # "<qty> in a similar role / di bidang yang sama"
     re.compile(
         _QTY + r"\s+(?:working\s+|bekerja\s+)?(?:in|di|dalam|pada)\s+(?:a\s+|the\s+)?"

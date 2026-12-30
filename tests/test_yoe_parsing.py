@@ -64,6 +64,7 @@ ENGLISH_3PLUS = [
 ]
 
 FRESH_GRAD_OK = [
+    ("1–3 years of sales, marketing, and client support experience.", 1),
     ("Pengalaman 0-1 tahun, fresh graduate dipersilakan.", 0),
     ("Minimal pengalaman 1 tahun.", 1),
     ("Pengalaman minimal 2 tahun di bidang terkait.", 2),
@@ -125,6 +126,7 @@ def test_karirhub_uses_shared_parser():
 # 5 years reached fresh grads): curly apostrophes, bracketed numbers, "YoE" shorthand,
 # no experience word at all, and long noun phrases before "experience".
 MISSED_BEFORE = [
+    ("3+ years of presales, sales engineering, or relevant experience.", 3),
     ("Minimum 5 years’ experience in supply chain.", 5),
     ("5+ years’ experience in procurement.", 5),
     ("Min. 5 (five) years experience in logistics.", 5),
@@ -141,6 +143,7 @@ MISSED_BEFORE = [
 ]
 
 STILL_NO_REQUIREMENT = [
+    "Minimum 3 years of service here, and no experience required.",
     "With over 30 years in the petrochemical industry, we lead the market.",
     "Berdiri lebih dari 30 tahun di Indonesia.",
     "Bersedia ikatan dinas minimal 3 tahun di perusahaan.",
