@@ -512,17 +512,30 @@ class Database:
             return self._row_to_user(row) if row else None
 
     def list_ready_users(self, channel: Optional[ChannelType] = None) -> list[User]:
+        """Users who should get digests and instant alerts.
+
+        That is anyone who finished onboarding, plus anyone already set up (CV, location and
+        visa answer stored, the same test as the "CV looks right" button) who went back to an
+        earlier step: /settings, /cv and /start move ``onboarding_step`` off 'ready', and
+        leaving them unfinished must not silently stop a user's alerts.
+        """
+        query = """
+            SELECT * FROM users u
+            WHERE (
+                u.onboarding_step = 'ready'
+                OR (
+                    u.target_locations != '[]'
+                    AND u.needs_visa IS NOT NULL
+                    AND EXISTS (SELECT 1 FROM user_cvs c WHERE c.user_id = u.id)
+                )
+            )
+        """
+        params: tuple[str, ...] = ()
+        if channel is not None:
+            query += " AND u.channel = ?"
+            params = (channel,)
         with self._conn() as conn:
-            if channel is not None:
-                rows = conn.execute(
-                    "SELECT * FROM users WHERE onboarding_step = 'ready' AND channel = ?",
-                    (channel,),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT * FROM users WHERE onboarding_step = 'ready'"
-                ).fetchall()
-            return [self._row_to_user(r) for r in rows]
+            return [self._row_to_user(r) for r in conn.execute(query, params).fetchall()]
 
     def update_user(
         self,
