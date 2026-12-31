@@ -842,14 +842,11 @@ class TelegramBotService:
             job = self.db.get_job(job_id)
             if not job:
                 return
-            title, company = escape(job.title), escape(job.company)
 
             if action == "save":
-                self.db.update_match_status(user.id, job_id, "saved")
-                await query.message.reply_html(t(lang, "saved_ack", title=title, company=company))
+                await query.message.reply_html(self._get_core().mark_job_html(user, job, "saved"))
             elif action == "applied":
-                self.db.update_match_status(user.id, job_id, "applied")
-                await query.message.reply_html(t(lang, "applied_ack", title=title, company=company))
+                await query.message.reply_html(self._get_core().mark_job_html(user, job, "applied"))
             elif action == "tailor":
                 cv = self.db.get_user_cv(user.id)
                 if not cv:

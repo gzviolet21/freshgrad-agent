@@ -815,8 +815,12 @@ def register_web_routes(
                 status,
                 dismiss_reason=dismiss_reason,
                 dismiss_note=dismiss_note,
+                # "save" is the feed card's button; "saved" is the user picking a stage in Tersimpan.
+                keep_progress=body.action == "save",
             )
-            if updated is None:
+            if updated is not None:
+                status = updated.status
+            else:
                 raw_score = body.score if body.score is not None else 0.75
                 db.create_match(user.id, job_id, raw_score, body.fit_reasons or [])
                 if status != "sent":

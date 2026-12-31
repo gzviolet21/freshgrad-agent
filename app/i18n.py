@@ -227,6 +227,8 @@ STRINGS: dict[str, dict[str, str]] = {
             "🔖 Saved <b>{title}</b> @ {company}. "
             "I'll remind you 48 hours before it closes! View anytime via /saved."
         ),
+        "already_applied_ack": "✅ <b>{title}</b> @ {company} is already marked as Applied, so I kept it that way.",
+        "already_interviewing_ack": "✅ <b>{title}</b> @ {company} is already at the Interview stage, so I kept it that way.",
         "applied_ack": "🎉 Marked <b>{title}</b> @ {company} as Applied! Good luck!",
         "upload_cv_first": "Upload your CV first via /cv so I can tailor it!",
         "tailoring_wait": "Tailoring your CV bullets & recruiter DM...",
@@ -444,6 +446,8 @@ STRINGS: dict[str, dict[str, str]] = {
             "🔖 <b>{title}</b> @ {company} sudah disimpan. "
             "Aku ingatkan 48 jam sebelum ditutup! Cek kapan saja lewat /saved."
         ),
+        "already_applied_ack": "✅ <b>{title}</b> @ {company} sudah ditandai Sudah Lamar, jadi statusnya tetap.",
+        "already_interviewing_ack": "✅ <b>{title}</b> @ {company} sudah di tahap Interview, jadi statusnya tetap.",
         "applied_ack": "🎉 <b>{title}</b> @ {company} ditandai Sudah Lamar! Semoga lancar ya!",
         "upload_cv_first": "Upload CV kamu dulu lewat /cv supaya bisa aku sesuaikan!",
         "tailoring_wait": "Lagi menyesuaikan poin CV & pesan untuk HR...",

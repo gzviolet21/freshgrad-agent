@@ -22,6 +22,9 @@ from app.referral import REFERRAL_SOURCE
 # advanced status (e.g. a 'saved' copy beats a merely 'sent' one).
 _MATCH_STATUS_RANK = {"sent": 0, "dismissed": 1, "saved": 2, "applied": 3, "interviewing": 4}
 
+# Application stages a job only moves forward through when a card button is tapped.
+_PROGRESS_STAGES = ("saved", "applied", "interviewing")
+
 
 _ALPHABET = string.ascii_letters + string.digits
 
@@ -1336,14 +1339,25 @@ class Database:
         *,
         dismiss_reason: Optional[str] = None,
         dismiss_note: Optional[str] = None,
+        keep_progress: bool = False,
     ) -> Optional[Match]:
+        """Set a match's status and return the stored match (None when there is no such match).
+
+        ``keep_progress`` is for Save / Applied buttons on job cards, which stay tappable long
+        after the job moved on: a job already at a later stage keeps its status, so read the
+        result's ``status``. Leave it off where the user picks the status itself (web Saved tab).
+        """
+        later: tuple[str, ...] = ()
+        if keep_progress and status in _PROGRESS_STAGES:
+            later = _PROGRESS_STAGES[_PROGRESS_STAGES.index(status) + 1:]
         clean_reason = (dismiss_reason or "").strip().lower()[:32] or None
         clean_note = " ".join((dismiss_note or "").split()).strip()[:200] or None
         with self._conn() as conn:
             if status != "dismissed":
                 conn.execute(
-                    "UPDATE matches SET status = ?, dismiss_reason = NULL, dismiss_note = NULL WHERE user_id = ? AND job_id = ?",
-                    (status, user_id, job_id),
+                    "UPDATE matches SET status = ?, dismiss_reason = NULL, dismiss_note = NULL "
+                    f"WHERE user_id = ? AND job_id = ? AND status NOT IN ({','.join('?' * len(later))})",
+                    (status, user_id, job_id, *later),
                 )
             elif clean_reason is not None or clean_note is not None:
                 conn.execute(
