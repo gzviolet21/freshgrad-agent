@@ -22,6 +22,18 @@ from app.ingestion.id_portals import (
 NOW = datetime(2026, 12, 6, 3, 0, tzinfo=timezone.utc)
 
 
+class _FrozenDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return NOW.astimezone(tz) if tz else NOW.replace(tzinfo=None)
+
+
+@pytest.fixture(autouse=True)
+def _frozen_clock(monkeypatch):
+    """The fetchers read the real clock; the fixtures below are December 2026 posts that expire."""
+    monkeypatch.setattr("app.ingestion.id_portals.datetime", _FrozenDatetime)
+
+
 LOKERJOGJA_DETAIL_HTML = """
 <html><body>
 <script type="application/ld+json">{
