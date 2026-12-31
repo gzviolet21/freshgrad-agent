@@ -561,14 +561,11 @@ class WhatsAppBotService:
             job = self.db.get_job(job_id)
             if job is None:
                 return
-            title, company = escape(job.title), escape(job.company)
 
             if action == "save":
-                self.db.update_match_status(user.id, job_id, "saved")
-                await self.send_text(to, t(lang, "saved_ack", title=title, company=company), lang=lang)
+                await self.send_text(to, self.core.mark_job_html(user, job, "saved"), lang=lang)
             elif action == "applied":
-                self.db.update_match_status(user.id, job_id, "applied")
-                await self.send_text(to, t(lang, "applied_ack", title=title, company=company), lang=lang)
+                await self.send_text(to, self.core.mark_job_html(user, job, "applied"), lang=lang)
             elif action == "tailor":
                 cv = self.db.get_user_cv(user.id)
                 if cv is None:

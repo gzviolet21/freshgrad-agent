@@ -1972,7 +1972,7 @@ async function actOnJob(jobId, action, reloadOnDismiss = true, reason = null, jo
     state.user = res.user;
     state.savedCount = res.saved_count;
     if (action === "save") {
-      if (state.currentJob?.id === jobId) state.currentJob.status = "saved";
+      if (state.currentJob?.id === jobId) state.currentJob.status = res.status || "saved";
       showToast(tr("saved_toast"));
       renderAll();
     } else if (action === "dismiss") {

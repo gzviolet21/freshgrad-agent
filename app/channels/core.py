@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from html import escape
-from typing import Optional
+from typing import Literal, Optional
 
 from app.ai.chat_agent import decide_chat_turn, filter_candidates_for_query
 from app.ai.client import AIClient
@@ -167,6 +167,15 @@ class AgentCore:
             disable_web_page_preview=True,
         )
 
+    def mark_job_html(self, user: User, job: Job, status: Literal["saved", "applied"]) -> str:
+        """Handle a Save / Applied tap and return the reply. Old cards keep their buttons, so a
+        job that already moved past ``status`` stays where it is and the reply says so."""
+        assert job.id is not None
+        match = self.db.update_match_status(user.id, job.id, status, keep_progress=True)
+        kept = match is not None and match.status != status
+        key = f"already_{match.status}_ack" if kept else f"{status}_ack"
+        return t(lang_of(user), key, title=escape(job.title), company=escape(job.company))
+
     def handle_cv_bytes(
         self,
         user: User,
@@ -214,11 +223,7 @@ class AgentCore:
                     parse_html=False,
                 ))
             else:
-                self.db.update_match_status(user.id, last_job.id, "saved")
-                replies.append(BotReply(
-                    text_html=t(lang, "saved_ack", title=escape(last_job.title), company=escape(last_job.company)),
-                    parse_html=True,
-                ))
+                replies.append(BotReply(text_html=self.mark_job_html(user, last_job, "saved"), parse_html=True))
                 summary_for_history = f"Saved {last_job.title} @ {last_job.company}"
 
         elif decision.intent == "tailor_last":
